@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Advisor mode",
+    "description": "Includes Standard's complete toolset plus a user-chosen advisor model (configurable before and during conversations with independent reasoning effort), supporting both on-demand consultation and proactive periodic review.",
+    "detail": "docs/DETAIL.md"
+  }
+}

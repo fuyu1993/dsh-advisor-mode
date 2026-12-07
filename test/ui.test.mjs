@@ -1,0 +1,263 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'advisor-ui-test-'))
+
+const { apply } = await import('../ui.js')
+const { setLiveStatus } = await import('../state.js')
+
+const routes = new Map()
+const sessions = new Map()
+sessions.set('session-blank', { header: { id: 'session-blank', agentPreset: 'advisor' }, snapshotEvents: () => [] })
+sessions.set('session-active', {
+  header: { id: 'session-active', agentPreset: 'advisor' },
+  snapshotEvents: () => [
+    { type: 'session/created', data: {} },
+    { type: 'user/message', data: { id: 'u1' } },
+  ],
+})
+sessions.set('session-b', { header: { id: 'session-b', agentPreset: 'standard' }, snapshotEvents: () => [] })
+sessions.set('session-switched', {
+  header: { id: 'session-switched', agentPreset: 'standard' },
+  snapshotEvents: () => [
+    { type: 'session/created', data: {} },
+    { type: 'agent-preset/selected', data: { agentPreset: 'advisor' } },
+  ],
+})
+sessions.set('session-sub', {
+  header: { id: 'session-sub', agentPreset: 'advisor', parentSession: 'session-active' },
+  snapshotEvents: () => [],
+})
+
+const ctx = {
+  effect(fn) { fn(); return () => {} },
+  get(name) {
+    if (name === 'webServer') return { register: (route) => { routes.set(route.path, route); return () => {} } }
+    if (name === 'sessions') return { get: (id) => sessions.get(id) }
+    if (name === 'llm') {
+      return {
+        listProviders: () => [{ id: 'mock', name: 'Mock' }],
+        listModels: async () => [
+          { id: 'reviewer', name: 'Reviewer', inputModalities: ['text', 'image'] },
+          { id: 'fast', name: 'Fast' },
+        ],
+        resolveModelInfo: async (provider, model) => ({
+          provider,
+          id: model,
+          name: model,
+          context: { contextWindow: 32000 },
+          inputModalities: model === 'reviewer' ? ['text', 'image'] : ['text'],
+          reasoning: { efforts: [{ id: 'low' }, { id: 'high' }], defaultEffort: 'high' },
+        }),
+      }
+    }
+    return undefined
+  },
+}
+
+apply(ctx)
+assert.ok(routes.has('/api/advisor-mode/state'))
+assert.ok(routes.has('/api/advisor-mode/select'))
+
+function request({ method = 'GET', url = '/', origin = 'http://127.0.0.1:51946', contentType = 'application/json', body, remote = '127.0.0.1' }) {
+  return {
+    method,
+    url,
+    headers: { origin, host: '127.0.0.1:51946', ...(contentType === undefined ? {} : { 'content-type': contentType }) },
+    socket: { remoteAddress: remote },
+    async *[Symbol.asyncIterator]() {
+      if (body !== undefined) yield Buffer.from(body)
+    },
+  }
+}
+
+function response() {
+  const out = { status: 0, headers: {}, body: '' }
+  return {
+    out,
+    writeHead(status, headers) { out.status = status; out.headers = headers ?? {} },
+    end(body) { out.body = body ?? '' },
+  }
+}
+
+async function call(path, req) {
+  const res = response()
+  await routes.get(path).handler(req, res)
+  return { ...res.out, json: res.out.body === '' ? undefined : JSON.parse(res.out.body) }
+}
+
+// 1. State reports active, isBlank, efforts, supportsImages, and live status
+setLiveStatus('session-active', { status: 'running', kind: 'periodic', provider: 'mock', model: 'reviewer', startedAt: Date.now() })
+const stateBlank = await call('/api/advisor-mode/state', request({ url: '/api/advisor-mode/state?sessionId=session-blank' }))
+assert.equal(stateBlank.status, 200)
+assert.equal(stateBlank.json.active, true)
+assert.equal(stateBlank.json.isBlank, true)
+assert.deepEqual(stateBlank.json.providers[0].models[0].efforts, ['low', 'high'])
+assert.equal(stateBlank.json.providers[0].models[0].supportsImages, true)
+
+const stateActive = await call('/api/advisor-mode/state', request({ url: '/api/advisor-mode/state?sessionId=session-active' }))
+assert.equal(stateActive.json.active, true)
+assert.equal(stateActive.json.isBlank, false)
+assert.equal(stateActive.json.live.status, 'running')
+
+const stateB = await call('/api/advisor-mode/state', request({ url: '/api/advisor-mode/state?sessionId=session-b' }))
+assert.equal(stateB.json.active, false)
+
+const stateSwitched = await call('/api/advisor-mode/state', request({ url: '/api/advisor-mode/state?sessionId=session-switched' }))
+assert.equal(stateSwitched.json.active, true)
+assert.equal(stateSwitched.json.isBlank, true)
+
+const stateSub = await call('/api/advisor-mode/state', request({ url: '/api/advisor-mode/state?sessionId=session-sub' }))
+assert.equal(stateSub.json.active, false)
+assert.equal(stateSub.json.isSubagent, true)
+
+// SSE /api/advisor-mode/events streams initial and live status updates
+const sseChunks = []
+let closed = false
+const sseRes = {
+  writeHead() {},
+  write(chunk) { sseChunks.push(chunk) },
+  on() {},
+}
+await routes.get('/api/advisor-mode/events').handler({
+  method: 'GET',
+  url: '/api/advisor-mode/events?sessionId=session-active',
+  headers: {},
+  socket: { remoteAddress: '127.0.0.1' },
+  on(ev, fn) { if (ev === 'close') setTimeout(() => { if (!closed) fn() }, 30) },
+}, sseRes)
+setLiveStatus('session-active', { status: 'no_concerns', kind: 'periodic', step: 10, provider: 'mock', model: 'reviewer' })
+closed = true
+assert.ok(sseChunks.length >= 2)
+assert.match(sseChunks[0], /event: live/)
+assert.match(sseChunks[1], /no_concerns/)
+
+// 2. Selecting before conversation (blank session) saves as global default
+const beforeConv = await call('/api/advisor-mode/select', request({
+  method: 'POST',
+  url: '/api/advisor-mode/select',
+  body: JSON.stringify({
+    sessionId: 'session-blank',
+    provider: 'mock',
+    model: 'reviewer',
+    reasoningEffort: 'high',
+    intervention: 'proactive',
+    reviewEverySteps: 15,
+  }),
+}))
+assert.equal(beforeConv.status, 200)
+assert.equal(beforeConv.json.selection.model, 'reviewer')
+assert.equal(beforeConv.json.selectionScope, 'global')
+assert.equal(beforeConv.json.intervention, 'proactive')
+assert.equal(beforeConv.json.reviewEverySteps, 15)
+
+// 3. Selecting during conversation defaults to session scope without clobbering global default
+const duringConv = await call('/api/advisor-mode/select', request({
+  method: 'POST',
+  url: '/api/advisor-mode/select',
+  body: JSON.stringify({
+    sessionId: 'session-active',
+    provider: 'mock',
+    model: 'fast',
+    reasoningEffort: 'low',
+    intervention: 'on_demand',
+  }),
+}))
+assert.equal(duringConv.status, 200)
+assert.equal(duringConv.json.selection.model, 'fast')
+assert.equal(duringConv.json.selectionScope, 'session')
+assert.equal(duringConv.json.intervention, 'on_demand')
+assert.equal(duringConv.json.globalSelection.model, 'reviewer')
+
+// Blank session still inherits global default ('reviewer')
+const blankAfter = await call('/api/advisor-mode/state', request({ url: '/api/advisor-mode/state?sessionId=session-blank' }))
+assert.equal(blankAfter.json.selection.model, 'reviewer')
+assert.equal(blankAfter.json.intervention, 'proactive')
+
+// 4. Setting clear: true in session disables advisor only for that session
+const clearedSession = await call('/api/advisor-mode/select', request({
+  method: 'POST',
+  url: '/api/advisor-mode/select',
+  body: JSON.stringify({ sessionId: 'session-active', clear: true }),
+}))
+assert.equal(clearedSession.status, 200)
+assert.equal(clearedSession.json.selection, null)
+assert.equal(clearedSession.json.globalSelection.model, 'reviewer')
+
+// 5. alsoSetDefault promotes session choice to global default
+const promoted = await call('/api/advisor-mode/select', request({
+  method: 'POST',
+  url: '/api/advisor-mode/select',
+  body: JSON.stringify({
+    sessionId: 'session-active',
+    provider: 'mock',
+    model: 'fast',
+    alsoSetDefault: true,
+  }),
+}))
+assert.equal(promoted.status, 200)
+assert.equal(promoted.json.globalSelection.model, 'fast')
+const saved = JSON.parse(readFileSync(join(process.env.DSH_HOME, 'advisor-mode.json'), 'utf8'))
+assert.equal(saved.selection.model, 'fast')
+
+// 5b. Hybrid is a valid intervention mode and persists like the other two.
+const hybrid = await call('/api/advisor-mode/select', request({
+  method: 'POST',
+  body: JSON.stringify({ sessionId: 'session-active', intervention: 'hybrid', reviewEverySteps: 7 }),
+}))
+assert.equal(hybrid.status, 200)
+assert.equal(hybrid.json.intervention, 'hybrid')
+assert.equal(hybrid.json.reviewEverySteps, 7)
+
+// 6. Security & validation checks
+const badEffort = await call('/api/advisor-mode/select', request({
+  method: 'POST',
+  body: JSON.stringify({ provider: 'mock', model: 'reviewer', reasoningEffort: 'max' }),
+}))
+assert.equal(badEffort.status, 400)
+assert.match(badEffort.json.error, /unknown reasoning effort/)
+
+const badIntervention = await call('/api/advisor-mode/select', request({
+  method: 'POST',
+  body: JSON.stringify({ intervention: 'invalid' }),
+}))
+assert.equal(badIntervention.status, 400)
+
+const crossOrigin = await call('/api/advisor-mode/select', request({
+  method: 'POST',
+  origin: 'https://evil.example',
+  body: JSON.stringify({ provider: 'mock', model: 'reviewer' }),
+}))
+assert.equal(crossOrigin.status, 403)
+
+const noOrigin = await call('/api/advisor-mode/select', request({
+  method: 'POST',
+  origin: undefined,
+  body: JSON.stringify({ provider: 'mock', model: 'reviewer' }),
+}))
+assert.equal(noOrigin.status, 200)
+
+const appOrigin = await call('/api/advisor-mode/select', request({
+  method: 'POST',
+  origin: 'dsh-app://app',
+  body: JSON.stringify({ provider: 'mock', model: 'reviewer' }),
+}))
+assert.equal(appOrigin.status, 200)
+
+const remote = await call('/api/advisor-mode/select', request({
+  method: 'POST',
+  remote: '10.0.0.8',
+  body: JSON.stringify({ provider: 'mock', model: 'reviewer' }),
+}))
+assert.equal(remote.status, 403)
+
+const wrongType = await call('/api/advisor-mode/select', request({
+  method: 'POST',
+  contentType: 'text/plain',
+  body: 'nope',
+}))
+assert.equal(wrongType.status, 415)
+
+console.log('advisor-mode UI tests passed')

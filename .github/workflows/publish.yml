@@ -1,0 +1,30 @@
+# Publish dsh-advisor-mode to npm from a pushed tag, using Trusted Publishing (OIDC).
+# The token is exchanged by CI at publish time, so no OTP and no long-lived secret.
+name: publish
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org'
+      - run: npm install -g npm@latest
+      - run: |
+          node test/advisor.test.mjs
+          node test/ui.test.mjs
+          node test/client.test.mjs
+      - run: npm publish --access public --provenance
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

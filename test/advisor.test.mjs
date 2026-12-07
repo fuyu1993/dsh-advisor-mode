@@ -1,0 +1,434 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'advisor-mode-test-'))
+
+const { apply, inject: rootInject } = await import('../index.js')
+const { getLiveStatus } = await import('../state.js')
+
+assert.deepEqual(rootInject, [])
+
+const toolCalls = new Map()
+const toolOptions = new Map()
+const handlers = new Map()
+
+const ctx = {
+  tools: {
+    register: (definition, options) => {
+      toolCalls.set(definition.name, definition)
+      toolOptions.set(definition.name, options)
+    },
+  },
+  get(name) {
+    if (name === 'systemPrompt') return { section: () => () => {} }
+    if (name === 'userQuestions') {
+      return {
+        askTimed: async () => ({ answers: [{ id: 'advisor-model', selected: ['Reviewer · mock'], custom: undefined }] }),
+      }
+    }
+    if (name === 'llm') return ctx.llm
+    return undefined
+  },
+  effect(fn) { fn(); return () => {} },
+  inject(deps, fn) {
+    if (deps.includes('tools')) fn(ctx)
+  },
+  on(event, fn) {
+    if (!handlers.has(event)) handlers.set(event, [])
+    handlers.get(event).push(fn)
+    return () => {}
+  },
+}
+
+let mockSupportsImages = false
+let nextAdvisorText = '**Requirement check** — looks right. Run `npm test`.'
+
+ctx.llm = {
+  listProviders: () => [
+    { id: 'mock', name: 'Mock' },
+    { id: 'broken', name: 'Broken' },
+  ],
+  listModels: async (provider) => {
+    if (provider === 'broken') throw new Error('adapter offline')
+    return [
+      { id: 'reviewer', name: 'Reviewer', description: 'strong reviewer', inputModalities: ['text', 'image'] },
+      { id: 'fast', name: 'Fast' },
+    ]
+  },
+  resolveModelInfo: async (provider, model) => ({
+    provider,
+    id: model,
+    name: model,
+    context: { contextWindow: 32000 },
+    inputModalities: model === 'reviewer' ? ['text', 'image'] : ['text'],
+    reasoning: { efforts: [{ id: 'low' }, { id: 'high' }], defaultEffort: 'high' },
+  }),
+  prepareCall: async (config) => {
+    const resolvedConfig = {
+      ...config,
+      maxTokens: config.maxTokens ?? 16384,
+      reasoningEffort: config.reasoningEffort ?? 'high',
+    }
+    ctx.lastPrepare = resolvedConfig
+    return {
+      config: resolvedConfig,
+      context: { contextWindow: 32000 },
+      inputModalities: mockSupportsImages ? ['text', 'image'] : ['text'],
+      stream: async function* (options) {
+        if (options.maxTokens !== resolvedConfig.maxTokens || options.reasoningEffort !== resolvedConfig.reasoningEffort) {
+          throw new Error('prepared LLM call config changed before adapter dispatch')
+        }
+        ctx.lastStreamPurpose = options.purpose
+        ctx.lastStreamSessionId = options.sessionId
+        ctx.lastStreamSystem = options.system
+        ctx.lastStreamContent = options.messages[0].content
+        ctx.lastStreamBody = options.messages[0].content[0].text
+        yield { type: 'text-delta', index: 0, text: nextAdvisorText }
+        yield { type: 'usage', usage: { inputTokens: 120, outputTokens: 30 } }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      },
+    }
+  },
+}
+
+apply(ctx, { reviewEverySteps: 3 })
+
+const sampleImageRef = { attachmentId: 'sha256:abcdef0123456789', mediaType: 'image/png', width: 100, height: 80, bytes: 1234 }
+
+const agent = {
+  id: 'session-1',
+  steered: [],
+  steer(msg) { this.steered.push(msg) },
+  session: {
+    header: { id: 'session-1', cwd: '/tmp/proj' },
+    deriveMessages: () => ([
+      { role: 'system', content: [{ type: 'text', text: 'You are a coding agent.' }] },
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'Add a retry to the upload call.' },
+          { type: 'image', attachment: sampleImageRef },
+        ],
+      },
+      {
+        role: 'assistant',
+        content: [
+          { type: 'text', text: 'I will read the file.' },
+          { type: 'tool-call', id: 'call-1', name: 'read', arguments: '{"path":"upload.ts"}' },
+        ],
+      },
+      { role: 'tool', source: { kind: 'tool', callId: 'call-1' }, content: [{ type: 'text', text: 'export function upload() {}' }] },
+    ]),
+  },
+}
+
+const exec = { agent, callId: 'call-9', signal: new AbortController().signal }
+
+// 1. All three tools registered; consult_advisor is visible in on_demand mode
+assert.deepEqual([...toolCalls.keys()].sort(), ['advisor_models', 'advisor_select', 'consult_advisor'])
+assert.equal(toolOptions.get('consult_advisor').when({ agent }), true)
+
+// 2. Models listing survives broken adapter and reports efforts + supportsImages
+const listed = await toolCalls.get('advisor_models').execute({}, exec)
+assert.equal(listed.current, undefined)
+assert.equal(listed.intervention, 'on_demand')
+const mock = listed.providers.find((provider) => provider.provider === 'mock')
+assert.ok(mock.models.some((model) => model.model === 'reviewer' && model.contextWindow === 32000 && model.supportsImages === true))
+assert.equal(listed.providers.find((provider) => provider.provider === 'broken').error, 'adapter offline')
+
+// 3. First setup ALWAYS shows the picker
+const first = await toolCalls.get('advisor_select').execute({ provider: 'mock', model: 'fast', reasoningEffort: 'low' }, exec)
+assert.equal(first.selection.model, 'reviewer')
+
+// 4. Subsequent explicit route switches directly and persists
+const selected = await toolCalls.get('advisor_select').execute({ provider: 'mock', model: 'fast', reasoningEffort: 'low' }, exec)
+assert.equal(selected.selection.model, 'fast')
+assert.equal(selected.scope, 'global')
+const saved = JSON.parse(readFileSync(join(process.env.DSH_HOME, 'advisor-mode.json'), 'utf8'))
+assert.equal(saved.selection.model, 'fast')
+assert.equal(saved.selection.reasoningEffort, 'low')
+
+// 5. External write to advisor-mode.json is picked up live
+writeFileSync(join(process.env.DSH_HOME, 'advisor-mode.json'), JSON.stringify({ selection: { provider: 'mock', model: 'reviewer' } }))
+await new Promise(resolve => setTimeout(resolve, 25))
+const otherAgent = {
+  id: 'session-3',
+  session: {
+    header: { id: 'session-3' },
+    deriveMessages: () => [{ role: 'user', content: [{ type: 'text', text: 'header-selected task' }] }],
+  },
+}
+const viaHeader = await toolCalls.get('consult_advisor').execute({ question: 'Check' }, { agent: otherAgent, callId: 'call-3', signal: new AbortController().signal })
+assert.equal(viaHeader.model, 'reviewer')
+assert.equal(ctx.lastPrepare.model, 'reviewer')
+
+// 6. Invalid effort rejected
+await assert.rejects(
+  () => toolCalls.get('advisor_select').execute({ provider: 'mock', model: 'fast', reasoningEffort: 'max' }, exec),
+  /does not accept effort/,
+)
+
+// 7. Picker maps selected label back, and explicit effort attaches
+const picked = await toolCalls.get('advisor_select').execute({}, exec)
+assert.equal(picked.selection.model, 'reviewer')
+await toolCalls.get('advisor_select').execute({ provider: 'mock', model: 'reviewer', reasoningEffort: 'high' }, exec)
+
+// 8. Image forwarding: omitted when inputModalities lacks 'image', included when present
+mockSupportsImages = false
+await toolCalls.get('consult_advisor').execute({ question: 'Check without vision' }, exec)
+assert.equal(ctx.lastStreamContent.length, 1)
+assert.match(ctx.lastStreamBody, /\[image #1 attached\]/)
+
+mockSupportsImages = true
+const result = await toolCalls.get('consult_advisor').execute({
+  question: 'Is the plan complete?',
+  focus: ['tests'],
+  evidence: 'npm test — 12 passed',
+}, exec)
+assert.equal(ctx.lastStreamContent.length, 2)
+assert.equal(ctx.lastStreamContent[1].type, 'image')
+assert.equal(ctx.lastStreamContent[1].attachment.attachmentId, sampleImageRef.attachmentId)
+assert.equal(ctx.lastStreamPurpose, 'advisor')
+assert.equal(ctx.lastStreamSessionId, undefined)
+assert.match(result.advice, /Requirement check/)
+assert.equal(result.usage, '120 in / 30 out')
+assert.equal(result.omitted, 0)
+
+// 9. Second consultation includes earlier advice
+const second = await toolCalls.get('consult_advisor').execute({ question: 'Anything left?' }, exec)
+assert.ok(second.round > result.round)
+assert.match(ctx.lastStreamBody, /Earlier advice in this task/)
+assert.match(ctx.lastStreamBody, /Run `npm test`/)
+
+// 10. Proactive periodic review mode: hides consult_advisor, silent on NO_CONCERNS, injects notice on concerns
+await toolCalls.get('advisor_select').execute({ intervention: 'proactive', reviewEverySteps: 2, scope: 'session' }, exec)
+assert.equal(toolOptions.get('consult_advisor').when({ agent }), false)
+
+const preStep = handlers.get('agent/pre-step')[0]
+const turnStopping = handlers.get('agent/turn-stopping')[0]
+const toolExec = handlers.get('tools/execute')[0]
+const baseDecision = { kind: 'enter', startsRequestSeries: true, messages: [] }
+
+// Step weight now accrues per tool call, not per pre-step: two writes = 2 steps.
+const d1 = await preStep({ agent, step: 1, signal: exec.signal }, async () => baseDecision)
+assert.equal(d1.messages.length, 0)
+
+await toolExec({ agent, name: 'edit' }, async () => ({ isError: false }))
+const d2 = await preStep({ agent, step: 2, signal: exec.signal }, async () => baseDecision)
+assert.equal(d2.messages.length, 0)
+
+// Second write reaches the interval -> periodic review; NO_CONCERNS stays silent.
+await toolExec({ agent, name: 'edit' }, async () => ({ isError: false }))
+nextAdvisorText = 'NO_CONCERNS'
+const d3 = await preStep({ agent, step: 3, signal: exec.signal }, async () => baseDecision)
+assert.equal(d3.messages.length, 0)
+assert.equal(getLiveStatus('session-1').status, 'no_concerns')
+
+// Reads only weigh 0.5, so a read plus one write (1.5) stays below the interval.
+await toolExec({ agent, name: 'read' }, async () => ({ isError: false }))
+await toolExec({ agent, name: 'edit' }, async () => ({ isError: false }))
+const belowInterval = await preStep({ agent, step: 4, signal: exec.signal }, async () => baseDecision)
+assert.equal(belowInterval.messages.length, 0)
+
+// The next write crosses it.
+await toolExec({ agent, name: 'edit' }, async () => ({ isError: false }))
+nextAdvisorText = 'Missing null check in upload() before retrying.'
+const d5 = await preStep({ agent, step: 5, signal: exec.signal }, async () => baseDecision)
+assert.equal(d5.startsRequestSeries, true)
+assert.equal(d5.messages.length, 1)
+assert.equal(d5.messages[0].source.kind, 'plugin:advisor-mode')
+assert.equal(d5.messages[0].source.form, 'notice')
+assert.match(d5.messages[0].content[0].text, /Missing null check/)
+
+// Turn-stopping in periodic mode when dirty -> steers only when concerns found
+await toolExec({ agent, name: 'edit' }, async () => ({ isError: false }))
+nextAdvisorText = 'Run unit tests to verify the retry path.'
+await turnStopping({ agent, turn: 1, signal: exec.signal })
+assert.equal(agent.steered.length, 1)
+assert.equal(agent.steered[0].source.kind, 'plugin:advisor-mode')
+assert.match(agent.steered[0].content[0].text, /Run unit tests/)
+
+// Exhaust per-turn cap on turn 1 (maxProactiveEndReviews = 3), then confirm turn 2 gets fresh reviews
+for (let r = 0; r < 3; r++) {
+  await toolExec({ agent, name: 'edit' }, async () => ({ isError: false }))
+  await turnStopping({ agent, turn: 1, signal: exec.signal })
+}
+const steeredTurn1 = agent.steered.length
+await toolExec({ agent, name: 'edit' }, async () => ({ isError: false }))
+await turnStopping({ agent, turn: 2, signal: exec.signal })
+assert.equal(agent.steered.length, steeredTurn1 + 1)
+
+// 10b. Hybrid mode keeps consult_advisor AND the runtime backstop.
+await toolCalls.get('advisor_select').execute({ intervention: 'hybrid', reviewEverySteps: 2, scope: 'session' }, exec)
+assert.equal(toolOptions.get('consult_advisor').when({ agent }), true)
+await toolExec({ agent, name: 'read' }, async () => ({ isError: false }))
+await toolExec({ agent, name: 'write' }, async () => ({ isError: false }))
+nextAdvisorText = 'Hybrid backstop fired.'
+await toolExec({ agent, name: 'write' }, async () => ({ isError: false }))
+const hybridFire = await preStep({ agent, step: 9, signal: exec.signal }, async () => baseDecision)
+assert.equal(hybridFire.messages.length, 1)
+
+// 10c. Consecutive failing tool calls force an early review even below the interval.
+const stuckAgent = {
+  id: 'session-stuck',
+  steered: [],
+  steer(msg) { this.steered.push(msg) },
+  session: {
+    header: { id: 'session-stuck', cwd: '/tmp/proj' },
+    deriveMessages: () => [
+      { role: 'user', content: [{ type: 'text', text: 'fix the failing test' }] },
+      { role: 'assistant', content: [{ type: 'text', text: 'trying' }] },
+    ],
+  },
+}
+const stuckExec = { agent: stuckAgent, callId: 'call-stuck', signal: new AbortController().signal }
+await toolCalls.get('advisor_select').execute({ intervention: 'proactive', reviewEverySteps: 99, scope: 'session' }, stuckExec)
+await toolExec({ agent: stuckAgent, name: 'bash' }, async () => ({ isError: true }))
+await toolExec({ agent: stuckAgent, name: 'bash' }, async () => ({ isError: true }))
+nextAdvisorText = 'Repeated failure: inspect the fixture path before retrying.'
+const early = await preStep({ agent: stuckAgent, step: 3, signal: stuckExec.signal }, async () => baseDecision)
+assert.equal(early.messages.length, 1)
+// The stuck reason travels in the request to the advisor; the folded notice keeps
+// the normal header so the transcript stays readable.
+assert.match(ctx.lastStreamBody, /consecutive tool calls have failed/)
+
+// 11. Switching to clear=true disables advisor for this session
+const cleared = await toolCalls.get('advisor_select').execute({ clear: true, scope: 'session' }, exec)
+assert.equal(cleared.cleared, true)
+await assert.rejects(
+  () => toolCalls.get('consult_advisor').execute({ question: 'Check' }, exec),
+  /No advisor model is chosen/,
+)
+
+// Restore a valid advisor on a fresh session for error-degradation & truncation tests
+const errAgent = {
+  id: 'session-err',
+  session: {
+    header: { id: 'session-err' },
+    deriveMessages: () => [{ role: 'user', content: [{ type: 'text', text: 'err task' }] }],
+  },
+}
+const errExec = { agent: errAgent, callId: 'call-err', signal: new AbortController().signal }
+ctx.llm.prepareCall = async () => ({
+  context: { contextWindow: 32000 },
+  stream: async function* () {
+    yield { type: 'finish', reason: { kind: 'error', failure: { message: 'gateway down', code: 'E_DOWN' } } }
+  },
+})
+const unavailable = await toolCalls.get('consult_advisor').execute({ question: 'Review?' }, errExec)
+assert.equal(unavailable.unavailable, true)
+assert.match(unavailable.advice, /Advisor unavailable: gateway down/)
+
+ctx.llm.prepareCall = async () => { throw new Error('route retired') }
+const retired = await toolCalls.get('consult_advisor').execute({ question: 'Review?' }, errExec)
+assert.equal(retired.unavailable, true)
+assert.match(retired.advice, /Advisor unavailable: route retired/)
+
+ctx.llm.resolveModelInfo = async (provider, model) => ({
+  provider,
+  id: model,
+  name: model,
+  context: { contextWindow: 4000 },
+  reasoning: { efforts: [{ id: 'low' }, { id: 'high' }], defaultEffort: 'high' },
+})
+ctx.llm.prepareCall = async (config) => {
+  ctx.lastPrepare = config
+  return {
+    context: { contextWindow: 4000 },
+    stream: async function* (options) {
+      ctx.lastStreamBody = options.messages[0].content[0].text
+      yield { type: 'text-delta', index: 0, text: 'ok' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  }
+}
+const bigAgent = {
+  id: 'session-2',
+  session: {
+    header: { id: 'session-2' },
+    deriveMessages: () => [
+      { role: 'user', content: [{ type: 'text', text: 'the original task' }] },
+      ...Array.from({ length: 400 }, (_, index) => ({
+        role: index % 2 === 0 ? 'assistant' : 'tool',
+        source: { kind: index % 2 === 0 ? 'model' : 'tool', callId: 'x' },
+        content: [{ type: 'text', text: `${index}:`.padEnd(2000, 'z') }],
+      })),
+      { role: 'assistant', content: [{ type: 'text', text: 'the newest message' }] },
+    ],
+  },
+}
+const fitted = await toolCalls.get('consult_advisor').execute({ question: 'Review' }, { agent: bigAgent, callId: 'call-2', signal: new AbortController().signal })
+assert.ok(fitted.omitted > 0 || fitted.folded > 0)
+assert.match(ctx.lastStreamBody, /omitted|…/)
+assert.match(ctx.lastStreamBody, /the original task/)
+assert.match(ctx.lastStreamBody, /the newest message/)
+// The fit is now token-budgeted: 8,000 tokens of latin source is at most
+// ~3.8 chars/token, so the body must stay well under the naive 60k dump.
+assert.ok(ctx.lastStreamBody.length < 34_000, `fitted body was ${ctx.lastStreamBody.length} chars`)
+
+// max-tokens truncation preserves partial advice and adds truncation note
+ctx.llm.prepareCall = async (config) => ({
+  config,
+  context: { contextWindow: 32000 },
+  stream: async function* () {
+    yield { type: 'text-delta', index: 0, text: 'Partial advice before limit' }
+    yield { type: 'finish', reason: { kind: 'max-tokens' } }
+  },
+})
+const truncAgent = {
+  id: 'session-trunc',
+  session: {
+    header: { id: 'session-trunc' },
+    deriveMessages: () => [{ role: 'user', content: [{ type: 'text', text: 'trunc task' }] }],
+  },
+}
+const truncated = await toolCalls.get('consult_advisor').execute({ question: 'Check' }, { agent: truncAgent, callId: 'call-t', signal: new AbortController().signal })
+assert.match(truncated.advice, /Partial advice before limit/)
+assert.match(truncated.note, /Truncated/)
+
+// User sending a new message interrupts an in-flight consultation immediately
+const inboxHandler = handlers.get('agent/inbox/inserted')[0]
+const slowAgent = {
+  id: 'session-slow',
+  session: {
+    header: { id: 'session-slow' },
+    deriveMessages: () => [{ role: 'user', content: [{ type: 'text', text: 'slow task' }] }],
+  },
+}
+ctx.llm.prepareCall = async (config) => ({
+  config,
+  context: { contextWindow: 32000 },
+  stream: async function* (options) {
+    await new Promise((resolve) => {
+      options.signal.addEventListener('abort', resolve, { once: true })
+    })
+  },
+})
+const pendingConsult = toolCalls.get('consult_advisor').execute({}, { agent: slowAgent, callId: 'call-slow', signal: new AbortController().signal })
+await new Promise(r => setTimeout(r, 20))
+// A plugin notice must NOT interrupt, whereas a real user message MUST interrupt
+inboxHandler({ agent: slowAgent, message: { role: 'user', source: { kind: 'plugin:advisor-mode' } } })
+inboxHandler({ agent: slowAgent, message: { role: 'user', source: { kind: 'user' } } })
+const interrupted = await pendingConsult
+assert.equal(interrupted.interrupted, true)
+assert.match(interrupted.advice, /interrupted/)
+
+// hostUi mode registers webServer routes even when Host has no `tools` service
+const hostRoutes = new Map()
+const hostCtx = {
+  effect(fn) { return fn() ?? (() => {}) },
+  inject(deps, fn) {
+    if (deps.includes('webServer')) fn(hostCtx)
+  },
+  get(name) {
+    if (name === 'webServer') return { register: (r) => { hostRoutes.set(r.path, r); return () => {} } }
+    return undefined
+  },
+}
+apply(hostCtx, { hostUi: true })
+assert.ok(hostRoutes.has('/api/advisor-mode/state'))
+assert.ok(hostRoutes.has('/api/advisor-mode/select'))
+
+console.log('advisor-mode tests passed')

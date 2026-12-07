@@ -1,0 +1,348 @@
+/*
+ * Advisor mode — shared durable preferences and live consultation status.
+ *
+ * Both the Host UI routes (`ui.js`) and the preset-scoped runtime (`index.js`)
+ * read and write the exact same preference file (`$DSH_HOME/advisor-mode.json`)
+ * and share an in-memory live-status registry via `Symbol.for`.
+ *
+ * Scope semantics (matching MiniMax Code Advisor Mode):
+ *   - Home / blank session (before conversation): edits write the global default.
+ *   - Active conversation: edits default to that session (`sessions[sessionId]`),
+ *     with an option to also promote the choice to the global default.
+ *   - `selection: null` explicitly means "None / disabled", whereas `undefined`
+ *     means "not chosen yet".
+ *
+ * @module dsh-advisor-mode/state
+ */
+
+import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+
+export const VALID_INTERVENTIONS = new Set(['on_demand', 'proactive', 'hybrid'])
+export const DEFAULT_INTERVENTION = 'on_demand'
+export const DEFAULT_REVIEW_EVERY_STEPS = 10
+const MAX_PERSISTED_SESSIONS = 200
+
+export function dshHome() {
+  return process.env.DSH_HOME ?? join(homedir(), '.dsh')
+}
+
+export function preferenceFilePath() {
+  return join(dshHome(), 'advisor-mode.json')
+}
+
+export function preferenceStamp() {
+  try {
+    return statSync(preferenceFilePath()).mtimeMs
+  } catch {
+    return 0
+  }
+}
+
+export function normalizeSelection(raw) {
+  if (raw === null) return null
+  if (typeof raw !== 'object' || raw === undefined) return undefined
+  if (typeof raw.provider !== 'string' || raw.provider.length === 0) return undefined
+  if (typeof raw.model !== 'string' || raw.model.length === 0) return undefined
+  return {
+    provider: raw.provider,
+    model: raw.model,
+    ...(typeof raw.reasoningEffort === 'string' && raw.reasoningEffort.length > 0
+      ? { reasoningEffort: raw.reasoningEffort }
+      : {}),
+  }
+}
+
+export function normalizeIntervention(value) {
+  return VALID_INTERVENTIONS.has(value) ? value : undefined
+}
+
+export function normalizeReviewEverySteps(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined
+  const rounded = Math.round(value)
+  if (rounded < 1) return 1
+  if (rounded > 100) return 100
+  return rounded
+}
+
+function normalizeScopeEntry(raw) {
+  if (typeof raw !== 'object' || raw === null) return undefined
+  const selection = raw.selection === null ? null : normalizeSelection(raw.selection)
+  const intervention = normalizeIntervention(raw.intervention)
+  const reviewEverySteps = normalizeReviewEverySteps(raw.reviewEverySteps)
+  if (selection === undefined && intervention === undefined && reviewEverySteps === undefined) {
+    return undefined
+  }
+  return {
+    ...(selection === undefined ? {} : { selection }),
+    ...(intervention === undefined ? {} : { intervention }),
+    ...(reviewEverySteps === undefined ? {} : { reviewEverySteps }),
+    ...(typeof raw.updatedAt === 'number' ? { updatedAt: raw.updatedAt } : {}),
+  }
+}
+
+/**
+ * Load the durable advisor configuration document.
+ * Always returns `{ selection, intervention, reviewEverySteps, sessions }`.
+ */
+export function loadStore() {
+  const empty = {
+    selection: undefined,
+    intervention: undefined,
+    reviewEverySteps: undefined,
+    sessions: {},
+  }
+  try {
+    const parsed = JSON.parse(readFileSync(preferenceFilePath(), 'utf8'))
+    if (typeof parsed !== 'object' || parsed === null) return empty
+    const selection = parsed.selection === null ? null : normalizeSelection(parsed.selection)
+    const intervention = normalizeIntervention(parsed.intervention)
+    const reviewEverySteps = normalizeReviewEverySteps(parsed.reviewEverySteps)
+    const sessions = {}
+    if (typeof parsed.sessions === 'object' && parsed.sessions !== null && !Array.isArray(parsed.sessions)) {
+      for (const [id, entry] of Object.entries(parsed.sessions)) {
+        if (typeof id !== 'string' || id.length === 0) continue
+        const normalized = normalizeScopeEntry(entry)
+        if (normalized !== undefined) sessions[id] = normalized
+      }
+    }
+    return { selection, intervention, reviewEverySteps, sessions }
+  } catch {
+    return empty
+  }
+}
+
+/** Atomically persist the configuration document, pruning old session entries. */
+export function saveStore(doc) {
+  const dir = dshHome()
+  mkdirSync(dir, { recursive: true })
+  const entries = Object.entries(doc.sessions ?? {})
+    .sort(([, a], [, b]) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+    .slice(0, MAX_PERSISTED_SESSIONS)
+  const payload = {
+    ...(doc.selection === undefined ? {} : { selection: doc.selection }),
+    ...(doc.intervention === undefined ? {} : { intervention: doc.intervention }),
+    ...(doc.reviewEverySteps === undefined ? {} : { reviewEverySteps: doc.reviewEverySteps }),
+    ...(entries.length === 0 ? {} : { sessions: Object.fromEntries(entries) }),
+    updatedAt: Date.now(),
+  }
+  const target = preferenceFilePath()
+  const temporary = `${target}.${randomUUID()}.tmp`
+  writeFileSync(temporary, `${JSON.stringify(payload, null, 2)}\n`, 'utf8')
+  renameSync(temporary, target)
+}
+
+/**
+ * Resolve the effective advisor settings for a given root session id.
+ * Precedence: session override > global saved preference > preset config defaults.
+ */
+export function resolveEffectiveConfig(store, sessionId, defaults = {}) {
+  const sessionEntry = sessionId !== undefined ? store.sessions?.[sessionId] : undefined
+
+  let selection
+  let selectionScope = 'unset'
+  if (sessionEntry !== undefined && 'selection' in sessionEntry) {
+    selection = sessionEntry.selection
+    selectionScope = 'session'
+  } else if ('selection' in store && store.selection !== undefined) {
+    selection = store.selection
+    selectionScope = 'global'
+  } else if (defaults.selection !== undefined) {
+    selection = defaults.selection
+    selectionScope = 'config'
+  }
+
+  const intervention = sessionEntry?.intervention
+    ?? store.intervention
+    ?? normalizeIntervention(defaults.intervention)
+    ?? DEFAULT_INTERVENTION
+
+  const reviewEverySteps = sessionEntry?.reviewEverySteps
+    ?? store.reviewEverySteps
+    ?? normalizeReviewEverySteps(defaults.reviewEverySteps)
+    ?? DEFAULT_REVIEW_EVERY_STEPS
+
+  return {
+    selection,
+    selectionScope,
+    globalSelection: store.selection,
+    intervention,
+    reviewEverySteps,
+  }
+}
+
+/** Update global and/or session advisor settings and persist atomically. */
+export function writeAdvisorPreference({
+  scope = 'global',
+  sessionId,
+  alsoSetDefault = false,
+  selection,
+  hasSelection = false,
+  intervention,
+  reviewEverySteps,
+}) {
+  const store = loadStore()
+  const applyPatch = (target) => {
+    const next = { ...(target ?? {}) }
+    if (hasSelection) next.selection = selection
+    if (intervention !== undefined) next.intervention = intervention
+    if (reviewEverySteps !== undefined) next.reviewEverySteps = reviewEverySteps
+    next.updatedAt = Date.now()
+    return next
+  }
+
+  if (scope === 'session' && typeof sessionId === 'string' && sessionId.length > 0) {
+    store.sessions[sessionId] = applyPatch(store.sessions[sessionId])
+    if (alsoSetDefault) {
+      if (hasSelection) store.selection = selection
+      if (intervention !== undefined) store.intervention = intervention
+      if (reviewEverySteps !== undefined) store.reviewEverySteps = reviewEverySteps
+    }
+  } else {
+    if (hasSelection) store.selection = selection
+    if (intervention !== undefined) store.intervention = intervention
+    if (reviewEverySteps !== undefined) store.reviewEverySteps = reviewEverySteps
+    // When changing global default on a blank session, clear any stale override for it
+    // so the global choice takes immediate effect there too.
+    if (typeof sessionId === 'string' && sessionId.length > 0 && store.sessions[sessionId] !== undefined) {
+      delete store.sessions[sessionId]
+    }
+  }
+
+  saveStore(store)
+  return store
+}
+
+// ---------------------------------------------------------------------------
+// Shared in-memory live consultation / periodic-review status registry
+// ---------------------------------------------------------------------------
+
+const LIVE_KEY = Symbol.for('dsh-advisor-mode.live-status')
+const LIVE_LISTENERS_KEY = Symbol.for('dsh-advisor-mode.live-listeners')
+if (globalThis[LIVE_KEY] === undefined) {
+  globalThis[LIVE_KEY] = new Map()
+}
+if (globalThis[LIVE_LISTENERS_KEY] === undefined) {
+  globalThis[LIVE_LISTENERS_KEY] = new Map()
+}
+
+function liveMap() {
+  return globalThis[LIVE_KEY]
+}
+
+function liveListenersMap() {
+  return globalThis[LIVE_LISTENERS_KEY]
+}
+
+export function getLiveStatus(sessionId) {
+  if (typeof sessionId !== 'string' || sessionId.length === 0) return undefined
+  return liveMap().get(sessionId)
+}
+
+export function setLiveStatus(sessionId, status) {
+  if (typeof sessionId !== 'string' || sessionId.length === 0) return
+  const next = status === undefined ? undefined : { ...status, updatedAt: Date.now() }
+  if (next === undefined) {
+    liveMap().delete(sessionId)
+  } else {
+    liveMap().set(sessionId, next)
+    if (liveMap().size > 200) {
+      const oldest = liveMap().keys().next().value
+      if (oldest !== undefined) liveMap().delete(oldest)
+    }
+  }
+  const subs = liveListenersMap().get(sessionId)
+  if (subs !== undefined) {
+    for (const listener of subs) {
+      try {
+        listener(next)
+      } catch {
+        // Ignore broken stream listeners.
+      }
+    }
+  }
+}
+
+export function subscribeLiveStatus(sessionId, listener) {
+  if (typeof sessionId !== 'string' || sessionId.length === 0 || typeof listener !== 'function') {
+    return () => {}
+  }
+  const map = liveListenersMap()
+  let subs = map.get(sessionId)
+  if (subs === undefined) {
+    subs = new Set()
+    map.set(sessionId, subs)
+  }
+  subs.add(listener)
+  return () => {
+    subs.delete(listener)
+    if (subs.size === 0) map.delete(sessionId)
+  }
+}
+
+export function routeLabel(provider, model) {
+  return `${provider} / ${model}`
+}
+
+// ---------------------------------------------------------------------------
+// Per-task advisor usage ledger (numbers only: no prompts, no diffs, no replies)
+// ---------------------------------------------------------------------------
+
+const LEDGER_LIMIT = 40
+
+/** One human-friendly token count. */
+function scaled(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return '0'
+  return value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(Math.round(value))
+}
+
+/**
+ * Accumulate one advisor call into a task usage record.
+ *
+ * Only accounting metadata is kept: a session never reports prompts, diffs or
+ * model replies here, so an exported or displayed usage line cannot leak the
+ * conversation it measured.
+ *
+ * @param usage - mutable per-task aggregate.
+ * @param call - one finished call: `{ kind, usage, durationMs, truncated, unavailable }`.
+ * @returns the same aggregate, for chaining.
+ */
+export function recordAdvisorUsage(usage, call) {
+  if (usage === undefined || call === undefined) return usage
+  const number = value => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.round(value) : 0)
+  const tokens = call.usage ?? {}
+  usage.calls = (usage.calls ?? 0) + 1
+  usage.input += number(tokens.inputTokens)
+  usage.output += number(tokens.outputTokens)
+  usage.cached += number(tokens.cacheReadTokens)
+  usage.thinking += number(tokens.reasoningTokens)
+  usage.durationMs += number(call.durationMs)
+  if (call.unavailable === true) usage.unavailable = (usage.unavailable ?? 0) + 1
+  if (call.truncated === true) usage.truncated = (usage.truncated ?? 0) + 1
+  usage.lastAt = Date.now()
+  if (usage.calls > LEDGER_LIMIT) {
+    // The aggregate is cumulative for the task; only the counters matter after
+    // the cap, so nothing is trimmed out of the totals.
+  }
+  return usage
+}
+
+/** One compact line of task advisor spend, or undefined when nothing was spent. */
+export function usageLine(usage) {
+  if (usage === undefined || typeof usage.calls !== 'number' || usage.calls === 0) return undefined
+  const cached = usage.input > 0 && typeof usage.cached === 'number' && usage.cached > 0
+    ? ` (${Math.min(100, Math.round((usage.cached / usage.input) * 100))}% cached)`
+    : ''
+  const thinking = typeof usage.thinking === 'number' && usage.thinking > 0 ? `, ${scaled(usage.thinking)} thinking` : ''
+  const elapsed = typeof usage.durationMs === 'number' && usage.durationMs > 0
+    ? `, ${(usage.durationMs / 1000).toFixed(1)}s`
+    : ''
+  return `advisor so far: ${usage.calls} call(s), ${scaled(usage.input)} in${cached}, ${scaled(usage.output)} out${thinking}${elapsed}`
+}
+
+/** Empty per-task usage aggregate. */
+export function emptyUsage() {
+  return { calls: 0, input: 0, output: 0, cached: 0, thinking: 0, durationMs: 0, unavailable: 0, truncated: 0 }
+}

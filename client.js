@@ -1,0 +1,1207 @@
+/*
+ * Advisor mode — browser half.
+ *
+ * Provides cohesive advisor-model & intervention-mode configuration BOTH before
+ * a conversation starts (home / blank session) and during an active session:
+ *
+ *   1. `conversation.hero.options` — compact pill beside the mode selector on
+ *      the home screen (before conversation).
+ *   2. `conversation.input.model.options` — native-styled "Advisor" row inside
+ *      the composer's bottom-right model selector (both before & during).
+ *   3. `conversation.session.header.actions` — compact status/selector pill in
+ *      the conversation header (during conversation).
+ *   4. `/advisor` slash command via `commandUi` (both before & during).
+ *   5. `conversation.composer.dock` — live status bar when an advisor call or
+ *      periodic review is running (or just completed silently).
+ */
+window.__ModuleLoader__.load({
+  id: 'dsh-advisor-mode',
+  factory(require) {
+    const React = require('react')
+    const ReactDOM = require('react-dom')
+    const h = React.createElement
+    const { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } = React
+
+    const zh = typeof navigator !== 'undefined' && /^zh/i.test(navigator.language ?? '')
+    const copy = zh
+      ? {
+          pick: '选择顾问模型',
+          seat: '顾问',
+          noneShort: '无',
+          noneRow: '无（暂不使用顾问）',
+          noneDesc: '不自动或主动调用顾问，仅保留标准模式能力',
+          title: '顾问设置',
+          detail: '主模型在关键节点把完整对话（含工具结果和图片）交给所选顾问模型审阅；若选择自定义 Provider 或第三方模型，内容将发送给对应服务商。顾问只返回建议，不能读写文件或执行命令。',
+          scopeBefore: '对话前 · 将保存为所有新顾问对话的默认配置',
+          scopeDuring: '对话中 · 默认仅应用于当前对话',
+          alsoDefault: '同时设为新对话默认',
+          interventionLabel: '介入方式',
+          onDemand: '按需咨询',
+          onDemandHint: '主模型在动手前、卡住时、换方案前、交付前主动咨询',
+          proactive: '定期审阅',
+          proactiveHint: '隐藏工具，系统按步数自动巡检并在交付前复核',
+          hybrid: '混合',
+          hybridHint: '保留 consult_advisor 随时主动求助，同时按步数兜底巡检；只读探索权重低，写文件与连续报错会更快触发',
+          intervalLabel: '巡检间隔',
+          stepsUnit: '步',
+          searchPlaceholder: '搜索模型或提供方…',
+          loading: '正在读取模型目录…',
+          empty: '没有可用的模型路由。',
+          noMatch: '没有匹配的模型。',
+          error: '操作失败',
+          refresh: '刷新模型',
+          close: '关闭',
+          effortLabel: '推理强度',
+          effortDefault: '默认',
+          visionBadge: '视觉',
+          largeCtxBadge: '大窗口·高用量',
+          proactiveTag: '定期',
+          cmdLabel: '顾问模型',
+          cmdDesc: '选择或切换当前任务的顾问模型',
+          cmdAdvanced: '打开顾问高级设置（推理强度 / 定期审阅）…',
+          cmdAdvancedDetail: '配置介入方式、步数间隔与推理强度',
+          waiting: '正在咨询顾问',
+          periodicWaiting: '顾问定期巡检中',
+          finalWaiting: '顾问交付复核中',
+          waitedPrefix: '已等待',
+          interruptHint: '单次最长 5 分钟，发送消息或点击停止可打断',
+          noConcerns: '顾问定期巡检：没有发现问题',
+          stepPrefix: '第',
+          stepSuffix: '步',
+          unavailable: '顾问暂不可用',
+          toolTitle: '咨询顾问',
+          toolExpandedInput: '咨询问题',
+          toolExpandedOutput: '顾问建议',
+        }
+      : {
+          pick: 'Choose advisor',
+          seat: 'Advisor',
+          noneShort: 'None',
+          noneRow: 'None (disable advisor)',
+          noneDesc: 'Keep Standard capabilities without calling an advisor model',
+          title: 'Advisor settings',
+          detail: 'The main model sends the full conversation (including tool results and images) to this model at key moments; custom providers or third-party models receive those contents. The advisor returns advice only and cannot act.',
+          scopeBefore: 'Before conversation · saved as the default for new Advisor chats',
+          scopeDuring: 'In conversation · applies to this chat only by default',
+          alsoDefault: 'Also set as default for new chats',
+          interventionLabel: 'Intervention',
+          onDemand: 'On demand',
+          onDemandHint: 'Main model calls consult_advisor at key checkpoints',
+          proactive: 'Periodic review',
+          proactiveHint: 'Hides the tool; runtime inspects on a weighted step count and before completion',
+          hybrid: 'Hybrid',
+          hybridHint: 'Keeps consult_advisor for on-demand help AND runs a periodic backstop; reads cost less, writes and repeated failures trigger sooner',
+          intervalLabel: 'Every',
+          stepsUnit: 'steps',
+          searchPlaceholder: 'Search models or providers…',
+          loading: 'Loading model directory…',
+          empty: 'No model routes are available.',
+          noMatch: 'No matching models.',
+          error: 'Action failed',
+          refresh: 'Refresh',
+          close: 'Close',
+          effortLabel: 'Effort',
+          effortDefault: 'default',
+          visionBadge: 'Vision',
+          largeCtxBadge: 'Large ctx·higher cost',
+          proactiveTag: 'Periodic',
+          cmdLabel: 'Advisor',
+          cmdDesc: 'Choose or switch the advisor model for this task',
+          cmdAdvanced: 'Open advisor settings (reasoning effort / periodic review)…',
+          cmdAdvancedDetail: 'Configure intervention mode, interval, and reasoning effort',
+          waiting: 'Consulting advisor',
+          periodicWaiting: 'Advisor periodic check',
+          finalWaiting: 'Advisor pre-delivery review',
+          waitedPrefix: 'waiting',
+          interruptHint: 'up to 5 min; send a message or stop to interrupt',
+          noConcerns: 'Advisor periodic check: no concerns found',
+          stepPrefix: 'step ',
+          stepSuffix: '',
+          unavailable: 'Advisor unavailable',
+          toolTitle: 'Consulting advisor',
+          toolExpandedInput: 'Question',
+          toolExpandedOutput: 'Advice',
+        }
+
+    const INTERVAL_OPTIONS = [5, 10, 15, 20]
+
+    const css = `
+      .dsh-adv-pill{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border-radius:999px;border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.28));background:var(--dsw-alias-bg-overlay,transparent);color:var(--dsw-alias-label-primary,inherit);font:inherit;font-size:12px;line-height:1;cursor:pointer;white-space:nowrap;max-width:240px;transition:background-color .12s,border-color .12s}
+      .dsh-adv-pill:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12))}
+      .dsh-adv-pill:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#2ea8fb);outline-offset:2px}
+      .dsh-adv-pill[data-empty=true]{border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary,#2ea8fb) 45%,var(--dsw-alias-border-l2,rgba(127,127,127,.28)));color:var(--dsw-alias-state-business-primary,#2ea8fb)}
+      .dsh-adv-pill[data-running=true]{border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary,#2ea8fb) 55%,transparent)}
+      .dsh-adv-pill-name{overflow:hidden;text-overflow:ellipsis}
+      .dsh-adv-pill-tag{font-size:10px;padding:1px 5px;border-radius:999px;background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#2ea8fb) 14%,transparent);color:var(--dsw-alias-state-business-primary,#2ea8fb);flex:none}
+      .dsh-adv-dot{width:6px;height:6px;border-radius:999px;background:var(--dsw-alias-state-business-primary,#2ea8fb);flex:none;animation:dsh-adv-pulse 1.2s ease-in-out infinite}
+      @keyframes dsh-adv-pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.82)}}
+
+      .dsh-adv-menu-cell{box-sizing:border-box;border-radius:var(--dsw-radius-md,8px);width:auto;min-width:100%;height:34px;color:var(--dsw-alias-label-primary,inherit);cursor:pointer;text-align:left;background:0 0;border:none;outline:none;align-items:center;gap:6px;padding:0 8px;font:inherit;font-size:13px;line-height:20px;display:flex}
+      .dsh-adv-menu-cell:hover,.dsh-adv-menu-cell:focus-visible{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12))}
+      .dsh-adv-menu-cell:disabled{opacity:.5;cursor:default}
+      .dsh-adv-menu-label{white-space:nowrap;flex:none}
+      .dsh-adv-menu-val{text-overflow:ellipsis;white-space:nowrap;text-align:right;min-width:0;color:var(--dsw-alias-label-tertiary,#888);flex:auto;overflow:hidden;font-size:12px}
+      .dsh-adv-menu-chev{width:12px;height:12px;color:var(--dsw-alias-menu-icon,var(--dsw-alias-label-tertiary,#888));flex:none}
+
+      .dsh-adv-dock{display:flex;align-items:center;gap:8px;padding:6px 12px;margin-bottom:6px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.22));background:var(--dsw-alias-bg-module-platform,rgba(127,127,127,.06));font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary,#666)}
+      .dsh-adv-dock-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .dsh-adv-dock-close{border:0;background:transparent;color:inherit;cursor:pointer;font-size:14px;padding:0 4px;border-radius:6px;opacity:.75}
+      .dsh-adv-dock-close:hover{opacity:1;background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12))}
+
+      .dsh-adv-overlay{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;background:rgba(0,0,0,.38);padding:16px}
+      .dsh-adv-dialog{width:min(520px,calc(100vw - 32px));max-height:min(82vh,680px);display:flex;flex-direction:column;overflow:hidden;border-radius:16px;background:var(--dsw-alias-bg-module-platform,#fff);color:var(--dsw-alias-label-primary,#111);box-shadow:0 24px 64px rgba(0,0,0,.32);border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.22))}
+      .dsh-adv-head{display:flex;align-items:flex-start;gap:12px;padding:18px 20px 12px;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.12))}
+      .dsh-adv-head h2{margin:0;font-size:16px;font-weight:600;line-height:22px}
+      .dsh-adv-head p{margin:4px 0 0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary,#666)}
+      .dsh-adv-close{margin-left:auto;border:0;background:transparent;color:var(--dsw-alias-label-secondary,#666);font-size:18px;line-height:24px;cursor:pointer;border-radius:8px;padding:0 6px}
+      .dsh-adv-close:hover,.dsh-adv-close:focus-visible{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12));outline:none}
+
+      .dsh-adv-controls{padding:12px 20px;display:flex;flex-direction:column;gap:10px;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.12));background:var(--dsw-alias-bg-base,transparent)}
+      .dsh-adv-scope{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--dsw-alias-label-secondary,#666)}
+      .dsh-adv-checklabel{display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:var(--dsw-alias-label-primary,inherit);user-select:none}
+      .dsh-adv-seg-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+      .dsh-adv-seg-title{font-size:12px;color:var(--dsw-alias-label-secondary,#666);min-width:56px}
+      .dsh-adv-seg{display:inline-flex;padding:2px;border-radius:9px;background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.1));gap:2px}
+      .dsh-adv-seg-btn{border:0;background:transparent;color:var(--dsw-alias-label-secondary,#666);border-radius:7px;padding:4px 10px;font:inherit;font-size:12px;cursor:pointer;transition:background-color .12s,color .12s}
+      .dsh-adv-seg-btn[aria-pressed=true]{background:var(--dsw-alias-bg-module-platform,#fff);color:var(--dsw-alias-label-primary,#111);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.12)}
+      .dsh-adv-hint{font-size:11px;color:var(--dsw-alias-label-tertiary,#888);line-height:16px}
+      .dsh-adv-intervals{display:inline-flex;align-items:center;gap:4px}
+      .dsh-adv-int-btn{border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.25));background:transparent;color:inherit;border-radius:7px;padding:2px 8px;font:inherit;font-size:11px;cursor:pointer}
+      .dsh-adv-int-btn[aria-pressed=true]{border-color:var(--dsw-alias-state-business-primary,#2ea8fb);color:var(--dsw-alias-state-business-primary,#2ea8fb);background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#2ea8fb) 10%,transparent);font-weight:600}
+
+      .dsh-adv-search-wrap{padding:10px 20px 6px}
+      .dsh-adv-search{width:100%;box-sizing:border-box;border-radius:9px;border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.25));background:var(--dsw-alias-bg-base,transparent);color:inherit;padding:7px 10px;font:inherit;font-size:13px;outline:none}
+      .dsh-adv-search:focus{border-color:var(--dsw-alias-state-business-primary,#2ea8fb)}
+
+      .dsh-adv-list{flex:1;overflow:auto;padding:4px 0 8px}
+      .dsh-adv-status{padding:10px 20px;font-size:12px;color:var(--dsw-alias-label-secondary,#666)}
+      .dsh-adv-error{padding:6px 20px;font-size:12px;color:var(--dsw-alias-state-error-primary,#d33)}
+      .dsh-adv-group{padding:4px 0 6px}
+      .dsh-adv-group h3{margin:0;padding:6px 20px 4px;font-size:11px;font-weight:600;letter-spacing:.02em;text-transform:uppercase;color:var(--dsw-alias-label-tertiary,#888)}
+      .dsh-adv-row{display:flex;align-items:center;gap:10px;width:100%;border:0;background:transparent;color:inherit;text-align:left;padding:8px 20px;font:inherit;font-size:13px;line-height:18px;cursor:pointer}
+      .dsh-adv-row:hover,.dsh-adv-row:focus-visible{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.1));outline:none}
+      .dsh-adv-row[aria-current=true]{background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#2ea8fb) 7%,transparent)}
+      .dsh-adv-row-main{display:flex;flex-direction:column;min-width:0;flex:1}
+      .dsh-adv-row-top{display:flex;align-items:center;gap:6px;min-width:0}
+      .dsh-adv-row-name{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .dsh-adv-row[aria-current=true] .dsh-adv-row-name{font-weight:600}
+      .dsh-adv-badge{font-size:10px;padding:1px 5px;border-radius:5px;border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.25));color:var(--dsw-alias-label-secondary,#666);flex:none}
+      .dsh-adv-badge[data-warn=true]{border-color:color-mix(in srgb,#d97706 45%,transparent);color:#b45309}
+      .dsh-adv-tool{margin:2px 0;border-radius:10px;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.18));background:var(--dsw-alias-bg-module-platform,transparent);font-size:12px;line-height:18px}
+      .dsh-adv-tool-head{display:flex;align-items:center;gap:8px;width:100%;border:0;background:transparent;color:inherit;text-align:left;padding:7px 11px;font:inherit;cursor:pointer;border-radius:10px}
+      .dsh-adv-tool-head:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.08))}
+      .dsh-adv-tool-title{font-weight:600;color:var(--dsw-alias-label-primary,inherit);flex:none}
+      .dsh-adv-tool-meta{color:var(--dsw-alias-label-secondary,#666);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
+      .dsh-adv-tool-body{padding:8px 12px 10px;border-top:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.12));display:flex;flex-direction:column;gap:8px}
+      .dsh-adv-tool-sec{font-size:11px;font-weight:600;color:var(--dsw-alias-label-tertiary,#888);margin-bottom:2px}
+      .dsh-adv-tool-pre{margin:0;white-space:pre-wrap;word-break:break-word;font-size:12px;line-height:19px;color:var(--dsw-alias-label-primary,inherit)}
+      .dsh-adv-id{font-size:11px;color:var(--dsw-alias-label-tertiary,#888);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .dsh-adv-check{margin-left:auto;color:var(--dsw-alias-state-business-primary,#2ea8fb);font-size:13px;font-weight:700;flex:none}
+      .dsh-adv-efforts{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:4px 20px 8px 20px}
+      .dsh-adv-efforts-lbl{font-size:11px;color:var(--dsw-alias-label-tertiary,#888)}
+      .dsh-adv-effort-btn{border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.25));background:transparent;color:inherit;border-radius:999px;padding:2px 9px;font:inherit;font-size:11px;cursor:pointer}
+      .dsh-adv-effort-btn[aria-pressed=true]{border-color:var(--dsw-alias-state-business-primary,#2ea8fb);color:var(--dsw-alias-state-business-primary,#2ea8fb);background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#2ea8fb) 12%,transparent);font-weight:600}
+
+      .dsh-adv-foot{display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:10px 20px 14px;border-top:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.12))}
+      .dsh-adv-btn{border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.3));background:transparent;color:inherit;border-radius:9px;padding:6px 12px;font:inherit;font-size:12px;cursor:pointer}
+      .dsh-adv-btn:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.1))}
+    `
+
+    function AdvisorGlyph(props) {
+      return h('svg', {
+        viewBox: '0 0 16 16',
+        width: 15,
+        height: 15,
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.4,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': true,
+        ...props,
+      },
+      h('circle', { cx: 8, cy: 8, r: 5.75 }),
+      h('circle', { cx: 8, cy: 8, r: 2.1, fill: 'currentColor', stroke: 'none' }))
+    }
+
+    function ChevronRight(props) {
+      return h('svg', {
+        viewBox: '0 0 16 16',
+        width: 12,
+        height: 12,
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.7,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': true,
+        ...props,
+      }, h('path', { d: 'M6 3.5L10.5 8L6 12.5' }))
+    }
+
+    function formatContext(ctxWin) {
+      if (typeof ctxWin !== 'number' || !Number.isFinite(ctxWin) || ctxWin <= 0) return undefined
+      if (ctxWin >= 1_000_000) return `${Math.round(ctxWin / 100_000) / 10}M`
+      return `${Math.round(ctxWin / 1000)}K`
+    }
+
+    async function fetchState(sessionId, refresh = false) {
+      const params = new URLSearchParams()
+      if (typeof sessionId === 'string' && sessionId.length > 0) params.set('sessionId', sessionId)
+      if (refresh) params.set('refresh', '1')
+      const qs = params.toString()
+      const response = await fetch(`/api/advisor-mode/state${qs ? `?${qs}` : ''}`, {
+        cache: 'no-store',
+        credentials: 'same-origin',
+      })
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      return response.json()
+    }
+
+    async function postSelect(payload) {
+      const response = await fetch('/api/advisor-mode/select', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+      const data = await response.json().catch(() => ({}))
+      if (!response.ok) throw new Error(data.error ?? `HTTP ${response.status}`)
+      return data
+    }
+
+    function createStore(ctx) {
+      const bySession = new Map()
+      const inflight = new Map()
+      const listeners = new Set()
+      let dialogSessionId
+      let dialogOpen = false
+      let dialogReturnFocus = null
+      let styleInjected = false
+      let dismissedNoConcernsAt = 0
+      const dialogHosts = []
+
+      function emit() {
+        for (const fn of listeners) {
+          try { fn() } catch {}
+        }
+      }
+
+      function ensureStyle() {
+        if (styleInjected || typeof document === 'undefined') return
+        styleInjected = true
+        const tag = document.createElement('style')
+        tag.setAttribute('data-dsh-advisor-mode', '')
+        tag.textContent = css
+        document.head.appendChild(tag)
+        return () => {
+          tag.remove()
+          styleInjected = false
+        }
+      }
+
+      function sessionSummary(sessionId) {
+        if (typeof sessionId !== 'string' || sessionId.length === 0) return undefined
+        try {
+          return ctx.get?.('sessions')?.list?.getSnapshot?.()?.byId?.[sessionId]
+        } catch {
+          return undefined
+        }
+      }
+
+      function isSubagentSession(sessionId) {
+        if (typeof sessionId !== 'string' || sessionId.length === 0) return false
+        try {
+          const sessions = ctx.get?.('sessions')
+          if (typeof sessions?.subagentAddress === 'function' && sessions.subagentAddress(sessionId) !== undefined) {
+            return true
+          }
+        } catch {}
+        return false
+      }
+
+      function sessionStatus(sessionId) {
+        const key = sessionId ?? '__global__'
+        const fetched = bySession.get(key)
+        const summary = sessionSummary(sessionId)
+        const subagent = isSubagentSession(sessionId) || fetched?.isSubagent === true
+        const reactivePreset = summary?.projectionValues?.agentPreset
+        const active = !subagent && (
+          typeof reactivePreset === 'string'
+            ? reactivePreset === 'advisor'
+            : (fetched?.active ?? false)
+        )
+        const isBlank = typeof summary?.blank === 'boolean'
+          ? summary.blank
+          : (fetched?.isBlank ?? true)
+        return {
+          ...(fetched ?? {}),
+          active,
+          isBlank,
+          isSubagent: subagent,
+          ready: fetched !== undefined,
+        }
+      }
+
+      const eventSources = new Map()
+      function retainEvents(sessionId) {
+        if (typeof EventSource === 'undefined' || typeof sessionId !== 'string' || sessionId.length === 0) {
+          return () => {}
+        }
+        let entry = eventSources.get(sessionId)
+        if (entry === undefined) {
+          const es = new EventSource(`/api/advisor-mode/events?sessionId=${encodeURIComponent(sessionId)}`)
+          entry = { refs: 0, es }
+          es.addEventListener('live', (event) => {
+            try {
+              const payload = JSON.parse(event.data)
+              const prev = bySession.get(sessionId) ?? {}
+              bySession.set(sessionId, {
+                ...prev,
+                live: payload.live === null ? undefined : payload.live,
+              })
+              emit()
+            } catch {}
+          })
+          eventSources.set(sessionId, entry)
+        }
+        entry.refs += 1
+        return () => {
+          entry.refs -= 1
+          if (entry.refs <= 0) {
+            try { entry.es.close() } catch {}
+            eventSources.delete(sessionId)
+          }
+        }
+      }
+
+      async function load(sessionId, refresh = false) {
+        const key = sessionId ?? '__global__'
+        if (!refresh && inflight.has(key)) return inflight.get(key)
+        const promise = fetchState(sessionId, refresh)
+          .then((next) => {
+            bySession.set(key, next)
+            emit()
+            return next
+          })
+          .finally(() => {
+            if (inflight.get(key) === promise) inflight.delete(key)
+          })
+        inflight.set(key, promise)
+        return promise
+      }
+
+      async function update(sessionId, payload) {
+        const res = await postSelect({ ...payload, ...(sessionId ? { sessionId } : {}) })
+        const key = sessionId ?? '__global__'
+        const prev = bySession.get(key)
+        if (prev !== undefined) {
+          bySession.set(key, {
+            ...prev,
+            selection: res.selection,
+            selectionScope: res.selectionScope,
+            globalSelection: res.globalSelection,
+            intervention: res.intervention,
+            reviewEverySteps: res.reviewEverySteps,
+          })
+        }
+        emit()
+        await load(sessionId, false).catch(() => {})
+        return res
+      }
+
+      function openDialog(sessionId, triggerEl = null) {
+        dialogSessionId = sessionId
+        dialogOpen = true
+        dialogReturnFocus = triggerEl
+        void load(sessionId, false).catch(() => {})
+        emit()
+      }
+
+      function closeDialog() {
+        dialogOpen = false
+        const target = dialogReturnFocus
+        dialogReturnFocus = null
+        emit()
+        if (target && typeof target.focus === 'function') {
+          try { target.focus() } catch {}
+        }
+      }
+
+      function dismissNoConcerns(updatedAt) {
+        dismissedNoConcernsAt = updatedAt ?? Date.now()
+        emit()
+      }
+
+      return {
+        subscribe(fn) {
+          listeners.add(fn)
+          return () => listeners.delete(fn)
+        },
+        registerDialogHost(id) {
+          if (!dialogHosts.includes(id)) dialogHosts.push(id)
+          return () => {
+            const idx = dialogHosts.indexOf(id)
+            if (idx >= 0) dialogHosts.splice(idx, 1)
+          }
+        },
+        isPrimaryDialogHost(id) {
+          return dialogHosts[0] === id
+        },
+        sessionStatus,
+        retainEvents,
+        load,
+        update,
+        openDialog,
+        closeDialog,
+        getDialog: () => ({ open: dialogOpen, sessionId: dialogSessionId }),
+        getDismissedAt: () => dismissedNoConcernsAt,
+        dismissNoConcerns,
+        ensureStyle,
+        emit,
+      }
+    }
+
+    function resolveDisplayName(state) {
+      const sel = state?.selection
+      if (sel === null) return copy.noneShort
+      if (sel === undefined) return undefined
+      for (const p of state.providers ?? []) {
+        if (p.provider !== sel.provider) continue
+        for (const m of p.models ?? []) {
+          if (m.model === sel.model) return m.name ?? sel.model
+        }
+      }
+      return sel.model
+    }
+
+    function useAdvisorSession(store, ctx, sessionId) {
+      const [, setTick] = useState(0)
+      useEffect(() => store.subscribe(() => setTick(n => n + 1)), [store])
+
+      // React immediately when the user switches preset or session status changes.
+      useEffect(() => {
+        let stopSessions
+        try {
+          const sessions = ctx.get?.('sessions')
+          if (sessions?.list?.subscribe) {
+            let lastKey = ''
+            stopSessions = sessions.list.subscribe(() => {
+              const s = sessionId ? sessions.list.getSnapshot()?.byId?.[sessionId] : undefined
+              const nextKey = `${s?.projectionValues?.agentPreset ?? ''}|${s?.blank ?? ''}`
+              if (nextKey !== lastKey) {
+                lastKey = nextKey
+                store.emit()
+                void store.load(sessionId, false).catch(() => {})
+              }
+            })
+          }
+        } catch {}
+        return () => { stopSessions?.() }
+      }, [ctx, store, sessionId])
+
+      useEffect(() => {
+        void store.load(sessionId, false).catch(() => {})
+      }, [store, sessionId])
+
+      const state = store.sessionStatus(sessionId)
+      const isRunning = state?.live?.status === 'running'
+
+      useEffect(() => {
+        if (!state.active) return
+        return store.retainEvents(sessionId)
+      }, [store, sessionId, state.active])
+
+      useEffect(() => {
+        if (!state.active) return
+        const intervalMs = isRunning ? 2000 : 12000
+        const timer = window.setInterval(() => {
+          if (document.visibilityState === 'visible') {
+            void store.load(sessionId, false).catch(() => {})
+          }
+        }, intervalMs)
+        return () => window.clearInterval(timer)
+      }, [store, sessionId, state.active, isRunning])
+
+      return state
+    }
+
+    function AdvisorDialogHost({ store, ctx, hostId }) {
+      const [, setTick] = useState(0)
+      useEffect(() => store.subscribe(() => setTick(n => n + 1)), [store])
+      useEffect(() => store.registerDialogHost(hostId), [store, hostId])
+      const { open, sessionId } = store.getDialog()
+      const state = useAdvisorSession(store, ctx, sessionId)
+
+      const [query, setQuery] = useState('')
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState(undefined)
+      const [alsoDefault, setAlsoDefault] = useState(false)
+      const dialogRef = useRef(null)
+      const searchRef = useRef(null)
+
+      const isPrimary = store.isPrimaryDialogHost(hostId)
+      const activeOpen = open && isPrimary
+
+      useEffect(() => {
+        if (!activeOpen) return
+        setError(undefined)
+        setQuery('')
+        setAlsoDefault(false)
+        void store.load(sessionId, false).catch((cause) => {
+          setError(cause instanceof Error ? cause.message : String(cause))
+        })
+        const timer = window.setTimeout(() => {
+          searchRef.current?.focus()
+        }, 0)
+        const onKey = (event) => {
+          if (event.key === 'Escape') {
+            event.preventDefault()
+            store.closeDialog()
+          }
+        }
+        window.addEventListener('keydown', onKey)
+        return () => {
+          window.clearTimeout(timer)
+          window.removeEventListener('keydown', onKey)
+        }
+      }, [activeOpen, store])
+
+      const isBlank = state.isBlank !== false || typeof sessionId !== 'string' || sessionId.length === 0
+      const scope = isBlank ? 'global' : 'session'
+      const current = state.selection
+      const intervention = state.intervention ?? 'on_demand'
+      const reviewEverySteps = state.reviewEverySteps ?? 10
+      const providers = state.providers ?? []
+
+      const normalizedQuery = query.trim().toLowerCase()
+      const filteredProviders = useMemo(() => {
+        if (!normalizedQuery) return providers
+        return providers.map((p) => {
+          const pName = (p.name ?? p.provider ?? '').toLowerCase()
+          const pMatch = pName.includes(normalizedQuery) || p.provider.toLowerCase().includes(normalizedQuery)
+          const models = (p.models ?? []).filter((m) =>
+            pMatch
+            || (m.name ?? '').toLowerCase().includes(normalizedQuery)
+            || (m.model ?? '').toLowerCase().includes(normalizedQuery),
+          )
+          return { ...p, models }
+        }).filter(p => p.models.length > 0 || p.error !== undefined)
+      }, [providers, normalizedQuery])
+
+      if (!activeOpen) return null
+
+      const applyPatch = async (patch) => {
+        setBusy(true)
+        setError(undefined)
+        try {
+          await store.update(sessionId, {
+            ...patch,
+            scope,
+            ...(scope === 'session' && alsoDefault ? { alsoSetDefault: true } : {}),
+          })
+        } catch (cause) {
+          setError(cause instanceof Error ? cause.message : String(cause))
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      const pickModel = async (providerId, modelObj, effort) => {
+        const chosenEffort = effort
+          ?? (current && current.provider === providerId && current.model === modelObj.model
+            ? current.reasoningEffort
+            : modelObj.defaultEffort)
+        await applyPatch({
+          provider: providerId,
+          model: modelObj.model,
+          ...(chosenEffort ? { reasoningEffort: chosenEffort } : {}),
+        })
+      }
+
+      const pickNone = async () => {
+        await applyPatch({ clear: true })
+        store.closeDialog()
+      }
+
+      return ReactDOM.createPortal(
+        h('div', {
+          className: 'dsh-adv-overlay',
+          role: 'presentation',
+          onMouseDown: (e) => {
+            if (e.target === e.currentTarget) store.closeDialog()
+          },
+        }, h('div', {
+          className: 'dsh-adv-dialog',
+          role: 'dialog',
+          'aria-modal': 'true',
+          'aria-label': copy.title,
+          tabIndex: -1,
+          ref: dialogRef,
+        }, [
+          h('div', { className: 'dsh-adv-head', key: 'head' }, [
+            h('div', { key: 'copy' }, [
+              h('h2', { key: 't' }, copy.title),
+              h('p', { key: 'd' }, copy.detail),
+            ]),
+            h('button', {
+              key: 'x',
+              type: 'button',
+              className: 'dsh-adv-close',
+              'aria-label': copy.close,
+              onClick: () => store.closeDialog(),
+            }, '×'),
+          ]),
+          h('div', { className: 'dsh-adv-controls', key: 'controls' }, [
+            h('div', { className: 'dsh-adv-scope', key: 'scope' }, [
+              h('span', { key: 'lbl' }, isBlank ? copy.scopeBefore : copy.scopeDuring),
+              !isBlank ? h('label', { className: 'dsh-adv-checklabel', key: 'def' }, [
+                h('input', {
+                  key: 'cb',
+                  type: 'checkbox',
+                  checked: alsoDefault,
+                  onChange: (e) => setAlsoDefault(e.target.checked),
+                }),
+                h('span', { key: 'txt' }, copy.alsoDefault),
+              ]) : null,
+            ]),
+            h('div', { className: 'dsh-adv-seg-row', key: 'mode' }, [
+              h('span', { className: 'dsh-adv-seg-title', key: 'lbl' }, copy.interventionLabel),
+              h('div', { className: 'dsh-adv-seg', key: 'seg' }, [
+                h('button', {
+                  key: 'ondemand',
+                  type: 'button',
+                  className: 'dsh-adv-seg-btn',
+                  'aria-pressed': intervention === 'on_demand',
+                  disabled: busy,
+                  onClick: () => void applyPatch({ intervention: 'on_demand' }),
+                }, copy.onDemand),
+                h('button', {
+                  key: 'proactive',
+                  type: 'button',
+                  className: 'dsh-adv-seg-btn',
+                  'aria-pressed': intervention === 'proactive',
+                  disabled: busy,
+                  onClick: () => void applyPatch({ intervention: 'proactive' }),
+                }, copy.proactive),
+                h('button', {
+                  key: 'hybrid',
+                  type: 'button',
+                  className: 'dsh-adv-seg-btn',
+                  'aria-pressed': intervention === 'hybrid',
+                  disabled: busy,
+                  onClick: () => void applyPatch({ intervention: 'hybrid' }),
+                }, copy.hybrid),
+              ]),
+              intervention !== 'on_demand' ? h('div', { className: 'dsh-adv-intervals', key: 'iv' }, [
+                h('span', { className: 'dsh-adv-hint', key: 'il' }, `${copy.intervalLabel} `),
+                ...INTERVAL_OPTIONS.map(n => h('button', {
+                  key: n,
+                  type: 'button',
+                  className: 'dsh-adv-int-btn',
+                  'aria-pressed': reviewEverySteps === n,
+                  disabled: busy,
+                  onClick: () => void applyPatch({ reviewEverySteps: n }),
+                }, `${n} ${copy.stepsUnit}`)),
+              ]) : null,
+            ]),
+            h('div', { className: 'dsh-adv-hint', key: 'hint' },
+              intervention === 'hybrid' ? copy.hybridHint
+                : intervention === 'proactive' ? copy.proactiveHint
+                  : copy.onDemandHint),
+          ]),
+          h('div', { className: 'dsh-adv-search-wrap', key: 'search' },
+            h('input', {
+              ref: searchRef,
+              type: 'search',
+              className: 'dsh-adv-search',
+              placeholder: copy.searchPlaceholder,
+              value: query,
+              onChange: (e) => setQuery(e.target.value),
+            }),
+          ),
+          error === undefined ? null : h('div', { className: 'dsh-adv-error', key: 'err' }, `${copy.error}: ${error}`),
+          h('div', { className: 'dsh-adv-list', key: 'list' }, [
+            h('button', {
+              key: '__none__',
+              type: 'button',
+              className: 'dsh-adv-row',
+              'aria-current': current === null,
+              disabled: busy,
+              onClick: () => void pickNone(),
+            }, [
+              h('div', { className: 'dsh-adv-row-main', key: 'm' }, [
+                h('span', { className: 'dsh-adv-row-name', key: 'n' }, copy.noneRow),
+                h('span', { className: 'dsh-adv-id', key: 'd' }, copy.noneDesc),
+              ]),
+              current === null ? h('span', { className: 'dsh-adv-check', key: 'c' }, '✓') : null,
+            ]),
+            !state.ready
+              ? h('div', { className: 'dsh-adv-status', key: 'loading' }, copy.loading)
+              : providers.length === 0
+                ? h('div', { className: 'dsh-adv-status', key: 'empty' }, copy.empty)
+                : filteredProviders.length === 0
+                  ? h('div', { className: 'dsh-adv-status', key: 'nomatch' }, copy.noMatch)
+                  : filteredProviders.map(provider =>
+                    h('div', { className: 'dsh-adv-group', key: provider.provider }, [
+                      h('h3', { key: 'h' }, provider.name ?? provider.provider),
+                      provider.error === undefined ? null : h('div', { className: 'dsh-adv-status', key: 'pe' }, provider.error),
+                      ...(provider.models ?? []).map((model) => {
+                        const selected = current !== null && current !== undefined
+                          && current.provider === provider.provider && current.model === model.model
+                        const ctxLabel = formatContext(model.contextWindow)
+                        const efforts = model.efforts ?? []
+                        return h(React.Fragment, { key: `${provider.provider}/${model.model}` }, [
+                          h('button', {
+                            key: 'row',
+                            type: 'button',
+                            className: 'dsh-adv-row',
+                            'aria-current': selected,
+                            disabled: busy,
+                            onClick: () => void pickModel(provider.provider, model),
+                          }, [
+                            h('div', { className: 'dsh-adv-row-main', key: 'm' }, [
+                              h('div', { className: 'dsh-adv-row-top', key: 'top' }, [
+                                h('span', { className: 'dsh-adv-row-name', key: 'n' }, model.name ?? model.model),
+                                ctxLabel ? h('span', { className: 'dsh-adv-badge', key: 'ctx' }, ctxLabel) : null,
+                                typeof model.contextWindow === 'number' && model.contextWindow >= 500_000
+                                  ? h('span', { className: 'dsh-adv-badge', 'data-warn': true, key: 'lctx' }, copy.largeCtxBadge)
+                                  : null,
+                                model.supportsImages ? h('span', { className: 'dsh-adv-badge', key: 'vis' }, copy.visionBadge) : null,
+                              ]),
+                              h('span', { className: 'dsh-adv-id', key: 'id' }, `${provider.provider} / ${model.model}`),
+                            ]),
+                            selected ? h('span', { className: 'dsh-adv-check', key: 'c' }, '✓') : null,
+                          ]),
+                          selected && efforts.length > 0
+                            ? h('div', { className: 'dsh-adv-efforts', key: 'eff' }, [
+                                h('span', { className: 'dsh-adv-efforts-lbl', key: 'el' }, `${copy.effortLabel}:`),
+                                ...efforts.map((eff) => {
+                                  const activeEff = (current?.reasoningEffort ?? model.defaultEffort) === eff
+                                  return h('button', {
+                                    key: eff,
+                                    type: 'button',
+                                    className: 'dsh-adv-effort-btn',
+                                    'aria-pressed': activeEff,
+                                    disabled: busy,
+                                    onClick: () => void pickModel(provider.provider, model, eff),
+                                  }, eff)
+                                }),
+                              ])
+                            : null,
+                        ])
+                      }),
+                    ]),
+                  ),
+          ]),
+          h('div', { className: 'dsh-adv-foot', key: 'foot' }, [
+            h('button', {
+              key: 'refresh',
+              type: 'button',
+              className: 'dsh-adv-btn',
+              disabled: busy,
+              onClick: () => void store.load(sessionId, true).catch(e => setError(e instanceof Error ? e.message : String(e))),
+            }, copy.refresh),
+            h('button', {
+              key: 'done',
+              type: 'button',
+              className: 'dsh-adv-btn',
+              onClick: () => store.closeDialog(),
+            }, copy.close),
+          ]),
+        ])),
+        document.body,
+      )
+    }
+
+    function AdvisorPill({ store, ctx, sessionId, placement }) {
+      const state = useAdvisorSession(store, ctx, sessionId)
+      const btnRef = useRef(null)
+      const [now, setNow] = useState(() => Date.now())
+
+      const live = state?.live
+      const running = live?.status === 'running'
+      useEffect(() => {
+        if (!running) return
+        const id = window.setInterval(() => setNow(Date.now()), 1000)
+        return () => window.clearInterval(id)
+      }, [running])
+
+      if (!state.active) return null
+      if (placement === 'hero' && !state.isBlank) return null
+      if (placement === 'header' && state.isBlank) return null
+
+      const modelName = resolveDisplayName(state)
+      const effort = state.selection && state.selection.reasoningEffort
+      const isProactive = state.intervention === 'proactive'
+      const isHybrid = state.intervention === 'hybrid'
+      const elapsedSec = running && typeof live.startedAt === 'number'
+        ? Math.max(0, Math.floor((now - live.startedAt) / 1000))
+        : 0
+
+      let textLabel
+      if (running) {
+        const prefix = live.kind === 'periodic' ? copy.periodicWaiting : live.kind === 'final' ? copy.finalWaiting : copy.waiting
+        textLabel = elapsedSec >= 2 ? `${prefix} · ${elapsedSec}s` : prefix
+      } else if (modelName === undefined) {
+        textLabel = copy.pick
+      } else {
+        textLabel = `${copy.seat} · ${modelName}${effort ? ` (${effort})` : ''}`
+      }
+
+      return h('button', {
+        ref: btnRef,
+        type: 'button',
+        className: 'dsh-adv-pill',
+        'data-empty': modelName === undefined && !running,
+        'data-running': running,
+        title: copy.title,
+        onClick: () => store.openDialog(sessionId, btnRef.current),
+      },
+      running ? h('span', { className: 'dsh-adv-dot', 'aria-hidden': true }) : h(AdvisorGlyph),
+      h('span', { className: 'dsh-adv-pill-name' }, textLabel),
+      isProactive && !running ? h('span', { className: 'dsh-adv-pill-tag' }, copy.proactiveTag) : null,
+      isHybrid && !running ? h('span', { className: 'dsh-adv-pill-tag' }, copy.hybrid) : null)
+    }
+
+    function AdvisorModelMenuOption({ store, ctx, sessionId, locked, dismiss }) {
+      const state = useAdvisorSession(store, ctx, sessionId)
+      if (!state.active) return null
+
+      const modelName = resolveDisplayName(state)
+      const effort = state.selection && state.selection.reasoningEffort
+      const valueText = modelName === undefined
+        ? copy.pick
+        : effort
+          ? `${modelName} · ${effort}`
+          : modelName
+
+      return h('button', {
+        type: 'button',
+        role: 'menuitem',
+        className: 'dsh-adv-menu-cell',
+        disabled: locked === true,
+        onClick: () => {
+          dismiss?.()
+          store.openDialog(sessionId, null)
+        },
+      }, [
+        h('span', { className: 'dsh-adv-menu-label', key: 'l' }, copy.seat),
+        h('span', { className: 'dsh-adv-menu-val', key: 'v' }, valueText),
+        h(ChevronRight, { className: 'dsh-adv-menu-chev', key: 'c' }),
+      ])
+    }
+
+    function AdvisorLiveDock({ store, ctx, sessionId }) {
+      const state = useAdvisorSession(store, ctx, sessionId)
+      const [now, setNow] = useState(() => Date.now())
+      const live = state?.live
+      const running = live?.status === 'running'
+
+      useEffect(() => {
+        if (!running) return
+        const id = window.setInterval(() => setNow(Date.now()), 1000)
+        return () => window.clearInterval(id)
+      }, [running])
+
+      if (!state.active || live === undefined) return null
+
+      if (running) {
+        const secs = typeof live.startedAt === 'number' ? Math.max(0, Math.floor((now - live.startedAt) / 1000)) : 0
+        const head = live.kind === 'periodic'
+          ? copy.periodicWaiting
+          : live.kind === 'final'
+            ? copy.finalWaiting
+            : copy.waiting
+        let line = `${head} (${live.model})`
+        if (secs >= 15) line += ` · ${copy.waitedPrefix} ${secs}s`
+        if (secs >= 35) line += ` · ${copy.interruptHint}`
+        return h('div', { className: 'dsh-adv-dock', role: 'status' }, [
+          h('span', { className: 'dsh-adv-dot', key: 'd', 'aria-hidden': true }),
+          h('span', { className: 'dsh-adv-dock-text', key: 't' }, line),
+        ])
+      }
+
+      const dismissedAt = store.getDismissedAt()
+      if (live.status === 'no_concerns' && typeof live.updatedAt === 'number'
+        && live.updatedAt > dismissedAt && Date.now() - live.updatedAt < 15_000) {
+        const stepPart = live.step !== undefined ? ` (${copy.stepPrefix}${live.step}${copy.stepSuffix})` : ''
+        return h('div', { className: 'dsh-adv-dock', role: 'status' }, [
+          h(AdvisorGlyph, { key: 'g' }),
+          h('span', { className: 'dsh-adv-dock-text', key: 't' }, `${copy.noConcerns}${stepPart}`),
+          h('button', {
+            key: 'x',
+            type: 'button',
+            className: 'dsh-adv-dock-close',
+            'aria-label': copy.close,
+            onClick: () => store.dismissNoConcerns(live.updatedAt),
+          }, '×'),
+        ])
+      }
+
+      return null
+    }
+
+    function parseToolResultText(block) {
+      if (!block || !Array.isArray(block.content)) return ''
+      return block.content
+        .map(part => (part?.type === 'text' ? String(part.text ?? '') : ''))
+        .filter(Boolean)
+        .join('\n')
+    }
+
+    function AdvisorToolView({ store, ctx, sessionId, block, useDisclosure }) {
+      const state = useAdvisorSession(store, ctx, sessionId)
+      const disclosure = typeof useDisclosure === 'function' ? useDisclosure() : { expanded: false, toggle: () => {} }
+      const startedAtRef = useRef(Date.now())
+      const [now, setNow] = useState(() => Date.now())
+
+      const done = block !== undefined && block !== null && 'kind' in block
+      const running = !done
+      useEffect(() => {
+        if (!running) return
+        const id = window.setInterval(() => setNow(Date.now()), 1000)
+        return () => window.clearInterval(id)
+      }, [running])
+
+      const question = !done
+        ? (typeof block?.args?.text === 'function' ? (block.args.text('question') ?? '') : '')
+        : (() => {
+            try {
+              const parsed = JSON.parse(block?.call?.argsRaw ?? '{}')
+              return typeof parsed.question === 'string' ? parsed.question : ''
+            } catch {
+              return ''
+            }
+          })()
+
+      const modelName = resolveDisplayName(state) ?? state?.selection?.model ?? ''
+      if (running) {
+        const startedAt = state?.live?.status === 'running' && typeof state.live.startedAt === 'number'
+          ? state.live.startedAt
+          : startedAtRef.current
+        const secs = Math.max(0, Math.floor((now - startedAt) / 1000))
+        const parts = [modelName, question].filter(Boolean)
+        if (secs >= 15) parts.push(`${copy.waitedPrefix} ${secs}s`)
+        if (secs >= 35) parts.push(copy.interruptHint)
+        return h('div', { className: 'dsh-adv-tool' },
+          h('div', { className: 'dsh-adv-tool-head' }, [
+            h('span', { className: 'dsh-adv-dot', key: 'd', 'aria-hidden': true }),
+            h('span', { className: 'dsh-adv-tool-title', key: 't' }, copy.toolTitle),
+            h('span', { className: 'dsh-adv-tool-meta', key: 'm' }, parts.join(' · ')),
+          ]),
+        )
+      }
+
+      const rawOut = parseToolResultText(block)
+      const lines = rawOut.split('\n')
+      const firstLine = lines[0] ?? ''
+      const bodyText = firstLine.startsWith('Advisor · ')
+        ? lines.slice(1).join('\n').trim()
+        : rawOut.trim()
+      const headerLabel = firstLine.startsWith('Advisor · ')
+        ? firstLine.replace(/^Advisor · /, '')
+        : modelName
+
+      return h('div', { className: 'dsh-adv-tool' }, [
+        h('button', {
+          key: 'head',
+          type: 'button',
+          className: 'dsh-adv-tool-head',
+          'aria-expanded': disclosure.expanded === true,
+          onClick: () => disclosure.toggle?.(),
+        }, [
+          h(AdvisorGlyph, { key: 'g' }),
+          h('span', { className: 'dsh-adv-tool-title', key: 't' }, copy.toolTitle),
+          h('span', { className: 'dsh-adv-tool-meta', key: 'm' },
+            [headerLabel, question].filter(Boolean).join(' · ')),
+          h(ChevronRight, {
+            key: 'c',
+            style: { transform: disclosure.expanded ? 'rotate(90deg)' : 'none', transition: 'transform .12s', flex: 'none' },
+          }),
+        ]),
+        disclosure.expanded
+          ? h('div', { className: 'dsh-adv-tool-body', key: 'body' }, [
+              question
+                ? h('div', { key: 'q' }, [
+                    h('div', { className: 'dsh-adv-tool-sec', key: 'ql' }, copy.toolExpandedInput),
+                    h('pre', { className: 'dsh-adv-tool-pre', key: 'qt' }, question),
+                  ])
+                : null,
+              bodyText
+                ? h('div', { key: 'a' }, [
+                    h('div', { className: 'dsh-adv-tool-sec', key: 'al' }, copy.toolExpandedOutput),
+                    h('pre', { className: 'dsh-adv-tool-pre', key: 'at' }, bodyText),
+                  ])
+                : null,
+            ])
+          : null,
+      ])
+    }
+
+    return {
+      inject: ['slots'],
+      apply(ctx) {
+        const store = createStore(ctx)
+        ctx.effect(() => store.ensureStyle(), 'advisor-mode: styles')
+
+        // Listen for preset changes directly so hero & model menu react at once.
+        try {
+          const remote = ctx.get?.('remote')
+          if (remote?.$on) {
+            ctx.effect(() => remote.$on('agent-preset/selected', (sessionId) => {
+              void store.load(sessionId, false).catch(() => {})
+            }), 'advisor-mode: preset listener')
+          }
+        } catch {}
+
+        // 1) Before conversation (home / blank session): beside the mode selector.
+        ctx.slots.inject('conversation.hero.options', () => ctx.slots.register({
+          name: 'conversation.hero.options',
+          id: 'advisor-hero-seat',
+          order: 10,
+          inject: sessionId => ({ sessionId }),
+        }, props => h(React.Fragment, null,
+          h(AdvisorPill, { store, ctx, sessionId: props.sessionId, placement: 'hero' }),
+          h(AdvisorDialogHost, { store, ctx, hostId: `hero:${props.sessionId ?? ''}` }),
+        )))
+
+        // 2) Inside the composer's bottom-right model selector (both before & during).
+        ctx.slots.inject('conversation.input.model.options', () => ctx.slots.register({
+          name: 'conversation.input.model.options',
+          id: 'advisor-model-option',
+          order: 20,
+          inject: sessionId => ({ sessionId }),
+        }, props => h(AdvisorModelMenuOption, {
+          store,
+          ctx,
+          sessionId: props.sessionId,
+          locked: props.locked,
+          dismiss: props.dismiss,
+        })))
+
+        // 3) During conversation: pinned in the session header beside the mode badge.
+        ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({
+          name: 'conversation.session.header.actions',
+          id: 'advisor-model-seat',
+          order: -20,
+          inject: sessionId => ({ sessionId }),
+        }, props => h(React.Fragment, null,
+          h(AdvisorPill, { store, ctx, sessionId: props.sessionId, placement: 'header' }),
+          h(AdvisorDialogHost, { store, ctx, hostId: `header:${props.sessionId ?? ''}` }),
+        )))
+
+        // 4) Live consultation / periodic review dock above composer.
+        ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
+          name: 'conversation.composer.dock',
+          id: 'advisor-live-dock',
+          order: 30,
+          inject: sessionId => ({ sessionId }),
+        }, props => h(React.Fragment, null,
+          h(AdvisorLiveDock, { store, ctx, sessionId: props.sessionId }),
+          h(AdvisorDialogHost, { store, ctx, hostId: `dock:${props.sessionId ?? ''}` }),
+        )))
+
+        // 5) Custom transcript row for `consult_advisor` tool calls (live timer + expandable advice).
+        ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
+          name: 'tool.call.toolview',
+          key: 'consult_advisor',
+          inject: sessionId => ({ sessionId }),
+        }, props => h(AdvisorToolView, {
+          store,
+          ctx,
+          sessionId: props.sessionId,
+          block: props.block,
+          useDisclosure: props.useDisclosure,
+        })))
+
+        // 6) /advisor slash command (works both before and during conversation).
+        ctx.inject(['commandUi'], (scope) => {
+          const commandUi = scope.get('commandUi')
+          if (commandUi === undefined) return
+          scope.effect(() => commandUi.register({
+            name: 'advisor',
+            label: () => copy.cmdLabel,
+            description: () => copy.cmdDesc,
+            icon: AdvisorGlyph,
+            available: (session) => {
+              const sid = session?.sessionId
+              return store.sessionStatus(sid).active === true
+            },
+            ui: {
+              kind: 'popupSelect',
+              searchMode: 'fuzzy-label',
+              searchLabels: () => ({
+                placeholder: copy.searchPlaceholder,
+                empty: copy.empty,
+                noResults: copy.noMatch,
+              }),
+              options: async (session) => {
+                const sid = session?.sessionId
+                const st = await store.load(sid, false)
+                const cur = st.selection
+                const rows = [
+                  {
+                    id: '__open_dialog__',
+                    label: copy.cmdAdvanced,
+                    detail: copy.cmdAdvancedDetail,
+                  },
+                  {
+                    id: '__none__',
+                    label: copy.noneRow,
+                    detail: copy.noneDesc,
+                    ...(cur === null ? { active: true } : {}),
+                  },
+                ]
+                for (const p of st.providers ?? []) {
+                  if (p.error !== undefined) continue
+                  const gLabel = p.name ?? p.provider
+                  for (const m of p.models ?? []) {
+                    const active = cur !== null && cur !== undefined
+                      && cur.provider === p.provider && cur.model === m.model
+                    rows.push({
+                      id: `${p.provider}/${m.model}`,
+                      label: m.name ?? m.model,
+                      group: { name: p.provider, label: gLabel },
+                      ...(active ? { active: true } : {}),
+                    })
+                  }
+                }
+                return rows
+              },
+              onSelect: async (option, session) => {
+                const sid = session?.sessionId
+                if (option.id === '__open_dialog__') {
+                  store.openDialog(sid, null)
+                  return
+                }
+                const st = store.sessionStatus(sid)
+                const scopeKind = st.isBlank ? 'global' : 'session'
+                if (option.id === '__none__') {
+                  await store.update(sid, { clear: true, scope: scopeKind })
+                  return
+                }
+                const slash = option.id.indexOf('/')
+                if (slash <= 0) return
+                const provider = option.id.slice(0, slash)
+                const model = option.id.slice(slash + 1)
+                let defaultEffort
+                for (const p of st.providers ?? []) {
+                  if (p.provider !== provider) continue
+                  const hit = (p.models ?? []).find(m => m.model === model)
+                  if (hit?.defaultEffort) defaultEffort = hit.defaultEffort
+                }
+                await store.update(sid, {
+                  provider,
+                  model,
+                  ...(defaultEffort ? { reasoningEffort: defaultEffort } : {}),
+                  scope: scopeKind,
+                })
+              },
+            },
+          }), 'advisor-mode: /advisor command')
+        })
+      },
+    }
+  },
+})
