@@ -41,7 +41,7 @@ globalThis.fetch = async (url) => ({
 })
 
 vm.runInThisContext(clientSource, { filename: 'client.js' })
-assert.ok(registeredModule && registeredModule.id === 'dsh-advisor-mode')
+assert.ok(registeredModule && registeredModule.id === '@fuyu1993/dsh-advisor-mode')
 
 const ReactStub = {
   Fragment: Symbol('Fragment'),

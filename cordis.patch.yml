@@ -4,7 +4,7 @@
 # inside the preset, never at Host level, so no other mode gains these tools.
 - insert:
     - id: advisor-mode-api
-      name: 'dsh-advisor-mode'
+      name: '@fuyu1993/dsh-advisor-mode'
       config:
         hostUi: true
     - id: preset-advisor
@@ -149,7 +149,7 @@
             name: '@deepseek-ai/dsh-plugin-market/tools'
             disabled: true
           - id: advisor
-            name: 'dsh-advisor-mode'
+            name: '@fuyu1993/dsh-advisor-mode'
             config:
               intervention: on_demand
               reviewEverySteps: 10

@@ -1,5 +1,5 @@
 {
-  "name": "dsh-advisor-mode",
+  "name": "@fuyu1993/dsh-advisor-mode",
   "version": "0.4.0",
   "type": "module",
   "description": "DSH agent mode with Standard's complete toolset plus a separate, user-chosen advisor model. On-demand, periodic, or hybrid review; weighted step counter with failure acceleration; repository-backed pre-delivery review; per-task usage ledger.",

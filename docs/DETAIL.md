@@ -1,4 +1,4 @@
-# dsh-advisor-mode
+# @fuyu1993/dsh-advisor-mode
 
 ## Summary
 

@@ -1,4 +1,4 @@
-# Publish dsh-advisor-mode to npm from a pushed tag, using Trusted Publishing (OIDC).
+# Publish @fuyu1993/dsh-advisor-mode to npm from a pushed tag, using Trusted Publishing (OIDC).
 # The token is exchanged by CI at publish time, so no OTP and no long-lived secret.
 name: publish
 
@@ -25,6 +25,10 @@ jobs:
           node test/advisor.test.mjs
           node test/ui.test.mjs
           node test/client.test.mjs
+      # Trusted Publishing (OIDC) is preferred: npm exchanges the workflow's
+      # id-token for a short-lived publish token, so no OTP is needed. Until the
+      # package's Trusted Publisher is configured on npm, fall back to the
+      # repository secret NPM_TOKEN (a granular automation token).
       - run: npm publish --access public --provenance
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN || secrets.npm_token }}

@@ -15,7 +15,7 @@
  *      periodic review is running (or just completed silently).
  */
 window.__ModuleLoader__.load({
-  id: 'dsh-advisor-mode',
+  id: '@fuyu1993/dsh-advisor-mode',
   factory(require) {
     const React = require('react')
     const ReactDOM = require('react-dom')
