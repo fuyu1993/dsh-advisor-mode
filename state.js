@@ -228,6 +228,41 @@ if (globalThis[LIVE_LISTENERS_KEY] === undefined) {
   globalThis[LIVE_LISTENERS_KEY] = new Map()
 }
 
+// The usage ledger and the resolved preset defaults are produced by the preset
+// half (`index.js`) but read by the Host UI half (`ui.js`). They meet only
+// through this process-wide registry, never through the preference file.
+const USAGE_KEY = Symbol.for('dsh-advisor-mode.task-usage')
+const DEFAULTS_KEY = Symbol.for('dsh-advisor-mode.runtime-defaults')
+
+/** Per-task advisor spend, shared with the Host UI. Numbers only. */
+export function setTaskUsage(sessionId, usage) {
+  if (typeof sessionId !== 'string' || sessionId.length === 0 || usage === undefined) return
+  if (globalThis[USAGE_KEY] === undefined) globalThis[USAGE_KEY] = new Map()
+  const map = globalThis[USAGE_KEY]
+  map.set(sessionId, { ...usage })
+  if (map.size > 200) {
+    const oldest = map.keys().next().value
+    if (oldest !== undefined) map.delete(oldest)
+  }
+}
+
+export function getTaskUsage(sessionId) {
+  if (typeof sessionId !== 'string' || sessionId.length === 0) return undefined
+  return globalThis[USAGE_KEY]?.get(sessionId)
+}
+
+/**
+ * Publish the preset's resolved defaults so the Host selector reports the same
+ * intervention mode / step interval the runtime will actually use.
+ */
+export function setRuntimeDefaults(defaults) {
+  globalThis[DEFAULTS_KEY] = defaults
+}
+
+export function getRuntimeDefaults() {
+  return globalThis[DEFAULTS_KEY]
+}
+
 function liveMap() {
   return globalThis[LIVE_KEY]
 }
@@ -290,8 +325,6 @@ export function routeLabel(provider, model) {
 // Per-task advisor usage ledger (numbers only: no prompts, no diffs, no replies)
 // ---------------------------------------------------------------------------
 
-const LEDGER_LIMIT = 40
-
 /** One human-friendly token count. */
 function scaled(value) {
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return '0'
@@ -322,10 +355,6 @@ export function recordAdvisorUsage(usage, call) {
   if (call.unavailable === true) usage.unavailable = (usage.unavailable ?? 0) + 1
   if (call.truncated === true) usage.truncated = (usage.truncated ?? 0) + 1
   usage.lastAt = Date.now()
-  if (usage.calls > LEDGER_LIMIT) {
-    // The aggregate is cumulative for the task; only the counters matter after
-    // the cap, so nothing is trimmed out of the totals.
-  }
   return usage
 }
 

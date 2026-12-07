@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -6,7 +7,7 @@ import { join } from 'node:path'
 process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'advisor-mode-test-'))
 
 const { apply, inject: rootInject } = await import('../index.js')
-const { getLiveStatus } = await import('../state.js')
+const { getLiveStatus, getTaskUsage } = await import('../state.js')
 
 assert.deepEqual(rootInject, [])
 
@@ -414,6 +415,105 @@ inboxHandler({ agent: slowAgent, message: { role: 'user', source: { kind: 'user'
 const interrupted = await pendingConsult
 assert.equal(interrupted.interrupted, true)
 assert.match(interrupted.advice, /interrupted/)
+
+// Restore a normal advisor route for the regression tests below.
+nextAdvisorText = 'Looks fine.'
+ctx.llm.prepareCall = async (config) => ({
+  config,
+  context: { contextWindow: 32000 },
+  stream: async function* (options) {
+    ctx.lastStreamBody = options.messages[0].content[0].text
+    yield { type: 'text-delta', index: 0, text: nextAdvisorText }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  },
+})
+
+// 12. The advisor's own tools must not re-arm the change gate. Consulting used
+// to dirty the workspace a second time by way of the tools/execute fallback, so
+// the same turn then demanded the review it had just completed.
+const cleanAgent = {
+  id: 'session-clean',
+  steered: [],
+  steer(msg) { this.steered.push(msg) },
+  session: {
+    header: { id: 'session-clean', cwd: '/tmp/proj' },
+    deriveMessages: () => [{ role: 'user', content: [{ type: 'text', text: 'clean task' }] }],
+  },
+}
+const cleanExec = { agent: cleanAgent, callId: 'call-clean', signal: new AbortController().signal }
+await toolExec({ agent: cleanAgent, name: 'consult_advisor' }, () => toolCalls.get('consult_advisor').execute({ question: 'Check' }, cleanExec))
+await turnStopping({ agent: cleanAgent, turn: 1, signal: cleanExec.signal })
+assert.equal(cleanAgent.steered.length, 0, 'a consultation must not trigger the finish nudge')
+// `todo_write` and friends are session state, not workspace changes, either.
+await toolExec({ agent: cleanAgent, name: 'todo_write' }, async () => ({ isError: false }))
+await turnStopping({ agent: cleanAgent, turn: 1, signal: cleanExec.signal })
+assert.equal(cleanAgent.steered.length, 0, 'session-only tools must not dirty the workspace')
+// Memory plugins store outside the tree; a saved memory is not a repo change.
+await toolExec({ agent: cleanAgent, name: 'memory_save' }, async () => ({ isError: false }))
+await turnStopping({ agent: cleanAgent, turn: 1, signal: cleanExec.signal })
+assert.equal(cleanAgent.steered.length, 0, 'memory tools must not dirty the workspace')
+
+// The per-task usage ledger is published for the Host UI (numbers only).
+const cleanUsage = getTaskUsage('session-clean')
+assert.ok(cleanUsage !== undefined)
+assert.ok(cleanUsage.calls >= 1)
+assert.ok(cleanUsage.input > 0 || cleanUsage.output > 0 || cleanUsage.calls > 0)
+
+// 13. A failure streak that fired a review must be cleared, otherwise every
+// following failing call re-fires the review and burns the budget.
+await toolExec({ agent: stuckAgent, name: 'bash' }, async () => ({ isError: true }))
+const afterStuck = await preStep({ agent: stuckAgent, step: 4, signal: stuckExec.signal }, async () => baseDecision)
+assert.equal(afterStuck.messages.length, 0, 'one failing call after a stuck review must not re-fire it')
+
+// 14. The on-demand nudge budget is per turn: a long session must not exhaust it
+// in its first task and then never remind again.
+const nudgeAgent = {
+  id: 'session-nudge',
+  steered: [],
+  steer(msg) { this.steered.push(msg) },
+  session: {
+    header: { id: 'session-nudge', cwd: '/tmp/proj' },
+    deriveMessages: () => [{ role: 'user', content: [{ type: 'text', text: 'nudge task' }] }],
+  },
+}
+const nudgeExec = { agent: nudgeAgent, callId: 'call-nudge', signal: new AbortController().signal }
+for (let index = 0; index < 2; index += 1) {
+  await toolExec({ agent: nudgeAgent, name: 'write' }, async () => ({ isError: false }))
+  await turnStopping({ agent: nudgeAgent, turn: 1, signal: nudgeExec.signal })
+}
+assert.equal(nudgeAgent.steered.length, 2)
+await toolExec({ agent: nudgeAgent, name: 'write' }, async () => ({ isError: false }))
+await turnStopping({ agent: nudgeAgent, turn: 1, signal: nudgeExec.signal })
+assert.equal(nudgeAgent.steered.length, 2, 'the per-turn nudge cap still holds')
+await toolExec({ agent: nudgeAgent, name: 'write' }, async () => ({ isError: false }))
+await turnStopping({ agent: nudgeAgent, turn: 2, signal: nudgeExec.signal })
+assert.equal(nudgeAgent.steered.length, 3, 'a new turn gets a fresh nudge budget')
+
+// 15. A consultation of already-changed work carries repository evidence.
+let evidenceRepo
+try {
+  evidenceRepo = mkdtempSync(join(tmpdir(), 'advisor-repo-'))
+  execFileSync('git', ['init', '-q'], { cwd: evidenceRepo, stdio: 'ignore' })
+  execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '--allow-empty', '-m', 'init'], { cwd: evidenceRepo, stdio: 'ignore' })
+  writeFileSync(join(evidenceRepo, 'app.js'), 'export const answer = 42\n')
+} catch {
+  evidenceRepo = undefined
+}
+if (evidenceRepo !== undefined) {
+  const evidenceAgent = {
+    id: 'session-evidence',
+    session: {
+      header: { id: 'session-evidence', cwd: evidenceRepo },
+      deriveMessages: () => [{ role: 'user', content: [{ type: 'text', text: 'edit app.js' }] }],
+    },
+  }
+  const evidenceExec = { agent: evidenceAgent, callId: 'call-evidence', signal: new AbortController().signal }
+  // A write marks the workspace dirty; the next consultation must add the diff.
+  await toolExec({ agent: evidenceAgent, name: 'write' }, async () => ({ isError: false }))
+  await toolCalls.get('consult_advisor').execute({ question: 'Did the change land?' }, evidenceExec)
+  assert.match(ctx.lastStreamBody, /repository evidence collected by the runtime/)
+  assert.match(ctx.lastStreamBody, /app\.js/)
+}
 
 // hostUi mode registers webServer routes even when Host has no `tools` service
 const hostRoutes = new Map()

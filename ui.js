@@ -14,11 +14,14 @@
 
 import {
   getLiveStatus,
+  getRuntimeDefaults,
+  getTaskUsage,
   loadStore,
   normalizeIntervention,
   normalizeReviewEverySteps,
   resolveEffectiveConfig,
   subscribeLiveStatus,
+  usageLine,
   writeAdvisorPreference,
 } from './state.js'
 
@@ -104,12 +107,20 @@ function inspectSession(session) {
   if (session === undefined) return { preset: undefined, isBlank: true }
   let preset = session.header?.agentPreset
   let isBlank = true
+  // The durable `model/selection` event is the only place the session's current
+  // model is recorded; the UI uses it to warn when the advisor is the same model.
+  let mainModel
   try {
     const events = session.snapshotEvents()
     for (const event of events) {
       if (event.type === 'agent-preset/selected') {
         const value = event.data?.agentPreset
         if (typeof value === 'string' && value.length > 0) preset = value
+      } else if (event.type === 'model/selection') {
+        const value = event.data
+        if (value !== null && typeof value === 'object' && typeof value.model === 'string') {
+          mainModel = value.model
+        }
       } else if (event.type === 'user/message' || event.type === 'turn/start' || event.type === 'assistant/message') {
         isBlank = false
       }
@@ -117,7 +128,7 @@ function inspectSession(session) {
   } catch {
     // Fall back to immutable header.
   }
-  return { preset, isBlank }
+  return { preset, isBlank, mainModel }
 }
 
 export function apply(ctx) {
@@ -127,6 +138,35 @@ export function apply(ctx) {
   /** Cached provider + model directory with reasoning efforts & context metadata. */
   let catalogue
   let catalogueAt = 0
+  /** One in-flight rebuild at a time: an expiring cache must not fan out. */
+  let cataloguePromise
+
+  /**
+   * Resolve model metadata under a hard timeout.
+   *
+   * The abort *and* the timer are always cleared: leaving either behind on
+   * hundreds of models would keep the event loop busy for no result.
+   */
+  async function resolveModelInfoWithin(llm, providerId, modelId) {
+    const controller = new AbortController()
+    let timer
+    try {
+      return await Promise.race([
+        llm.resolveModelInfo(providerId, modelId, controller.signal),
+        new Promise((resolve) => {
+          timer = setTimeout(() => {
+            controller.abort()
+            resolve(undefined)
+          }, MODEL_INFO_TIMEOUT_MS)
+          timer.unref?.()
+        }),
+      ])
+    } catch {
+      return undefined
+    } finally {
+      clearTimeout(timer)
+    }
+  }
 
   /** Resolve model metadata with bounded concurrency and timeout so large providers stay fast. */
   async function enrichModels(llm, providerId, models) {
@@ -137,19 +177,8 @@ export function apply(ctx) {
         const index = cursor
         cursor += 1
         const model = models[index]
-        let info
-        const controller = new AbortController()
-        const timer = setTimeout(() => controller.abort(), MODEL_INFO_TIMEOUT_MS)
-        try {
-          info = await Promise.race([
-            llm.resolveModelInfo(providerId, model.id, controller.signal),
-            new Promise((resolve) => setTimeout(() => resolve(undefined), MODEL_INFO_TIMEOUT_MS)),
-          ])
-        } catch {
-          // Keep model listed even if detailed metadata resolution fails.
-        } finally {
-          clearTimeout(timer)
-        }
+        // Keep the model listed even if detailed metadata resolution fails.
+        const info = await resolveModelInfoWithin(llm, providerId, model.id)
         const efforts = (info?.reasoning?.efforts ?? []).map(effort => effort.id)
         const defaultEffort = info?.reasoning?.defaultEffort
         const contextWindow = info?.context?.contextWindow
@@ -171,10 +200,7 @@ export function apply(ctx) {
     return out
   }
 
-  async function readCatalogue(forceRefresh = false) {
-    if (!forceRefresh && catalogue !== undefined && Date.now() - catalogueAt < CATALOGUE_TTL_MS) {
-      return catalogue
-    }
+  async function buildCatalogue() {
     const providers = []
     const llm = ctx.get('llm')
     if (llm !== undefined) {
@@ -202,6 +228,17 @@ export function apply(ctx) {
     return providers
   }
 
+  async function readCatalogue(forceRefresh = false) {
+    if (!forceRefresh && catalogue !== undefined && Date.now() - catalogueAt < CATALOGUE_TTL_MS) {
+      return catalogue
+    }
+    if (cataloguePromise !== undefined) return cataloguePromise
+    cataloguePromise = buildCatalogue().finally(() => {
+      cataloguePromise = undefined
+    })
+    return cataloguePromise
+  }
+
   ctx.effect(() => webServer.register({
     kind: 'exact',
     path: '/api/advisor-mode/state',
@@ -212,15 +249,22 @@ export function apply(ctx) {
       const url = new URL(req.url ?? '/', 'http://127.0.0.1')
       const sessionId = url.searchParams.get('sessionId') ?? undefined
       const refresh = url.searchParams.get('refresh') === '1'
+      // Status polling does not need the model directory: rebuilding it costs a
+      // resolveModelInfo per model, and the UI already holds the last copy.
+      const withProviders = url.searchParams.get('providers') !== '0'
       const session = sessionId === undefined ? undefined : ctx.get('sessions')?.get(sessionId)
       const isSubagent = session?.header?.parentSession !== undefined
       const rootId = rootSessionIdOf(ctx, session) ?? sessionId
-      const { preset, isBlank } = inspectSession(session)
+      const { preset, isBlank, mainModel } = inspectSession(session)
       const active = preset === 'advisor' && !isSubagent
 
       const store = loadStore()
-      const effective = resolveEffectiveConfig(store, isBlank ? undefined : rootId)
+      // The selector must report what the runtime will actually do, so the
+      // preset's published defaults are used instead of hardcoded guesses.
+      const effective = resolveEffectiveConfig(store, isBlank ? undefined : rootId, getRuntimeDefaults())
       const live = getLiveStatus(rootId)
+      const usage = getTaskUsage(rootId)
+      const spend = usage === undefined ? undefined : usageLine(usage)
 
       return json(res, 200, {
         active,
@@ -231,8 +275,11 @@ export function apply(ctx) {
         ...(effective.globalSelection === undefined ? {} : { globalSelection: effective.globalSelection }),
         intervention: effective.intervention,
         reviewEverySteps: effective.reviewEverySteps,
+        ...(mainModel === undefined ? {} : { mainModel }),
         ...(live === undefined ? {} : { live }),
-        providers: await readCatalogue(refresh),
+        ...(usage === undefined ? {} : { usage }),
+        ...(spend === undefined ? {} : { spend }),
+        ...(withProviders ? { providers: await readCatalogue(refresh) } : {}),
       })
     },
   }), 'advisor-mode: state route')
@@ -384,7 +431,7 @@ export function apply(ctx) {
         return json(res, 500, { error: `could not save the advisor choice: ${error instanceof Error ? error.message : String(error)}` })
       }
 
-      const effective = resolveEffectiveConfig(store, isBlank ? undefined : rootId)
+      const effective = resolveEffectiveConfig(store, isBlank ? undefined : rootId, getRuntimeDefaults())
       return json(res, 200, {
         ...(effective.selection === undefined ? {} : {
           selection: effective.selection === null

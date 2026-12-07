@@ -6,7 +6,7 @@ import { join } from 'node:path'
 process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'advisor-ui-test-'))
 
 const { apply } = await import('../ui.js')
-const { setLiveStatus } = await import('../state.js')
+const { setLiveStatus, setTaskUsage } = await import('../state.js')
 
 const routes = new Map()
 const sessions = new Map()
@@ -15,6 +15,7 @@ sessions.set('session-active', {
   header: { id: 'session-active', agentPreset: 'advisor' },
   snapshotEvents: () => [
     { type: 'session/created', data: {} },
+    { type: 'model/selection', data: { provider: 'mock', model: 'reviewer' } },
     { type: 'user/message', data: { id: 'u1' } },
   ],
 })
@@ -101,6 +102,7 @@ const stateActive = await call('/api/advisor-mode/state', request({ url: '/api/a
 assert.equal(stateActive.json.active, true)
 assert.equal(stateActive.json.isBlank, false)
 assert.equal(stateActive.json.live.status, 'running')
+assert.equal(stateActive.json.mainModel, 'reviewer')
 
 const stateB = await call('/api/advisor-mode/state', request({ url: '/api/advisor-mode/state?sessionId=session-b' }))
 assert.equal(stateB.json.active, false)
@@ -259,5 +261,18 @@ const wrongType = await call('/api/advisor-mode/select', request({
   body: 'nope',
 }))
 assert.equal(wrongType.status, 415)
+
+// 7. The per-task usage ledger reaches the selector, and a status poll can omit
+//    the (expensive) model directory.
+setTaskUsage('session-active', {
+  calls: 3, input: 1200, output: 300, cached: 100, thinking: 0, durationMs: 4200, unavailable: 0, truncated: 0,
+})
+const lite = await call('/api/advisor-mode/state', request({ url: '/api/advisor-mode/state?sessionId=session-active&providers=0' }))
+assert.equal(lite.status, 200)
+assert.equal(lite.json.providers, undefined)
+assert.equal(lite.json.usage.calls, 3)
+assert.match(lite.json.spend, /3 call/)
+const full = await call('/api/advisor-mode/state', request({ url: '/api/advisor-mode/state?sessionId=session-active' }))
+assert.ok(Array.isArray(full.json.providers))
 
 console.log('advisor-mode UI tests passed')

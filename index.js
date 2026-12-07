@@ -6,13 +6,16 @@
  * key moments and returns read-only advice with no tools, no filesystem, and no
  * shell access.
  *
- * Two intervention modes (inspired by MiniMax Code Advisor Mode):
+ * Three intervention modes (inspired by MiniMax Code Advisor Mode):
  *   - `on_demand` (default): exposes `consult_advisor` so the main model asks
  *     the advisor before multi-step work, when stuck, before switching approach,
  *     and before final delivery.
  *   - `proactive`: hides `consult_advisor` from the main model, runs an
  *     automatic mid-task inspection every N steps (default 10; silent on
  *     `NO_CONCERNS`), and runs a final check before completing a turn.
+ *   - `hybrid`: keeps `consult_advisor` AND the same runtime backstop, so a
+ *     model that stops asking is still caught; an explicit consultation resets
+ *     the weighted step counter instead of double-charging.
  *
  * Tools:
  *   - `consult_advisor`: one read-only review of the live conversation (hidden in proactive mode)
@@ -39,6 +42,8 @@ import {
   resolveEffectiveConfig,
   routeLabel,
   setLiveStatus,
+  setRuntimeDefaults,
+  setTaskUsage,
   usageLine,
   writeAdvisorPreference,
 } from './state.js'
@@ -57,8 +62,37 @@ const FILE_MUTATING_TOOLS = new Set([
 /** Shell tools that may or may not write: judged by the repository fingerprint. */
 const SHELL_TOOLS = new Set(['bash', 'pwsh', 'terminal_send'])
 
-/** Tools whose successful call may mean the workspace changed. */
-const MUTATING_TOOLS = new Set([...FILE_MUTATING_TOOLS, ...SHELL_TOOLS])
+/**
+ * The advisor's own tools. A consultation that re-armed the dirty flag would
+ * immediately demand the very same consultation again, and counting it as a
+ * review step would make the periodic backstop fire right after the main model
+ * already asked — both are wrong, so these cost nothing and change nothing.
+ */
+const ADVISOR_TOOLS = new Set(['consult_advisor', 'advisor_models', 'advisor_select'])
+
+/**
+ * Interactive tools that only touch session state (todos, questions, goals,
+ * agent messaging). Marking the workspace dirty for them would demand a
+ * pre-delivery review of a change that never happened.
+ *
+ * Anything not listed here — delegation, MCP tools, image generators, office
+ * writers — stays on the conservative side and still counts as a possible
+ * change, because it can write files through work this tracker does not see.
+ */
+const SESSION_ONLY_TOOLS = new Set([
+  'todo_write', 'ask_user_question', 'skill', 'present', 'exit_plan_mode',
+  'send_message', 'list_agents', 'wait_agent',
+  'get_goal', 'create_goal', 'update_goal', 'job_list', 'job_output', 'job_kill',
+])
+
+/**
+ * Memory plugins keep their store outside the working tree by convention, so
+ * saving a memory is session state, not a repository change. Matching the whole
+ * prefix keeps this working for whichever memory plugin the user runs.
+ */
+function isSessionOnlyTool(name) {
+  return SESSION_ONLY_TOOLS.has(name) || name.startsWith('memory_')
+}
 
 const SELECT_WAIT_MS = 10 * 60 * 1000
 /** Upper bound on per-task runtime state, mirroring the agy mode's own cap. */
@@ -161,6 +195,45 @@ function clip(value, limit) {
   return string.length > limit ? `${string.slice(0, limit)}\n…[truncated ${string.length - limit} chars]` : string
 }
 
+/**
+ * Resolve `promise`, or undefined when it neither settles in time nor aborts.
+ *
+ * Model metadata is optional decoration: a slow provider must not stall the
+ * whole catalogue, so the wait is bounded and the abandoned call is aborted.
+ */
+async function withTimeout(promise, timeoutMs, controller) {
+  let timer
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((resolve) => {
+        timer = setTimeout(() => {
+          controller?.abort()
+          resolve(undefined)
+        }, timeoutMs)
+        timer.unref?.()
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** Run `worker` over `items` with at most `limit` calls in flight. */
+async function mapLimit(items, limit, worker) {
+  const results = new Array(items.length)
+  let cursor = 0
+  async function run() {
+    while (cursor < items.length) {
+      const index = cursor
+      cursor += 1
+      results[index] = await worker(items[index], index)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => run()))
+  return results
+}
+
 function deepFreeze(value) {
   if (value === null || typeof value !== 'object' || Object.isFrozen(value)) return value
   for (const nested of Object.values(value)) deepFreeze(nested)
@@ -227,6 +300,11 @@ function applyAdvisorPreset(ctx, config = {}) {
     intervention: normalizeIntervention(config.intervention) ?? DEFAULT_INTERVENTION,
     reviewEverySteps: normalizeReviewEverySteps(config.reviewEverySteps) ?? DEFAULT_REVIEW_EVERY_STEPS,
   }
+
+  // The Host UI half is a separate plugin row and cannot read this preset's
+  // config, so publish the resolved defaults through the shared registry: the
+  // selector then shows what the runtime will actually do, not a hardcoded guess.
+  setRuntimeDefaults(configDefaults)
 
   let cachedStore = loadStore()
   let cachedStamp = preferenceStamp()
@@ -499,6 +577,8 @@ function applyAdvisorPreset(ctx, config = {}) {
       text: `${clip(first.trim(), 200)}${entry.text.length > first.length ? ' …' : ''}`,
       images: [],
       folded: true,
+      // The text changed, so the cached cost must be recomputed.
+      cost: undefined,
     }
   }
 
@@ -520,20 +600,39 @@ function applyAdvisorPreset(ctx, config = {}) {
     const footer = `\n\n${request}`
 
     const assemble = list => `${header}${systemText}${renderText(list)}${footer}`
-    const budgetOf = list => tokenBudget - estimateTokens(footer) - estimateTokens(header) - estimateTokens(systemText)
 
-    if (estimateTokens(assemble(entries)) <= tokenBudget) {
-      return { body: assemble(entries), omitted: 0, folded: 0, images: collectImages(entries) }
+    // Header, system prompt and request are charged exactly once. Only the
+    // transcript is folded and elided to fit what is left, so a large diff in
+    // `request` cannot silently eat the conversation a second time.
+    const transcriptBudget = Math.max(
+      0,
+      tokenBudget - estimateTokens(header) - estimateTokens(systemText) - estimateTokens(footer),
+    )
+    const separatorCost = estimateTokens('\n\n')
+    const costOf = entry => (typeof entry.cost === 'number' ? entry.cost : estimateTokens(`[${entry.label}]\n${entry.text}`))
+    const totalCost = list => list.reduce(
+      (sum, entry, index) => sum + costOf(entry) + (index === 0 ? 0 : separatorCost),
+      0,
+    )
+
+    // Measure each entry once: folding and eliding then stay linear instead of
+    // re-scanning the whole transcript on every candidate.
+    const costed = entries.map(entry => (typeof entry.cost === 'number'
+      ? entry
+      : { ...entry, cost: estimateTokens(`[${entry.label}]\n${entry.text}`) }))
+
+    if (totalCost(costed) <= transcriptBudget) {
+      return { body: assemble(costed), omitted: 0, folded: 0, images: collectImages(costed) }
     }
 
     // Pass 1: fold tool results, oldest first, until it fits.
-    let working = [...entries]
+    const working = [...costed]
     let folded = 0
     for (let index = 0; index < working.length; index += 1) {
       if (working[index].role !== 'tool' || working[index].folded === true) continue
       working[index] = foldEntry(working[index])
       folded += 1
-      if (estimateTokens(assemble(working)) <= tokenBudget) {
+      if (totalCost(working) <= transcriptBudget) {
         return { body: assemble(working), omitted: 0, folded, images: collectImages(working) }
       }
     }
@@ -546,11 +645,9 @@ function applyAdvisorPreset(ctx, config = {}) {
     const dropped = new Set()
     for (const index of assistantIndexes) {
       dropped.add(index)
-      if (estimateTokens(assemble(working.filter((_, at) => !dropped.has(at)))) <= budgetOf(working) + estimateTokens(footer)) {
-        break
-      }
+      if (totalCost(working.filter((_, at) => !dropped.has(at))) <= transcriptBudget) break
     }
-    let kept = working.filter((_, at) => !dropped.has(at))
+    const kept = working.filter((_, at) => !dropped.has(at))
 
     // Pass 3: keep every user message, the oldest turns and — always — the
     // newest ones; only the middle is elided. Anchoring the tail is what makes
@@ -561,8 +658,7 @@ function applyAdvisorPreset(ctx, config = {}) {
     })
 
     const chosen = new Set(pinned)
-    const usedBudget = () => estimateTokens(assemble(kept.filter((_, at) => chosen.has(at))))
-    const overBudget = () => usedBudget() > budgetOf(kept)
+    const overBudget = () => totalCost(kept.filter((_, at) => chosen.has(at))) > transcriptBudget
 
     // Newest first: the tail is what the review is about.
     const tailWanted = []
@@ -605,17 +701,16 @@ function applyAdvisorPreset(ctx, config = {}) {
     let body = assemble(bodyList)
     // The request is the one part the advisor must not lose, so clipping is
     // applied to the transcript only, never to the footer.
-    const hardBudget = tokenBudget - estimateTokens(footer)
-    while (estimateTokens(body) > tokenBudget && bodyList.length > 1) {
+    while (totalCost(bodyList) > transcriptBudget && bodyList.length > 1) {
       // Drop the oldest non-pinned entry, never the newest one.
       const dropAt = bodyList.findIndex((entry, at) => at > 0 && entry.label !== '…' && entry.role !== 'user')
       if (dropAt < 0) break
       bodyList.splice(dropAt, 1)
       body = assemble(bodyList)
     }
-    if (estimateTokens(body) > tokenBudget) {
-      const room = Math.max(400, tokenBudget - estimateTokens(footer) - estimateTokens(header) - estimateTokens(systemText))
-      body = `${header}${systemText}${clip(renderText(bodyList), room * 3)}${footer}`
+    if (totalCost(bodyList) > transcriptBudget) {
+      // Last resort: entry granularity is exhausted, so clip the rendered text.
+      body = `${header}${systemText}${clip(renderText(bodyList), Math.max(1_200, transcriptBudget * 3))}${footer}`
     }
 
     return { body, omitted, folded, images: collectImages(bodyList) }
@@ -681,14 +776,20 @@ function applyAdvisorPreset(ctx, config = {}) {
    */
   async function collectRepositoryEvidence(cwd, signal, charBudget = 24_000) {
     if (typeof cwd !== 'string' || cwd.length === 0) return undefined
-    const head = await runGit(['rev-parse', '--verify', 'HEAD'], cwd, signal)
-    const status = await runGit(['status', '--porcelain', '-uall'], cwd, signal)
+    // These four reads are independent; running them in parallel keeps the
+    // pre-delivery review's own latency from doubling on a large repository.
+    // `-uall` stays: a directory summarized as one line would hide files added
+    // inside an untracked folder, and that is exactly what the review is for.
+    const [head, status] = await Promise.all([
+      runGit(['rev-parse', '--verify', 'HEAD'], cwd, signal),
+      runGit(['status', '--porcelain', '-uall'], cwd, signal),
+    ])
     if (status === undefined) return undefined
 
-    const diff = head === undefined
-      ? await runGit(['--no-pager', 'diff'], cwd, signal)
-      : await runGit(['--no-pager', 'diff', 'HEAD'], cwd, signal)
-    const stat = await runGit(['--no-pager', 'diff', '--stat', head === undefined ? '' : 'HEAD'].filter(Boolean), cwd, signal)
+    const [diff, stat] = await Promise.all([
+      runGit(['--no-pager', 'diff', ...(head === undefined ? [] : ['HEAD'])], cwd, signal),
+      runGit(['--no-pager', 'diff', '--stat', ...(head === undefined ? [] : ['HEAD'])], cwd, signal),
+    ])
 
     const files = status
       .split('\n')
@@ -732,12 +833,14 @@ function applyAdvisorPreset(ctx, config = {}) {
    */
   async function workspaceFingerprint(cwd, signal) {
     if (typeof cwd !== 'string' || cwd.length === 0) return undefined
-    const status = await runGit(['status', '--porcelain', '-uall'], cwd, signal)
+    // A listing too large for the buffer resolves undefined, which the caller
+    // treats as "assume it changed" — the probe fails closed, never open.
+    const [status, head] = await Promise.all([
+      runGit(['status', '--porcelain', '-uall'], cwd, signal),
+      runGit(['rev-parse', '--verify', 'HEAD'], cwd, signal),
+    ])
     if (status === undefined) return undefined
-    const head = await runGit(['rev-parse', '--verify', 'HEAD'], cwd, signal)
-    const diff = head === undefined
-      ? await runGit(['--no-pager', 'diff'], cwd, signal)
-      : await runGit(['--no-pager', 'diff', 'HEAD'], cwd, signal)
+    const diff = await runGit(['--no-pager', 'diff', ...(head === undefined ? [] : ['HEAD'])], cwd, signal)
     if (diff === undefined) return undefined
     const hash = createHash('sha256')
     hash.update(head === undefined ? 'UNBORN' : head.trim())
@@ -759,7 +862,7 @@ function applyAdvisorPreset(ctx, config = {}) {
   // Model call + live status tracking
   // ---------------------------------------------------------------------------
 
-  async function runAdvisor(selection, system, body, images, signal, rootId) {
+  async function runAdvisor(selection, system, body, images, signal, rootId, onProgress) {
     const llm = ctx.get('llm')
     if (llm === undefined) throw new Error('The llm service is not available in this Host.')
 
@@ -819,6 +922,7 @@ function applyAdvisorPreset(ctx, config = {}) {
     let usage
     let failure
     let truncated = false
+    let lastProgressAt = 0
     try {
       const callConfig = prepared.config ?? {
         provider: selection.provider,
@@ -835,6 +939,17 @@ function applyAdvisorPreset(ctx, config = {}) {
       for await (const chunk of stream) {
         if (chunk.type === 'text-delta') {
           answer += chunk.text
+          // A long reasoning turn otherwise looks frozen: report how much has
+          // been written, at most every 1.5s so the Host is not flooded.
+          const now = Date.now()
+          if (onProgress !== undefined && now - lastProgressAt >= 1_500) {
+            lastProgressAt = now
+            try {
+              onProgress(answer.length)
+            } catch {
+              // Progress is decoration; never fail a call over it.
+            }
+          }
         } else if (chunk.type === 'usage') {
           usage = chunk.usage
         } else if (chunk.type === 'finish') {
@@ -870,14 +985,17 @@ function applyAdvisorPreset(ctx, config = {}) {
     const round = state.advice.length + 1
     const startedAt = Date.now()
 
-    setLiveStatus(rootId, {
-      status: 'running',
+    const baseStatus = {
       kind,
       provider: selection.provider,
       model: selection.model,
       startedAt,
       round,
       ...(step === undefined ? {} : { step }),
+    }
+    setLiveStatus(rootId, {
+      status: 'running',
+      ...baseStatus,
     })
 
     let contextWindow = 128_000
@@ -907,7 +1025,11 @@ function applyAdvisorPreset(ctx, config = {}) {
     const { body, omitted, images } = fitTranscript(system, entries, inputBudget, fullRequest)
 
     const startedCall = Date.now()
-    const result = await runAdvisor(selection, systemPrompt, body, images, signal, rootId)
+    // A long review otherwise looks frozen in the dock; report the written
+    // character count while it streams.
+    const result = await runAdvisor(selection, systemPrompt, body, images, signal, rootId, (chars) => {
+      setLiveStatus(rootId, { status: 'running', ...baseStatus, progress: chars })
+    })
     const durationMs = Date.now() - startedCall
 
     recordAdvisorUsage(state.usage, {
@@ -917,16 +1039,13 @@ function applyAdvisorPreset(ctx, config = {}) {
       truncated: result.truncated,
       unavailable: result.failure !== undefined && result.text.length === 0,
     })
+    // Share the ledger with the Host UI: numbers only, never transcript text.
+    setTaskUsage(rootId, state.usage)
 
     if (result.interrupted) {
       setLiveStatus(rootId, {
         status: 'interrupted',
-        kind,
-        provider: selection.provider,
-        model: selection.model,
-        startedAt,
-        round,
-        ...(step === undefined ? {} : { step }),
+        ...baseStatus,
       })
       return {
         unavailable: false,
@@ -943,17 +1062,17 @@ function applyAdvisorPreset(ctx, config = {}) {
     state.consultations += 1
     state.dirty = false
     state.nudges = 0
+    // The review has just looked at the accumulated drift: whatever triggered
+    // it (weighted steps, a failure streak, or an explicit consult) is settled.
+    state.errorStreak = 0
+    state.stepsSinceReview = 0
+    state.stepsSinceEndCheck = 0
 
     if (result.failure !== undefined && result.text.length === 0) {
       state.lastUnavailable = true
       setLiveStatus(rootId, {
         status: 'unavailable',
-        kind,
-        provider: selection.provider,
-        model: selection.model,
-        startedAt,
-        round,
-        ...(step === undefined ? {} : { step }),
+        ...baseStatus,
         summary: result.failure,
       })
       return {
@@ -973,12 +1092,7 @@ function applyAdvisorPreset(ctx, config = {}) {
       state.lastUnavailable = false
       setLiveStatus(rootId, {
         status: 'no_concerns',
-        kind,
-        provider: selection.provider,
-        model: selection.model,
-        startedAt,
-        round,
-        ...(step === undefined ? {} : { step }),
+        ...baseStatus,
       })
     } else {
       state.lastUnavailable = false
@@ -988,12 +1102,7 @@ function applyAdvisorPreset(ctx, config = {}) {
       }
       setLiveStatus(rootId, {
         status: 'advice',
-        kind,
-        provider: selection.provider,
-        model: selection.model,
-        startedAt,
-        round,
-        ...(step === undefined ? {} : { step }),
+        ...baseStatus,
         ...(result.truncated ? { truncated: true } : {}),
         summary: clip(clipped.split('\n').find(l => l.trim().length > 0) ?? '', 120),
       })
@@ -1297,7 +1406,7 @@ function applyAdvisorPreset(ctx, config = {}) {
         const current = value.current
         lines.push(current === undefined
           ? 'Advisor: not chosen (or set to None). Pick one in the UI advisor selector or call advisor_select.'
-          : `Advisor now: ${routeLabel(current.provider, current.model)}${current.reasoningEffort === undefined ? '' : ` · effort ${current.reasoningEffort}`} (${value.intervention ?? 'on_demand'}${value.intervention === 'proactive' ? ` / every ${value.reviewEverySteps ?? 10} steps` : ''})`)
+          : `Advisor now: ${routeLabel(current.provider, current.model)}${current.reasoningEffort === undefined ? '' : ` · effort ${current.reasoningEffort}`} (${value.intervention ?? 'on_demand'}${value.intervention !== 'on_demand' ? ` / every ${value.reviewEverySteps ?? 10} steps` : ''})`)
         for (const provider of value.providers) {
           lines.push('', `${provider.name ?? provider.provider} (${provider.provider})`)
           if (provider.error !== undefined) {
@@ -1319,6 +1428,25 @@ function applyAdvisorPreset(ctx, config = {}) {
     timeoutMs: 120 * 1000,
     async execute(_args, exec) {
       const routes = await loadCatalogue()
+      // Resolve metadata with bounded concurrency: a provider with dozens of
+      // models must not serialize into a minute of awaits, and one hung route
+      // must not sink the whole listing.
+      const llm = ctx.get('llm')
+      const modelRoutes = routes.filter(route => route.error === undefined)
+      const infos = await mapLimit(modelRoutes, 6, async (route) => {
+        const controller = new AbortController()
+        try {
+          return await withTimeout(
+            llm.resolveModelInfo(route.provider, route.model, controller.signal),
+            2_500,
+            controller,
+          )
+        } catch {
+          // Keep the route visible without metadata.
+          return undefined
+        }
+      })
+      const infoOf = new Map(modelRoutes.map((route, index) => [`${route.provider}\u0000${route.model}`, infos[index]]))
       const providers = []
       for (const route of routes) {
         let provider = providers.find(candidate => candidate.provider === route.provider)
@@ -1331,12 +1459,7 @@ function applyAdvisorPreset(ctx, config = {}) {
           continue
         }
         if (provider.models.some(model => model.model === route.model)) continue
-        let metadata
-        try {
-          metadata = await ctx.get('llm').resolveModelInfo(route.provider, route.model, exec.signal)
-        } catch {
-          // Keep route visible without metadata.
-        }
+        const metadata = infoOf.get(`${route.provider}\u0000${route.model}`)
         const modalities = metadata?.inputModalities ?? route.inputModalities
         const supportsImages = Array.isArray(modalities) && modalities.includes('image')
         provider.models.push({
@@ -1360,7 +1483,7 @@ function applyAdvisorPreset(ctx, config = {}) {
 
   ctx.tools.register({
     name: 'consult_advisor',
-    description: 'Ask the user-chosen advisor model to review the conversation so far. The advisor sees the full conversation including tool results, but it cannot read files, run commands or change anything; it returns advice only. Use it before a multi-step implementation, when stuck, before changing approach, and before reporting completion. Call advisor_select first if no advisor model is chosen.',
+    description: 'Ask the user-chosen advisor model to review the conversation so far. The advisor sees the full conversation including tool results, but it cannot read files, run commands or change anything; it returns advice only. Use it before a multi-step implementation, when stuck, before changing approach, and before reporting completion. When the workspace has unreviewed changes, the runtime also attaches a bounded read-only git diff so the advisor can check what actually landed on disk. Call advisor_select first if no advisor model is chosen.',
     parameters: objectSchema({
       question: {
         type: 'string',
@@ -1436,6 +1559,10 @@ function applyAdvisorPreset(ctx, config = {}) {
         requestText: request,
         kind: 'consult',
         signal: exec.signal,
+        // A consultation of already-changed work deserves the same ground truth
+        // as a pre-delivery review; consulting before implementing (clean tree)
+        // stays cheap and sends no diff.
+        withEvidence: state.dirty === true,
       })
 
       if (reviewed.interrupted) {
@@ -1505,10 +1632,18 @@ function applyAdvisorPreset(ctx, config = {}) {
     if (agent === undefined) {
       return await next()
     }
+    // The advisor's own tools never change the workspace. Counting them would
+    // re-arm the dirty flag right after a consultation and demand the same
+    // review again, so they are settled before any bookkeeping happens.
+    if (ADVISOR_TOOLS.has(execution.name)) {
+      return await next()
+    }
     const rootId = rootIdOf(agent)
     const state = stateOf(rootId)
     const isWrite = FILE_MUTATING_TOOLS.has(execution.name)
     const isShell = SHELL_TOOLS.has(execution.name)
+    // Reads and session-only interactions are exploration, not change.
+    const isReadLike = READ_TOOLS.has(execution.name) || isSessionOnlyTool(execution.name)
     const cwd = agent.session?.header?.cwd
 
     // Sample before a shell call only while the gate believes the tree is clean:
@@ -1523,13 +1658,13 @@ function applyAdvisorPreset(ctx, config = {}) {
       // loop, so it counts double and feeds the stuck signal.
       state.errorStreak += 1
       state.stepsSinceEndCheck += 1
-      state.stepsSinceReview += READ_TOOLS.has(execution.name) ? 0.5 : 2
+      state.stepsSinceReview += isReadLike ? 0.5 : 2
       return result
     }
     state.errorStreak = 0
 
     // Exploration is not progress toward a wrong result; a write is.
-    if (!isWrite && READ_TOOLS.has(execution.name)) {
+    if (!isWrite && isReadLike) {
       state.stepsSinceEndCheck += 1
       state.stepsSinceReview += 0.5
       return result
@@ -1589,6 +1724,9 @@ function applyAdvisorPreset(ctx, config = {}) {
       if (!stuck && state.stepsSinceReview < effective.reviewEverySteps) return decision
 
       state.stepsSinceReview = 0
+      // Clear the streak that fired this review: leaving it at the threshold
+      // would trigger another review on every following step.
+      state.errorStreak = 0
       const cwd = agent.session.header.cwd
       const request = [
         stuck
@@ -1643,6 +1781,9 @@ function applyAdvisorPreset(ctx, config = {}) {
     if (turn !== undefined && turn !== state.lastEndReviewTurn) {
       state.lastEndReviewTurn = turn
       state.proactiveEndReviewsInTurn = 0
+      // The nudge budget is per turn: a long session must not exhaust it in its
+      // first task and then never remind again.
+      state.nudges = 0
     }
 
     if (effective.intervention !== 'on_demand') {

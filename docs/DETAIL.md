@@ -4,10 +4,11 @@
 
 Advisor mode (`advisor`) is an agent preset for DeepSeek Harness that preserves Standard's full 23-plugin inventory and adds a user-chosen read-only advisor model, inspired by MiniMax Code Advisor Mode.
 
-Two intervention modes are supported and switchable in the UI:
+Three intervention modes are supported and switchable in the UI:
 
 - `on_demand` (default): exposes `consult_advisor` so the main model consults the advisor before multi-step work, when stuck, before switching approaches, and before final delivery.
 - `proactive`: hides `consult_advisor` via DSH's conditional tool gate (`when`) and runs automatic runtime checks every N steps (default 10) using a dedicated mid-task prompt (`NO_CONCERNS` stays silent) plus a pre-delivery review before completing a turn.
+- `hybrid`: keeps `consult_advisor` available and the same runtime backstop; a consultation resets the weighted step counter, so an explicit ask is never double-charged.
 
 ## Selection Entries (Before & During Conversations)
 
@@ -20,7 +21,7 @@ Two intervention modes are supported and switchable in the UI:
 
 ## Files & Architecture
 
-- `state.js`: shared atomic preference persistence (`$DSH_HOME/advisor-mode.json`, global + per-session overrides + explicit `null` for None) and in-memory `liveStatus` registry.
+- `state.js`: shared atomic preference persistence (`$DSH_HOME/advisor-mode.json`, global + per-session overrides + explicit `null` for None), the in-memory `liveStatus` registry, and the shared per-task usage ledger / runtime-defaults registry the Host UI reads.
 - `ui.js`: Host service `advisor-mode-api` exposing loopback-only `GET /api/advisor-mode/state` and same-origin `POST /api/advisor-mode/select`, including reasoning efforts, context windows, and image modality metadata.
-- `index.js`: preset-scoped plugin registering tools, protocol section, image-aware transcript builder, `agent/pre-step` periodic review hook, `tools/execute` mutation tracker, and `agent/turn-stopping` finish check/reminder using `plugin:advisor-mode` notice envelopes.
-- `client.js`: browser plugin mounting the four selection entries, shared configuration modal, `/advisor` command, and live status dock using `--dsw-alias-*` theme tokens.
+- `index.js`: preset-scoped plugin registering tools, protocol section, budgeted image-aware transcript builder, `agent/pre-step` periodic review hook, `tools/execute` change tracker (advisor tools and session-only tools never dirty the gate), and `agent/turn-stopping` finish check/reminder using `plugin:advisor-mode` notice envelopes. A consultation of already-changed work also receives bounded repository evidence.
+- `client.js`: browser plugin mounting the four selection entries, shared configuration modal (spend line, same-model hint), `/advisor` command, and live status dock using `--dsw-alias-*` theme tokens. Status polling is one shared timer per session and omits the model directory.

@@ -20,7 +20,7 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const ReactDOM = require('react-dom')
     const h = React.createElement
-    const { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } = React
+    const { useEffect, useMemo, useRef, useState } = React
 
     const zh = typeof navigator !== 'undefined' && /^zh/i.test(navigator.language ?? '')
     const copy = zh
@@ -66,9 +66,18 @@ window.__ModuleLoader__.load({
           waitedPrefix: '已等待',
           interruptHint: '单次最长 5 分钟，发送消息或点击停止可打断',
           noConcerns: '顾问定期巡检：没有发现问题',
+          unavailableHint: '顾问暂不可用',
+          progressSuffix: '字',
+          sameModelHint: '与当前主模型相同，建议换一个不同或更强的模型以获得交叉视角。',
+          intervalCustom: '当前',
+          spendLabel: '本任务顾问用量',
+          spendCalls: '次调用',
+          spendInput: '输入',
+          spendOutput: '输出',
+          spendCached: '缓存',
+          spendElapsed: '耗时',
           stepPrefix: '第',
           stepSuffix: '步',
-          unavailable: '顾问暂不可用',
           toolTitle: '咨询顾问',
           toolExpandedInput: '咨询问题',
           toolExpandedOutput: '顾问建议',
@@ -115,9 +124,18 @@ window.__ModuleLoader__.load({
           waitedPrefix: 'waiting',
           interruptHint: 'up to 5 min; send a message or stop to interrupt',
           noConcerns: 'Advisor periodic check: no concerns found',
+          unavailableHint: 'Advisor unavailable',
+          progressSuffix: ' chars',
+          sameModelHint: 'Same model as the main agent — pick a different one for a real second opinion.',
+          intervalCustom: 'current',
+          spendLabel: 'Advisor spend (this task)',
+          spendCalls: 'calls',
+          spendInput: 'in',
+          spendOutput: 'out',
+          spendCached: 'cached',
+          spendElapsed: 'took',
           stepPrefix: 'step ',
           stepSuffix: '',
-          unavailable: 'Advisor unavailable',
           toolTitle: 'Consulting advisor',
           toolExpandedInput: 'Question',
           toolExpandedOutput: 'Advice',
@@ -197,6 +215,9 @@ window.__ModuleLoader__.load({
       .dsh-adv-tool-pre{margin:0;white-space:pre-wrap;word-break:break-word;font-size:12px;line-height:19px;color:var(--dsw-alias-label-primary,inherit)}
       .dsh-adv-id{font-size:11px;color:var(--dsw-alias-label-tertiary,#888);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       .dsh-adv-check{margin-left:auto;color:var(--dsw-alias-state-business-primary,#2ea8fb);font-size:13px;font-weight:700;flex:none}
+      .dsh-adv-spend{font-size:11px;color:var(--dsw-alias-label-tertiary,#888);line-height:16px}
+      .dsh-adv-warn{font-size:11px;line-height:16px;color:var(--dsw-alias-state-warning-primary,#b45309)}
+      .dsh-adv-dock[data-state=unavailable]{border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary,#d33) 40%,transparent);color:var(--dsw-alias-state-error-primary,#d33)}
       .dsh-adv-efforts{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:4px 20px 8px 20px}
       .dsh-adv-efforts-lbl{font-size:11px;color:var(--dsw-alias-label-tertiary,#888)}
       .dsh-adv-effort-btn{border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.25));background:transparent;color:inherit;border-radius:999px;padding:2px 9px;font:inherit;font-size:11px;cursor:pointer}
@@ -245,10 +266,29 @@ window.__ModuleLoader__.load({
       return `${Math.round(ctxWin / 1000)}K`
     }
 
-    async function fetchState(sessionId, refresh = false) {
+    /** One compact, localized line of this task's advisor spend. */
+    function formatSpend(usage) {
+      if (usage === undefined || typeof usage.calls !== 'number' || usage.calls === 0) return undefined
+      const scaled = (value) => {
+        if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return '0'
+        return value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(Math.round(value))
+      }
+      const cached = usage.input > 0 && typeof usage.cached === 'number' && usage.cached > 0
+        ? ` (${Math.min(100, Math.round((usage.cached / usage.input) * 100))}% ${copy.spendCached})`
+        : ''
+      const elapsed = typeof usage.durationMs === 'number' && usage.durationMs > 0
+        ? ` · ${copy.spendElapsed} ${(usage.durationMs / 1000).toFixed(1)}s`
+        : ''
+      return `${usage.calls} ${copy.spendCalls} · ${copy.spendInput} ${scaled(usage.input)}${cached} · ${copy.spendOutput} ${scaled(usage.output)}${elapsed}`
+    }
+
+    async function fetchState(sessionId, refresh = false, withProviders = true) {
       const params = new URLSearchParams()
       if (typeof sessionId === 'string' && sessionId.length > 0) params.set('sessionId', sessionId)
       if (refresh) params.set('refresh', '1')
+      // The periodic poll does not need the model directory: rebuilding it costs
+      // one resolveModelInfo per model, and the UI already holds the last copy.
+      if (!withProviders) params.set('providers', '0')
       const qs = params.toString()
       const response = await fetch(`/api/advisor-mode/state${qs ? `?${qs}` : ''}`, {
         cache: 'no-store',
@@ -344,6 +384,70 @@ window.__ModuleLoader__.load({
       }
 
       const eventSources = new Map()
+
+      /**
+       * One poll timer per session, shared by every component that needs the
+       * status. A long conversation renders a status pill, a dialog host, a
+       * dock and one card per past consultation; letting each own an interval
+       * used to multiply the same request a dozen times over.
+       */
+      const pollers = new Map()
+
+      function pollInterval(entry) {
+        // While the SSE stream is open the server pushes state changes, so the
+        // poll is only a slow reconciliation fallback; otherwise an active
+        // consultation needs a fast tick for its elapsed timer.
+        if (eventSources.has(entry.key)) return 15_000
+        return entry.fast > 0 ? 2_000 : 12_000
+      }
+
+      function schedulePoll(entry) {
+        if (typeof window === 'undefined') return
+        const interval = pollInterval(entry)
+        if (entry.timer !== undefined && entry.interval === interval) return
+        if (entry.timer !== undefined) window.clearInterval(entry.timer)
+        entry.interval = interval
+        entry.timer = window.setInterval(() => {
+          if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
+          void load(entry.sessionId, false, false).catch(() => {})
+        }, interval)
+      }
+
+      function stopPoll(entry) {
+        if (entry.timer !== undefined && typeof window !== 'undefined') {
+          window.clearInterval(entry.timer)
+        }
+        entry.timer = undefined
+      }
+
+      function retainPoll(sessionId, fast = false) {
+        const key = sessionId ?? '__global__'
+        let entry = pollers.get(key)
+        if (entry === undefined) {
+          entry = { key, sessionId, refs: 0, fast: 0, timer: undefined, interval: 0 }
+          pollers.set(key, entry)
+        }
+        entry.refs += 1
+        if (fast === true) entry.fast += 1
+        schedulePoll(entry)
+        return () => {
+          entry.refs -= 1
+          if (fast === true) entry.fast = Math.max(0, entry.fast - 1)
+          if (entry.refs <= 0) {
+            stopPoll(entry)
+            pollers.delete(key)
+            return
+          }
+          schedulePoll(entry)
+        }
+      }
+
+      /** Re-evaluate the tick for a session whose SSE state just changed. */
+      function refreshPoll(key) {
+        const entry = pollers.get(key)
+        if (entry !== undefined) schedulePoll(entry)
+      }
+
       function retainEvents(sessionId) {
         if (typeof EventSource === 'undefined' || typeof sessionId !== 'string' || sessionId.length === 0) {
           return () => {}
@@ -364,6 +468,7 @@ window.__ModuleLoader__.load({
             } catch {}
           })
           eventSources.set(sessionId, entry)
+          refreshPoll(sessionId)
         }
         entry.refs += 1
         return () => {
@@ -371,23 +476,46 @@ window.__ModuleLoader__.load({
           if (entry.refs <= 0) {
             try { entry.es.close() } catch {}
             eventSources.delete(sessionId)
+            refreshPoll(sessionId)
           }
         }
       }
 
-      async function load(sessionId, refresh = false) {
+      async function load(sessionId, refresh = false, withProviders = true) {
         const key = sessionId ?? '__global__'
-        if (!refresh && inflight.has(key)) return inflight.get(key)
-        const promise = fetchState(sessionId, refresh)
+        const inflightKey = `${key}\u0000${withProviders ? 'full' : 'lite'}`
+        if (!refresh && inflight.has(inflightKey)) return inflight.get(inflightKey)
+        const promise = fetchState(sessionId, refresh, withProviders)
           .then((next) => {
-            bySession.set(key, next)
+            const prev = bySession.get(key)
+            // The lite poll omits the (expensive) model directory; keep the last
+            // full copy so display names do not flicker away every tick.
+            const merged = withProviders || prev === undefined
+              ? next
+              : {
+                  ...prev,
+                  ...next,
+                  // A response omits a field when it is now absent; the merge
+                  // must not resurrect the previous value.
+                  live: next.live,
+                  usage: next.usage,
+                  spend: next.spend,
+                  selection: next.selection,
+                  globalSelection: next.globalSelection,
+                  selectionScope: next.selectionScope,
+                  intervention: next.intervention,
+                  reviewEverySteps: next.reviewEverySteps,
+                  mainModel: next.mainModel,
+                  providers: prev.providers,
+                }
+            bySession.set(key, merged)
             emit()
-            return next
+            return merged
           })
           .finally(() => {
-            if (inflight.get(key) === promise) inflight.delete(key)
+            if (inflight.get(inflightKey) === promise) inflight.delete(inflightKey)
           })
-        inflight.set(key, promise)
+        inflight.set(inflightKey, promise)
         return promise
       }
 
@@ -450,6 +578,7 @@ window.__ModuleLoader__.load({
         },
         sessionStatus,
         retainEvents,
+        retainPoll,
         load,
         update,
         openDialog,
@@ -475,12 +604,17 @@ window.__ModuleLoader__.load({
       return sel.model
     }
 
-    function useAdvisorSession(store, ctx, sessionId) {
+    function useAdvisorSession(store, ctx, sessionId, options = {}) {
+      // A settled tool card has nothing left to observe: it must not keep a
+      // status subscription, an SSE stream or a poll timer alive.
+      const live = options.poll !== false
+      const stream = options.events !== false
       const [, setTick] = useState(0)
       useEffect(() => store.subscribe(() => setTick(n => n + 1)), [store])
 
       // React immediately when the user switches preset or session status changes.
       useEffect(() => {
+        if (!live) return
         let stopSessions
         try {
           const sessions = ctx.get?.('sessions')
@@ -498,7 +632,7 @@ window.__ModuleLoader__.load({
           }
         } catch {}
         return () => { stopSessions?.() }
-      }, [ctx, store, sessionId])
+      }, [ctx, store, sessionId, live])
 
       useEffect(() => {
         void store.load(sessionId, false).catch(() => {})
@@ -508,20 +642,16 @@ window.__ModuleLoader__.load({
       const isRunning = state?.live?.status === 'running'
 
       useEffect(() => {
-        if (!state.active) return
+        if (!state.active || !stream) return
         return store.retainEvents(sessionId)
-      }, [store, sessionId, state.active])
+      }, [store, sessionId, state.active, stream])
 
       useEffect(() => {
-        if (!state.active) return
-        const intervalMs = isRunning ? 2000 : 12000
-        const timer = window.setInterval(() => {
-          if (document.visibilityState === 'visible') {
-            void store.load(sessionId, false).catch(() => {})
-          }
-        }, intervalMs)
-        return () => window.clearInterval(timer)
-      }, [store, sessionId, state.active, isRunning])
+        if (!state.active || !live) return
+        // Shared per session: one timer serves the pill, the dock, the dialog
+        // host and every card instead of one timer each.
+        return store.retainPoll(sessionId, isRunning)
+      }, [store, sessionId, state.active, isRunning, live])
 
       return state
     }
@@ -552,12 +682,31 @@ window.__ModuleLoader__.load({
           setError(cause instanceof Error ? cause.message : String(cause))
         })
         const timer = window.setTimeout(() => {
-          searchRef.current?.focus()
+          (searchRef.current ?? dialogRef.current)?.focus()
         }, 0)
         const onKey = (event) => {
           if (event.key === 'Escape') {
             event.preventDefault()
             store.closeDialog()
+            return
+          }
+          // Keep keyboard focus inside the modal dialog.
+          if (event.key === 'Tab') {
+            const root = dialogRef.current
+            if (root === null || typeof root.querySelectorAll !== 'function') return
+            const focusable = root.querySelectorAll(
+              'button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),a[href],[tabindex]:not([tabindex="-1"])',
+            )
+            if (focusable.length === 0) return
+            const first = focusable[0]
+            const last = focusable[focusable.length - 1]
+            if (event.shiftKey && document.activeElement === first) {
+              event.preventDefault()
+              last.focus()
+            } else if (!event.shiftKey && document.activeElement === last) {
+              event.preventDefault()
+              first.focus()
+            }
           }
         }
         window.addEventListener('keydown', onKey)
@@ -565,7 +714,7 @@ window.__ModuleLoader__.load({
           window.clearTimeout(timer)
           window.removeEventListener('keydown', onKey)
         }
-      }, [activeOpen, store])
+      }, [activeOpen, store, sessionId])
 
       const isBlank = state.isBlank !== false || typeof sessionId !== 'string' || sessionId.length === 0
       const scope = isBlank ? 'global' : 'session'
@@ -573,6 +722,15 @@ window.__ModuleLoader__.load({
       const intervention = state.intervention ?? 'on_demand'
       const reviewEverySteps = state.reviewEverySteps ?? 10
       const providers = state.providers ?? []
+
+      // A second opinion from the very model doing the work adds little; say so
+      // without blocking the choice. The Host reports the session's durable
+      // `model/selection` as `mainModel`; without it the hint stays hidden.
+      const sameAsMain = current !== null && current !== undefined
+        && typeof state.mainModel === 'string' && state.mainModel.length > 0
+        && current.model === state.mainModel
+      const customInterval = ![5, 10, 15, 20].includes(reviewEverySteps)
+      const spendLine = formatSpend(state.usage)
 
       const normalizedQuery = query.trim().toLowerCase()
       const filteredProviders = useMemo(() => {
@@ -703,12 +861,26 @@ window.__ModuleLoader__.load({
                   disabled: busy,
                   onClick: () => void applyPatch({ reviewEverySteps: n }),
                 }, `${n} ${copy.stepsUnit}`)),
+                // A session saved with a non-standard interval must show it,
+                // otherwise the row looks like nothing is selected.
+                customInterval ? h('button', {
+                  key: 'custom',
+                  type: 'button',
+                  className: 'dsh-adv-int-btn',
+                  'aria-pressed': true,
+                  disabled: busy,
+                  onClick: () => void applyPatch({ reviewEverySteps }),
+                }, `${reviewEverySteps} ${copy.stepsUnit} · ${copy.intervalCustom}`) : null,
               ]) : null,
             ]),
             h('div', { className: 'dsh-adv-hint', key: 'hint' },
               intervention === 'hybrid' ? copy.hybridHint
                 : intervention === 'proactive' ? copy.proactiveHint
                   : copy.onDemandHint),
+            sameAsMain ? h('div', { className: 'dsh-adv-warn', key: 'same' }, copy.sameModelHint) : null,
+            spendLine === undefined
+              ? null
+              : h('div', { className: 'dsh-adv-spend', key: 'spend' }, `${copy.spendLabel}: ${spendLine}`),
           ]),
           h('div', { className: 'dsh-adv-search-wrap', key: 'search' },
             h('input', {
@@ -914,11 +1086,25 @@ window.__ModuleLoader__.load({
             ? copy.finalWaiting
             : copy.waiting
         let line = `${head} (${live.model})`
+        if (typeof live.progress === 'number' && live.progress > 0) {
+          line += ` · ${live.progress}${copy.progressSuffix}`
+        }
         if (secs >= 15) line += ` · ${copy.waitedPrefix} ${secs}s`
         if (secs >= 35) line += ` · ${copy.interruptHint}`
         return h('div', { className: 'dsh-adv-dock', role: 'status' }, [
           h('span', { className: 'dsh-adv-dot', key: 'd', 'aria-hidden': true }),
           h('span', { className: 'dsh-adv-dock-text', key: 't' }, line),
+        ])
+      }
+
+      // A failed automatic review used to be completely invisible: the advisor
+      // was simply absent from a turn. Surface it briefly instead.
+      if (live.status === 'unavailable' && typeof live.updatedAt === 'number'
+        && Date.now() - live.updatedAt < 20_000) {
+        const detail = typeof live.summary === 'string' && live.summary.length > 0 ? `: ${live.summary}` : ''
+        return h('div', { className: 'dsh-adv-dock', role: 'status', 'data-state': 'unavailable' }, [
+          h(AdvisorGlyph, { key: 'g' }),
+          h('span', { className: 'dsh-adv-dock-text', key: 't' }, `${copy.unavailableHint}${detail}`),
         ])
       }
 
@@ -951,13 +1137,15 @@ window.__ModuleLoader__.load({
     }
 
     function AdvisorToolView({ store, ctx, sessionId, block, useDisclosure }) {
-      const state = useAdvisorSession(store, ctx, sessionId)
+      const done = block !== undefined && block !== null && 'kind' in block
+      const running = !done
+      // Only the in-flight card needs live status: every settled card used to
+      // keep its own timer and SSE stream alive for the life of the page.
+      const state = useAdvisorSession(store, ctx, sessionId, { poll: running, events: running })
       const disclosure = typeof useDisclosure === 'function' ? useDisclosure() : { expanded: false, toggle: () => {} }
       const startedAtRef = useRef(Date.now())
       const [now, setNow] = useState(() => Date.now())
 
-      const done = block !== undefined && block !== null && 'kind' in block
-      const running = !done
       useEffect(() => {
         if (!running) return
         const id = window.setInterval(() => setNow(Date.now()), 1000)

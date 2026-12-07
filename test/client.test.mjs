@@ -36,6 +36,8 @@ globalThis.fetch = async (url) => ({
     selection: { provider: 'mock', model: 'm4', reasoningEffort: 'high' },
     intervention: 'on_demand',
     reviewEverySteps: 10,
+    mainModel: 'm4',
+    usage: { calls: 2, input: 1200, output: 300, cached: 0, thinking: 0, durationMs: 4200, unavailable: 0, truncated: 0 },
     providers: [{ provider: 'mock', name: 'Mock', models: [{ model: 'm4', name: 'M4', efforts: ['low', 'high'] }] }],
   }),
 })
@@ -47,7 +49,15 @@ const ReactStub = {
   Fragment: Symbol('Fragment'),
   createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
   useState: (init) => [typeof init === 'function' ? init() : init, () => {}],
-  useEffect: () => {},
+  // Run effects so registration/polling paths execute; cleanups are not needed
+  // by these assertions and are deliberately dropped.
+  useEffect: (fn) => {
+    try {
+      fn()
+    } catch (error) {
+      throw error
+    }
+  },
   useMemo: (fn) => fn(),
   useRef: (init) => ({ current: init }),
   useCallback: (fn) => fn,
@@ -174,5 +184,34 @@ const settledToolEl = toolViewReg.component({
 })
 const settledRendered = settledToolEl.type(settledToolEl.props)
 assert.equal(settledRendered.type, 'div')
+
+// 5. The pill opens the shared settings dialog, and the dialog renders the
+//    spend line and the same-model hint from Host-reported state.
+function collectText(node, acc = []) {
+  if (node === null || node === undefined) return acc
+  if (typeof node === 'string') {
+    acc.push(node)
+    return acc
+  }
+  if (Array.isArray(node)) {
+    for (const child of node) collectText(child, acc)
+    return acc
+  }
+  for (const child of node.children ?? []) collectText(child, acc)
+  return acc
+}
+
+const panelPill = heroTreeBlank.children[0].type(heroTreeBlank.children[0].props)
+panelPill.props.onClick()
+await new Promise(resolve => setTimeout(resolve, 0))
+const dialogTree = heroReg.component({ ...heroReg.opts.inject('blank-adv') })
+const dialogHostEl = dialogTree.children[1]
+const dialogPanel = dialogHostEl.type(dialogHostEl.props)
+assert.equal(dialogPanel.type, 'div')
+assert.equal(dialogPanel.props.className, 'dsh-adv-overlay')
+const dialogText = collectText(dialogPanel).join('|')
+assert.match(dialogText, /本任务顾问用量/)
+assert.match(dialogText, /次调用/)
+assert.match(dialogText, /与当前主模型相同/)
 
 console.log('advisor-mode client tests passed')
