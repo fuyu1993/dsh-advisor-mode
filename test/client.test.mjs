@@ -37,9 +37,12 @@ globalThis.fetch = async (url) => {
       active: !String(url).includes('std-1'),
       isBlank: String(url).includes('blank'),
       selection: { provider: 'mock', model: 'm4', reasoningEffort: 'high' },
-      intervention: 'on_demand',
+      intervention: 'hybrid',
       reviewEverySteps: 10,
+      selectionScope: 'session',
       mainModel: 'm4',
+      mainProvider: 'mock',
+      reviews: { reviews: 3, concerns: 2, advised: 1, recent: [{ round: 2, kind: 'final', summary: 'Check the retry path' }] },
       usage: { calls: 2, input: 1200, output: 300, cached: 0, thinking: 0, durationMs: 4200, unavailable: 0, truncated: 0 },
       live: { status: 'unavailable', kind: 'final', provider: 'mock', model: 'm4', summary: 'gateway down', updatedAt: Date.now() },
       providers: [{ provider: 'mock', name: 'Mock', models: [{ model: 'm4', name: 'M4', efforts: ['low', 'high'] }] }],
@@ -80,6 +83,8 @@ const plugin = registeredModule.factory((id) => {
 const slotRegistrations = new Map()
 const commands = new Map()
 let listSubscribes = 0
+let localeActive = 'zh-CN'
+const localeListeners = new Set()
 const sessionsMap = {
   'blank-adv': { id: 'blank-adv', blank: true, projectionValues: { agentPreset: 'advisor' } },
   'active-adv': { id: 'active-adv', blank: false, projectionValues: { agentPreset: 'advisor' } },
@@ -106,6 +111,12 @@ const ctx = {
           commands.set(spec.name, spec)
           return () => commands.delete(spec.name)
         },
+      }
+    }
+    if (service === 'locale') {
+      return {
+        getLocale: () => ({ active: localeActive }),
+        subscribe: (fn) => { localeListeners.add(fn); return () => localeListeners.delete(fn) },
       }
     }
     if (service === 'sessions') {
@@ -219,6 +230,12 @@ const dialogText = collectText(dialogPanel).join('|')
 assert.match(dialogText, /本任务顾问用量/)
 assert.match(dialogText, /次调用/)
 assert.match(dialogText, /与当前主模型相同/)
+assert.match(dialogText, /本任务审阅/)
+assert.match(dialogText, /近期建议/)
+assert.match(dialogText, /Check the retry path/)
+assert.match(dialogText, /默认/)
+const intervalInput = findNode(dialogPanel, node => node.type === 'input' && node.props?.type === 'number')
+assert.ok(intervalInput, 'a custom review interval input is rendered')
 
 // 6. A failed automatic review surfaces in the dock and can be dismissed.
 function findNode(node, predicate) {
@@ -263,5 +280,15 @@ assert.ok(
   'the selector needs one full load for display names',
 )
 assert.equal(listSubscribes, 1, 'the session list is watched once, not once per component')
+
+// 8. The copy follows the DSH interface language, not just the browser hint.
+localeActive = 'en-US'
+for (const listener of localeListeners) listener()
+const englishTree = heroReg.component({ ...heroReg.opts.inject('blank-adv') })
+const englishHost = englishTree.children[1]
+const englishPanel = englishHost.type(englishHost.props)
+const englishText = collectText(englishPanel).join('|')
+assert.match(englishText, /Advisor spend \(this task\)/)
+assert.doesNotMatch(englishText, /本任务顾问用量/)
 
 console.log('advisor-mode client tests passed')

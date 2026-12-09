@@ -70,31 +70,50 @@ export function normalizeReviewEverySteps(value) {
   return rounded
 }
 
+const MAX_REVIEW_GUIDELINES_CHARS = 2000
+
+/** Normalize user-authored review guidelines (string or list of lines). */
+export function normalizeReviewGuidelines(value) {
+  if (Array.isArray(value)) {
+    const joined = value
+      .filter(item => typeof item === 'string' && item.trim().length > 0)
+      .map(item => item.trim())
+      .join('\n')
+    return joined.slice(0, MAX_REVIEW_GUIDELINES_CHARS)
+  }
+  if (typeof value !== 'string') return undefined
+  return value.trim().slice(0, MAX_REVIEW_GUIDELINES_CHARS)
+}
+
 function normalizeScopeEntry(raw) {
   if (typeof raw !== 'object' || raw === null) return undefined
   const selection = raw.selection === null ? null : normalizeSelection(raw.selection)
   const intervention = normalizeIntervention(raw.intervention)
   const reviewEverySteps = normalizeReviewEverySteps(raw.reviewEverySteps)
-  if (selection === undefined && intervention === undefined && reviewEverySteps === undefined) {
+  const reviewGuidelines = normalizeReviewGuidelines(raw.reviewGuidelines)
+  if (selection === undefined && intervention === undefined && reviewEverySteps === undefined
+    && (reviewGuidelines === undefined || reviewGuidelines.length === 0)) {
     return undefined
   }
   return {
     ...(selection === undefined ? {} : { selection }),
     ...(intervention === undefined ? {} : { intervention }),
     ...(reviewEverySteps === undefined ? {} : { reviewEverySteps }),
+    ...(reviewGuidelines === undefined || reviewGuidelines.length === 0 ? {} : { reviewGuidelines }),
     ...(typeof raw.updatedAt === 'number' ? { updatedAt: raw.updatedAt } : {}),
   }
 }
 
 /**
  * Load the durable advisor configuration document.
- * Always returns `{ selection, intervention, reviewEverySteps, sessions }`.
+ * Always returns `{ selection, intervention, reviewEverySteps, reviewGuidelines, sessions }`.
  */
 export function loadStore() {
   const empty = {
     selection: undefined,
     intervention: undefined,
     reviewEverySteps: undefined,
+    reviewGuidelines: undefined,
     sessions: {},
   }
   try {
@@ -103,6 +122,8 @@ export function loadStore() {
     const selection = parsed.selection === null ? null : normalizeSelection(parsed.selection)
     const intervention = normalizeIntervention(parsed.intervention)
     const reviewEverySteps = normalizeReviewEverySteps(parsed.reviewEverySteps)
+    const rawGuidelines = normalizeReviewGuidelines(parsed.reviewGuidelines)
+    const reviewGuidelines = rawGuidelines !== undefined && rawGuidelines.length > 0 ? rawGuidelines : undefined
     const sessions = {}
     if (typeof parsed.sessions === 'object' && parsed.sessions !== null && !Array.isArray(parsed.sessions)) {
       for (const [id, entry] of Object.entries(parsed.sessions)) {
@@ -111,7 +132,7 @@ export function loadStore() {
         if (normalized !== undefined) sessions[id] = normalized
       }
     }
-    return { selection, intervention, reviewEverySteps, sessions }
+    return { selection, intervention, reviewEverySteps, reviewGuidelines, sessions }
   } catch {
     return empty
   }
@@ -145,6 +166,9 @@ export function saveStore(doc) {
     ...(doc.selection === undefined ? {} : { selection: doc.selection }),
     ...(doc.intervention === undefined ? {} : { intervention: doc.intervention }),
     ...(doc.reviewEverySteps === undefined ? {} : { reviewEverySteps: doc.reviewEverySteps }),
+    ...(typeof doc.reviewGuidelines === 'string' && doc.reviewGuidelines.length > 0
+      ? { reviewGuidelines: doc.reviewGuidelines }
+      : {}),
     ...(entries.length === 0 ? {} : { sessions: Object.fromEntries(entries) }),
     updatedAt: Date.now(),
   }
@@ -187,12 +211,19 @@ export function resolveEffectiveConfig(store, sessionId, defaults = {}) {
     ?? normalizeReviewEverySteps(defaults.reviewEverySteps)
     ?? DEFAULT_REVIEW_EVERY_STEPS
 
+  const defaultGuidelines = normalizeReviewGuidelines(defaults.reviewGuidelines)
+  const reviewGuidelines = sessionEntry?.reviewGuidelines
+    ?? store.reviewGuidelines
+    ?? (defaultGuidelines !== undefined && defaultGuidelines.length > 0 ? defaultGuidelines : undefined)
+
   return {
     selection,
     selectionScope,
+    hasSessionOverride: sessionEntry !== undefined,
     globalSelection: store.selection,
     intervention,
     reviewEverySteps,
+    ...(reviewGuidelines === undefined ? {} : { reviewGuidelines }),
   }
 }
 
@@ -205,28 +236,39 @@ export function writeAdvisorPreference({
   hasSelection = false,
   intervention,
   reviewEverySteps,
+  reviewGuidelines,
 }) {
   const store = loadStore()
+  const applyGuidelines = (target, value) => {
+    if (value === undefined) return
+    if (value.length === 0) delete target.reviewGuidelines
+    else target.reviewGuidelines = value
+  }
   const applyPatch = (target) => {
     const next = { ...(target ?? {}) }
     if (hasSelection) next.selection = selection
     if (intervention !== undefined) next.intervention = intervention
     if (reviewEverySteps !== undefined) next.reviewEverySteps = reviewEverySteps
+    applyGuidelines(next, reviewGuidelines)
     next.updatedAt = Date.now()
     return next
   }
 
   if (scope === 'session' && typeof sessionId === 'string' && sessionId.length > 0) {
-    store.sessions[sessionId] = applyPatch(store.sessions[sessionId])
+    const nextEntry = applyPatch(store.sessions[sessionId])
+    if (normalizeScopeEntry(nextEntry) === undefined) delete store.sessions[sessionId]
+    else store.sessions[sessionId] = nextEntry
     if (alsoSetDefault) {
       if (hasSelection) store.selection = selection
       if (intervention !== undefined) store.intervention = intervention
       if (reviewEverySteps !== undefined) store.reviewEverySteps = reviewEverySteps
+      applyGuidelines(store, reviewGuidelines)
     }
   } else {
     if (hasSelection) store.selection = selection
     if (intervention !== undefined) store.intervention = intervention
     if (reviewEverySteps !== undefined) store.reviewEverySteps = reviewEverySteps
+    applyGuidelines(store, reviewGuidelines)
     // When changing global default on a blank session, clear any stale override for it
     // so the global choice takes immediate effect there too.
     if (typeof sessionId === 'string' && sessionId.length > 0 && store.sessions[sessionId] !== undefined) {
@@ -262,6 +304,7 @@ if (globalThis[LIVE_LISTENERS_KEY] === undefined) {
 // through this process-wide registry, never through the preference file.
 const USAGE_KEY = Symbol.for('dsh-advisor-mode.task-usage')
 const DEFAULTS_KEY = Symbol.for('dsh-advisor-mode.runtime-defaults')
+const REVIEWS_KEY = Symbol.for('dsh-advisor-mode.task-reviews')
 // A process-wide bus for the facts the SSE stream carries: usage updates and
 // preference changes. Live review status keeps its own keyed registry below.
 const EVENTS_KEY = Symbol.for('dsh-advisor-mode.session-events')
@@ -307,6 +350,36 @@ export function setTaskUsage(sessionId, usage) {
 export function getTaskUsage(sessionId) {
   if (typeof sessionId !== 'string' || sessionId.length === 0) return undefined
   return globalThis[USAGE_KEY]?.get(sessionId)
+}
+
+/** Review history for the selector: counts plus a few one-line summaries. */
+export function setTaskReviews(sessionId, summary) {
+  if (typeof sessionId !== 'string' || sessionId.length === 0 || summary === undefined) return
+  if (globalThis[REVIEWS_KEY] === undefined) globalThis[REVIEWS_KEY] = new Map()
+  const map = globalThis[REVIEWS_KEY]
+  const snapshot = { ...summary, recent: [...(summary.recent ?? [])] }
+  map.set(sessionId, snapshot)
+  if (map.size > 200) {
+    const oldest = map.keys().next().value
+    if (oldest !== undefined) map.delete(oldest)
+  }
+  publishSessionEvent({ sessionId, reviews: snapshot })
+}
+
+export function getTaskReviews(sessionId) {
+  if (typeof sessionId !== 'string' || sessionId.length === 0) return undefined
+  return globalThis[REVIEWS_KEY]?.get(sessionId)
+}
+
+/** Drop a session's saved override so it follows the global default again. */
+export function clearAdvisorSessionOverride(sessionId) {
+  const store = loadStore()
+  if (typeof sessionId === 'string' && sessionId.length > 0 && store.sessions?.[sessionId] !== undefined) {
+    delete store.sessions[sessionId]
+  }
+  saveStore(store)
+  publishSessionEvent({ sessionId, config: true })
+  return store
 }
 
 /**

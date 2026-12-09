@@ -6,7 +6,7 @@ import { join } from 'node:path'
 process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'advisor-ui-test-'))
 
 const { apply } = await import('../ui.js')
-const { setLiveStatus, setTaskUsage } = await import('../state.js')
+const { setLiveStatus, setTaskReviews, setTaskUsage } = await import('../state.js')
 
 const routes = new Map()
 const sessions = new Map()
@@ -113,6 +113,7 @@ assert.equal(stateActive.json.active, true)
 assert.equal(stateActive.json.isBlank, false)
 assert.equal(stateActive.json.live.status, 'running')
 assert.equal(stateActive.json.mainModel, 'reviewer')
+assert.equal(stateActive.json.mainProvider, 'mock')
 
 const stateB = await call('/api/advisor-mode/state', request({ url: '/api/advisor-mode/state?sessionId=session-b' }))
 assert.equal(stateB.json.active, false)
@@ -318,5 +319,35 @@ assert.ok(pushChunks.some(chunk => /event: usage/.test(chunk)), 'usage updates a
 assert.ok(pushChunks.some(chunk => /event: config/.test(chunk)), 'preference changes are pushed')
 const afterWrite = await call('/api/advisor-mode/state', request({ url: '/api/advisor-mode/state?sessionId=session-active&providers=0' }))
 assert.equal(afterWrite.json.intervention, 'proactive', 'a write invalidates the cached preference document')
+
+// 9. Review history reaches the selector and its live stream.
+setTaskReviews('session-active', {
+  reviews: 3,
+  concerns: 2,
+  advised: 1,
+  recent: [{ round: 2, kind: 'final', summary: 'Check the retry path' }],
+})
+assert.ok(pushChunks.some(chunk => /event: reviews/.test(chunk)), 'review history is pushed')
+const withReviews = await call('/api/advisor-mode/state', request({ url: '/api/advisor-mode/state?sessionId=session-active&providers=0' }))
+assert.equal(withReviews.json.reviews.reviews, 3)
+assert.equal(withReviews.json.reviews.recent[0].summary, 'Check the retry path')
+
+// 10. A session can fall back to the global default again.
+const override = await call('/api/advisor-mode/select', request({
+  method: 'POST',
+  body: JSON.stringify({ sessionId: 'session-active', provider: 'mock', model: 'fast' }),
+}))
+assert.equal(override.status, 200)
+assert.equal(override.json.selectionScope, 'session')
+const reset = await call('/api/advisor-mode/select', request({
+  method: 'POST',
+  body: JSON.stringify({ sessionId: 'session-active', reset: true }),
+}))
+assert.equal(reset.status, 200)
+assert.equal(reset.json.selectionScope, 'global')
+const savedAfterReset = JSON.parse(readFileSync(join(process.env.DSH_HOME, 'advisor-mode.json'), 'utf8'))
+assert.equal(savedAfterReset.sessions?.['session-active'], undefined)
+const resetState = await call('/api/advisor-mode/state', request({ url: '/api/advisor-mode/state?sessionId=session-active&providers=0' }))
+assert.equal(resetState.json.selectionScope, 'global')
 
 console.log('advisor-mode UI tests passed')

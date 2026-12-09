@@ -22,9 +22,11 @@ window.__ModuleLoader__.load({
     const h = React.createElement
     const { useEffect, useMemo, useRef, useState } = React
 
-    const zh = typeof navigator !== 'undefined' && /^zh/i.test(navigator.language ?? '')
-    const copy = zh
-      ? {
+    const browserZh = typeof navigator !== 'undefined' && /^zh/i.test(navigator.language ?? '')
+    // DSH's locale service replaces the browser-derived default once the plugin
+    // mounts, so the dictionaries stay side by side and `copy` is rebound.
+    const copies = {
+      zh: {
           pick: '选择顾问模型',
           seat: '顾问',
           noneShort: '无',
@@ -68,8 +70,21 @@ window.__ModuleLoader__.load({
           noConcerns: '顾问定期巡检：没有发现问题',
           unavailableHint: '顾问暂不可用',
           progressSuffix: '字',
+          thinking: '思考中',
+          writing: '生成中',
           sameModelHint: '与当前主模型相同，建议换一个不同或更强的模型以获得交叉视角。',
           intervalCustom: '当前',
+          intervalApply: '应用',
+          followDefault: '跟随全局默认',
+          statsLabel: '本任务审阅',
+          statsReviews: '次',
+          statsConcerns: '无问题',
+          statsAdvised: '建议',
+          recentLabel: '近期建议',
+          guidelinesLabel: '自定义审阅规则',
+          guidelinesActive: '已启用',
+          guidelinesPlaceholder: '每行一条关注规则（如：关注并发安全、向后兼容、不改无关文件）…',
+          guidelinesSave: '保存规则',
           spendLabel: '本任务顾问用量',
           spendCalls: '次调用',
           spendInput: '输入',
@@ -81,8 +96,8 @@ window.__ModuleLoader__.load({
           toolTitle: '咨询顾问',
           toolExpandedInput: '咨询问题',
           toolExpandedOutput: '顾问建议',
-        }
-      : {
+      },
+      en: {
           pick: 'Choose advisor',
           seat: 'Advisor',
           noneShort: 'None',
@@ -126,8 +141,21 @@ window.__ModuleLoader__.load({
           noConcerns: 'Advisor periodic check: no concerns found',
           unavailableHint: 'Advisor unavailable',
           progressSuffix: ' chars',
+          thinking: 'thinking',
+          writing: 'writing',
           sameModelHint: 'Same model as the main agent — pick a different one for a real second opinion.',
           intervalCustom: 'current',
+          intervalApply: 'Apply',
+          followDefault: 'Follow the global default',
+          statsLabel: 'Reviews',
+          statsReviews: 'total',
+          statsConcerns: 'no concerns',
+          statsAdvised: 'advised',
+          recentLabel: 'Recent advice',
+          guidelinesLabel: 'Custom review rules',
+          guidelinesActive: 'active',
+          guidelinesPlaceholder: 'One rule per line (e.g. check concurrency safety, keep API backwards compatible)…',
+          guidelinesSave: 'Save rules',
           spendLabel: 'Advisor spend (this task)',
           spendCalls: 'calls',
           spendInput: 'in',
@@ -139,7 +167,9 @@ window.__ModuleLoader__.load({
           toolTitle: 'Consulting advisor',
           toolExpandedInput: 'Question',
           toolExpandedOutput: 'Advice',
-        }
+      },
+    }
+    let copy = copies[browserZh ? 'zh' : 'en']
 
     const INTERVAL_OPTIONS = [5, 10, 15, 20]
 
@@ -176,6 +206,7 @@ window.__ModuleLoader__.load({
 
       .dsh-adv-controls{padding:12px 20px;display:flex;flex-direction:column;gap:10px;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.12));background:var(--dsw-alias-bg-base,transparent)}
       .dsh-adv-scope{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--dsw-alias-label-secondary,#666)}
+      .dsh-adv-scope-actions{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
       .dsh-adv-checklabel{display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:var(--dsw-alias-label-primary,inherit);user-select:none}
       .dsh-adv-seg-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
       .dsh-adv-seg-title{font-size:12px;color:var(--dsw-alias-label-secondary,#666);min-width:56px}
@@ -183,9 +214,14 @@ window.__ModuleLoader__.load({
       .dsh-adv-seg-btn{border:0;background:transparent;color:var(--dsw-alias-label-secondary,#666);border-radius:7px;padding:4px 10px;font:inherit;font-size:12px;cursor:pointer;transition:background-color .12s,color .12s}
       .dsh-adv-seg-btn[aria-pressed=true]{background:var(--dsw-alias-bg-module-platform,#fff);color:var(--dsw-alias-label-primary,#111);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.12)}
       .dsh-adv-hint{font-size:11px;color:var(--dsw-alias-label-tertiary,#888);line-height:16px}
-      .dsh-adv-intervals{display:inline-flex;align-items:center;gap:4px}
+      .dsh-adv-intervals{display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap}
       .dsh-adv-int-btn{border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.25));background:transparent;color:inherit;border-radius:7px;padding:2px 8px;font:inherit;font-size:11px;cursor:pointer}
       .dsh-adv-int-btn[aria-pressed=true]{border-color:var(--dsw-alias-state-business-primary,#2ea8fb);color:var(--dsw-alias-state-business-primary,#2ea8fb);background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#2ea8fb) 10%,transparent);font-weight:600}
+      .dsh-adv-int-input{width:52px;box-sizing:border-box;border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.25));background:var(--dsw-alias-bg-base,transparent);color:inherit;border-radius:7px;padding:2px 6px;font:inherit;font-size:11px;outline:none;text-align:center}
+      .dsh-adv-int-input:focus{border-color:var(--dsw-alias-state-business-primary,#2ea8fb)}
+      .dsh-adv-guidelines-area{width:100%;box-sizing:border-box;min-height:52px;max-height:100px;margin-top:4px;resize:vertical;border-radius:8px;border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.25));background:var(--dsw-alias-bg-base,transparent);color:inherit;padding:6px 8px;font:inherit;font-size:12px;line-height:17px;outline:none}
+      .dsh-adv-guidelines-area:focus{border-color:var(--dsw-alias-state-business-primary,#2ea8fb)}
+      .dsh-adv-guidelines-foot{display:flex;justify-content:flex-end;margin-top:4px}
 
       .dsh-adv-search-wrap{padding:10px 20px 6px}
       .dsh-adv-search{width:100%;box-sizing:border-box;border-radius:9px;border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.25));background:var(--dsw-alias-bg-base,transparent);color:inherit;padding:7px 10px;font:inherit;font-size:13px;outline:none}
@@ -199,6 +235,11 @@ window.__ModuleLoader__.load({
       .dsh-adv-row{display:flex;align-items:center;gap:10px;width:100%;border:0;background:transparent;color:inherit;text-align:left;padding:8px 20px;font:inherit;font-size:13px;line-height:18px;cursor:pointer}
       .dsh-adv-row:hover,.dsh-adv-row:focus-visible{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.1));outline:none}
       .dsh-adv-row[aria-current=true]{background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#2ea8fb) 7%,transparent)}
+      .dsh-adv-row[data-active=true]{background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#2ea8fb) 13%,transparent)}
+      .dsh-adv-reset{padding:2px 8px;font-size:11px}
+      .dsh-adv-recent{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary,#888)}
+      .dsh-adv-recent summary{cursor:pointer;user-select:none}
+      .dsh-adv-recent-item{padding:2px 0;color:var(--dsw-alias-label-secondary,#666);white-space:normal;word-break:break-word}
       .dsh-adv-row-main{display:flex;flex-direction:column;min-width:0;flex:1}
       .dsh-adv-row-top{display:flex;align-items:center;gap:6px;min-width:0}
       .dsh-adv-row-name{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -280,6 +321,21 @@ window.__ModuleLoader__.load({
         ? ` · ${copy.spendElapsed} ${(usage.durationMs / 1000).toFixed(1)}s`
         : ''
       return `${usage.calls} ${copy.spendCalls} · ${copy.spendInput} ${scaled(usage.input)}${cached} · ${copy.spendOutput} ${scaled(usage.output)}${elapsed}`
+    }
+
+    /** Format streaming phase + progress for both the dock and the in-flight card. */
+    function formatLiveProgress(live) {
+      if (live === undefined || live === null) return undefined
+      if (live.phase === 'thinking') {
+        return typeof live.reasoning === 'number' && live.reasoning > 0
+          ? `${copy.thinking} ${live.reasoning}${copy.progressSuffix}`
+          : copy.thinking
+      }
+      if (typeof live.progress === 'number' && live.progress > 0) {
+        const prefix = typeof live.reasoning === 'number' && live.reasoning > 0 ? `${copy.writing} ` : ''
+        return `${prefix}${live.progress}${copy.progressSuffix}`
+      }
+      return undefined
     }
 
     async function fetchState(sessionId, refresh = false, withProviders = true) {
@@ -529,10 +585,53 @@ window.__ModuleLoader__.load({
         stopVisibility = () => document.removeEventListener('visibilitychange', onVisibility)
       }
 
+      let stopLocaleSubscription
+
+      /** Adopt DSH's active UI locale and re-render every widget when it switches. */
+      function bindLocale(localeService) {
+        if (localeService === undefined || localeService === null) return () => {}
+        const applyLocale = () => {
+          try {
+            const snap = localeService.getLocale?.() ?? localeService.getSnapshot?.()
+            const active = typeof snap === 'string' ? snap : snap?.active
+            if (typeof active !== 'string' || active.length === 0) return
+            const nextCopy = copies[/^zh/i.test(active) ? 'zh' : 'en']
+            if (nextCopy !== copy) {
+              copy = nextCopy
+              emit()
+            }
+          } catch {}
+        }
+        applyLocale()
+        if (stopLocaleSubscription !== undefined) {
+          try { stopLocaleSubscription() } catch {}
+          stopLocaleSubscription = undefined
+        }
+        if (typeof localeService.subscribe === 'function') {
+          try {
+            stopLocaleSubscription = localeService.subscribe(() => applyLocale())
+          } catch {}
+        }
+        return () => {
+          if (stopLocaleSubscription !== undefined) {
+            try { stopLocaleSubscription() } catch {}
+            stopLocaleSubscription = undefined
+          }
+        }
+      }
+
+      try {
+        bindLocale(ctx.get?.('locale'))
+      } catch {}
+
       /** Release every timer, stream and subscription this store owns. */
       function dispose() {
         stopVisibility?.()
         stopVisibility = undefined
+        if (stopLocaleSubscription !== undefined) {
+          try { stopLocaleSubscription() } catch {}
+          stopLocaleSubscription = undefined
+        }
         for (const entry of eventSources.values()) {
           try { entry.es.close() } catch {}
         }
@@ -585,6 +684,17 @@ window.__ModuleLoader__.load({
               emit()
             } catch {}
           })
+          es.addEventListener('reviews', (event) => {
+            try {
+              const payload = JSON.parse(event.data)
+              const prev = bySession.get(sessionId) ?? {}
+              bySession.set(sessionId, {
+                ...prev,
+                ...(payload.reviews === undefined ? {} : { reviews: payload.reviews }),
+              })
+              emit()
+            } catch {}
+          })
           es.addEventListener('config', () => {
             void load(sessionId, false, false).catch(() => {})
           })
@@ -621,12 +731,16 @@ window.__ModuleLoader__.load({
                   live: next.live,
                   usage: next.usage,
                   spend: next.spend,
+                  reviews: next.reviews,
                   selection: next.selection,
                   globalSelection: next.globalSelection,
                   selectionScope: next.selectionScope,
+                  hasSessionOverride: next.hasSessionOverride,
                   intervention: next.intervention,
                   reviewEverySteps: next.reviewEverySteps,
+                  reviewGuidelines: next.reviewGuidelines,
                   mainModel: next.mainModel,
+                  mainProvider: next.mainProvider,
                   providers: prev.providers,
                 }
             bySession.set(key, merged)
@@ -649,9 +763,11 @@ window.__ModuleLoader__.load({
             ...prev,
             selection: res.selection,
             selectionScope: res.selectionScope,
+            hasSessionOverride: res.hasSessionOverride,
             globalSelection: res.globalSelection,
             intervention: res.intervention,
             reviewEverySteps: res.reviewEverySteps,
+            reviewGuidelines: res.reviewGuidelines,
           })
         }
         emit()
@@ -702,6 +818,7 @@ window.__ModuleLoader__.load({
         retainPoll,
         ensureFullLoad,
         retainSessionWatch,
+        bindLocale,
         dispose,
         load,
         update,
@@ -782,6 +899,9 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState(undefined)
       const [alsoDefault, setAlsoDefault] = useState(false)
+      const [intervalDraft, setIntervalDraft] = useState('')
+      const [highlight, setHighlight] = useState(0)
+      const [keyboardActive, setKeyboardActive] = useState(false)
       const dialogRef = useRef(null)
       const searchRef = useRef(null)
 
@@ -793,6 +913,9 @@ window.__ModuleLoader__.load({
         setError(undefined)
         setQuery('')
         setAlsoDefault(false)
+        setIntervalDraft('')
+        setHighlight(0)
+        setKeyboardActive(false)
         void store.load(sessionId, false, true).catch((cause) => {
           setError(cause instanceof Error ? cause.message : String(cause))
         })
@@ -844,6 +967,8 @@ window.__ModuleLoader__.load({
       const sameAsMain = current !== null && current !== undefined
         && typeof state.mainModel === 'string' && state.mainModel.length > 0
         && current.model === state.mainModel
+        && (typeof state.mainProvider !== 'string' || state.mainProvider.length === 0
+          || state.mainProvider === current.provider)
       const customInterval = ![5, 10, 15, 20].includes(reviewEverySteps)
       const spendLine = formatSpend(state.usage)
 
@@ -861,6 +986,10 @@ window.__ModuleLoader__.load({
           return { ...p, models }
         }).filter(p => p.models.length > 0 || p.error !== undefined)
       }, [providers, normalizedQuery])
+
+      // Flattened model rows back the search box's arrow-key navigation.
+      const flatModels = filteredProviders.flatMap(provider =>
+        (provider.models ?? []).map(model => ({ provider: provider.provider, model })))
 
       if (!activeOpen) return null
 
@@ -895,6 +1024,16 @@ window.__ModuleLoader__.load({
       const pickNone = async () => {
         await applyPatch({ clear: true })
         store.closeDialog()
+      }
+
+      const applyInterval = () => {
+        const steps = Number(intervalDraft)
+        if (!Number.isInteger(steps) || steps < 1 || steps > 100) {
+          setError(`${copy.intervalLabel}: 1–100`)
+          return
+        }
+        setIntervalDraft('')
+        void applyPatch({ reviewEverySteps: steps })
       }
 
       return ReactDOM.createPortal(
@@ -937,6 +1076,15 @@ window.__ModuleLoader__.load({
                 }),
                 h('span', { key: 'txt' }, copy.alsoDefault),
               ]) : null,
+              !isBlank && state.selectionScope === 'session'
+                ? h('button', {
+                    key: 'reset',
+                    type: 'button',
+                    className: 'dsh-adv-btn dsh-adv-reset',
+                    disabled: busy,
+                    onClick: () => void applyPatch({ reset: true }),
+                  }, copy.followDefault)
+                : null,
             ]),
             h('div', { className: 'dsh-adv-seg-row', key: 'mode' }, [
               h('span', { className: 'dsh-adv-seg-title', key: 'lbl' }, copy.interventionLabel),
@@ -986,6 +1134,31 @@ window.__ModuleLoader__.load({
                   disabled: busy,
                   onClick: () => void applyPatch({ reviewEverySteps }),
                 }, `${reviewEverySteps} ${copy.stepsUnit} · ${copy.intervalCustom}`) : null,
+                h('input', {
+                  key: 'custom-input',
+                  type: 'number',
+                  min: 1,
+                  max: 100,
+                  className: 'dsh-adv-search dsh-adv-int-input',
+                  style: { width: '72px', padding: '2px 8px', fontSize: '11px' },
+                  placeholder: `${copy.intervalLabel} ${reviewEverySteps}`,
+                  value: intervalDraft,
+                  disabled: busy,
+                  onChange: (e) => setIntervalDraft(e.target.value),
+                  onKeyDown: (e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      applyInterval()
+                    }
+                  },
+                }),
+                h('button', {
+                  key: 'custom-apply',
+                  type: 'button',
+                  className: 'dsh-adv-int-btn',
+                  disabled: busy || intervalDraft.trim().length === 0,
+                  onClick: () => applyInterval(),
+                }, copy.intervalApply),
               ]) : null,
             ]),
             h('div', { className: 'dsh-adv-hint', key: 'hint' },
@@ -996,6 +1169,17 @@ window.__ModuleLoader__.load({
             spendLine === undefined
               ? null
               : h('div', { className: 'dsh-adv-spend', key: 'spend' }, `${copy.spendLabel}: ${spendLine}`),
+            state.reviews === undefined || state.reviews.reviews === 0
+              ? null
+              : h('div', { className: 'dsh-adv-spend', key: 'reviews' },
+                  `${copy.statsLabel}: ${state.reviews.reviews} ${copy.statsReviews} · ${state.reviews.concerns} ${copy.statsConcerns} · ${state.reviews.advised} ${copy.statsAdvised}`),
+            state.reviews?.recent?.length > 0
+              ? h('details', { className: 'dsh-adv-recent', key: 'recent' }, [
+                  h('summary', { key: 's' }, `${copy.recentLabel} (${state.reviews.recent.length})`),
+                  ...state.reviews.recent.map((item, index) =>
+                    h('div', { className: 'dsh-adv-recent-item', key: index }, `[${item.round}] ${item.summary}`)),
+                ])
+              : null,
           ]),
           h('div', { className: 'dsh-adv-search-wrap', key: 'search' },
             h('input', {
@@ -1004,7 +1188,26 @@ window.__ModuleLoader__.load({
               className: 'dsh-adv-search',
               placeholder: copy.searchPlaceholder,
               value: query,
-              onChange: (e) => setQuery(e.target.value),
+              onChange: (e) => {
+                setQuery(e.target.value)
+                setHighlight(0)
+                setKeyboardActive(false)
+              },
+              onKeyDown: (e) => {
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault()
+                  setKeyboardActive(true)
+                  setHighlight(index => Math.min(flatModels.length - 1, index + 1))
+                } else if (e.key === 'ArrowUp') {
+                  e.preventDefault()
+                  setKeyboardActive(true)
+                  setHighlight(index => Math.max(0, index - 1))
+                } else if (e.key === 'Enter' && flatModels.length > 0) {
+                  e.preventDefault()
+                  const hit = flatModels[Math.min(highlight, flatModels.length - 1)]
+                  if (hit !== undefined) void pickModel(hit.provider, hit.model)
+                }
+              },
             }),
           ),
           error === undefined ? null : h('div', { className: 'dsh-adv-error', key: 'err' }, `${copy.error}: ${error}`),
@@ -1038,12 +1241,15 @@ window.__ModuleLoader__.load({
                           && current.provider === provider.provider && current.model === model.model
                         const ctxLabel = formatContext(model.contextWindow)
                         const efforts = model.efforts ?? []
+                        const flatIndex = flatModels.findIndex(entry =>
+                          entry.provider === provider.provider && entry.model.model === model.model)
                         return h(React.Fragment, { key: `${provider.provider}/${model.model}` }, [
                           h('button', {
                             key: 'row',
                             type: 'button',
                             className: 'dsh-adv-row',
                             'aria-current': selected,
+                            'data-active': keyboardActive && flatIndex === highlight,
                             disabled: busy,
                             onClick: () => void pickModel(provider.provider, model),
                           }, [
@@ -1074,6 +1280,14 @@ window.__ModuleLoader__.load({
                                     onClick: () => void pickModel(provider.provider, model, eff),
                                   }, eff)
                                 }),
+                                h('button', {
+                                  key: '__default__',
+                                  type: 'button',
+                                  className: 'dsh-adv-effort-btn',
+                                  'aria-pressed': current?.reasoningEffort === undefined,
+                                  disabled: busy,
+                                  onClick: () => void applyPatch({ provider: provider.provider, model: model.model }),
+                                }, copy.effortDefault),
                               ])
                             : null,
                         ])
@@ -1136,13 +1350,24 @@ window.__ModuleLoader__.load({
         textLabel = `${copy.seat} · ${modelName}${effort ? ` (${effort})` : ''}`
       }
 
+      // The pill is the always-visible surface: put the full picture in its
+      // tooltip instead of widening it.
+      const modeLabel = isProactive ? copy.proactive : isHybrid ? copy.hybrid : copy.onDemand
+      const spendText = formatSpend(state.usage)
+      const pillTitle = [
+        copy.title,
+        modelName === undefined ? copy.pick : `${copy.seat}: ${modelName}${effort ? ` (${effort})` : ''}`,
+        `${copy.interventionLabel}: ${modeLabel}`,
+        ...(spendText === undefined ? [] : [spendText]),
+      ].join(' · ')
+
       return h('button', {
         ref: btnRef,
         type: 'button',
         className: 'dsh-adv-pill',
         'data-empty': modelName === undefined && !running,
         'data-running': running,
-        title: copy.title,
+        title: pillTitle,
         onClick: () => store.openDialog(sessionId, btnRef.current),
       },
       running ? h('span', { className: 'dsh-adv-dot', 'aria-hidden': true }) : h(AdvisorGlyph),
@@ -1216,8 +1441,10 @@ window.__ModuleLoader__.load({
             ? copy.finalWaiting
             : copy.waiting
         let line = `${head} (${live.model})`
-        if (typeof live.progress === 'number' && live.progress > 0) {
-          line += ` · ${live.progress}${copy.progressSuffix}`
+        if (live.phase === 'thinking' && typeof live.reasoning === 'number' && live.reasoning > 0) {
+          line += ` · ${copy.thinking} · ${live.reasoning}${copy.progressSuffix}`
+        } else if (typeof live.progress === 'number' && live.progress > 0) {
+          line += ` · ${copy.writing} · ${live.progress}${copy.progressSuffix}`
         }
         if (secs >= 15) line += ` · ${copy.waitedPrefix} ${secs}s`
         if (secs >= 35) line += ` · ${copy.interruptHint}`
@@ -1308,6 +1535,11 @@ window.__ModuleLoader__.load({
           : startedAtRef.current
         const secs = Math.max(0, Math.floor((now - startedAt) / 1000))
         const parts = [modelName, question].filter(Boolean)
+        if (state?.live?.phase === 'thinking' && typeof state.live.reasoning === 'number' && state.live.reasoning > 0) {
+          parts.push(`${copy.thinking} · ${state.live.reasoning}${copy.progressSuffix}`)
+        } else if (typeof state?.live?.progress === 'number' && state.live.progress > 0) {
+          parts.push(`${copy.writing} · ${state.live.progress}${copy.progressSuffix}`)
+        }
         if (secs >= 15) parts.push(`${copy.waitedPrefix} ${secs}s`)
         if (secs >= 35) parts.push(copy.interruptHint)
         return h('div', { className: 'dsh-adv-tool' },
@@ -1373,6 +1605,20 @@ window.__ModuleLoader__.load({
         // Timers, streams and the session-list subscription all live on the
         // store now, so one cleanup owns them.
         ctx.effect(() => () => store.dispose(), 'advisor-mode: store')
+        // Follow the DSH interface language; the browser hint is only the
+        // provisional default until the locale service is available.
+        try {
+          const locale = ctx.get?.('locale')
+          if (locale?.getLocale) {
+            const syncLocale = () => {
+              const active = locale.getLocale()?.active ?? ''
+              copy = /^zh/i.test(active) ? copies.zh : copies.en
+              store.emit()
+            }
+            syncLocale()
+            ctx.effect(() => locale.subscribe(syncLocale), 'advisor-mode: locale')
+          }
+        } catch {}
 
         // Listen for preset changes directly so hero & model menu react at once.
         try {

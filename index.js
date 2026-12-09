@@ -38,6 +38,7 @@ import {
   loadStore,
   normalizeIntervention,
   normalizeReviewEverySteps,
+  normalizeReviewGuidelines,
   normalizeSelection,
   preferenceStamp,
   recordAdvisorUsage,
@@ -45,6 +46,7 @@ import {
   routeLabel,
   setLiveStatus,
   setRuntimeDefaults,
+  setTaskReviews,
   setTaskUsage,
   usageLine,
   writeAdvisorPreference,
@@ -188,6 +190,54 @@ const FINAL_CHECK_REQUEST = `Additional rules for this pre-delivery check:
 - If EVERY user requirement is already satisfied and verified with concrete evidence in the conversation, and no meaningful risk or unaddressed earlier advice remains, reply with ONLY the exact token NO_CONCERNS and nothing else.
 - Otherwise, state the concrete gaps and the exact checks that would settle them.`
 
+/** Runtime-facing copy, chosen from the language of the latest user message. */
+const RUNTIME_TEXT = {
+  zh: {
+    periodicSummary: (step, model) => `顾问定期审阅 (第${step}步) · ${model}`,
+    finalSummary: model => `顾问交付前复核 · ${model}`,
+    nudgeSummary: '提醒：工作区已修改，交付前请调用 consult_advisor 复核',
+    pickerHeader: '顾问模型',
+    pickerQuestion: '选择负责审阅这个任务的顾问模型？',
+    pickerDetail: '顾问会读取完整对话并返回建议，不能执行命令或修改文件。这个选择会用于当前任务，并记住作为以后的默认值；想选的模型不在列表里时，直接输入它的准确 id。',
+  },
+  en: {
+    periodicSummary: (step, model) => `Advisor periodic review (step ${step}) · ${model}`,
+    finalSummary: model => `Advisor pre-delivery review · ${model}`,
+    nudgeSummary: 'Reminder: the workspace changed and the advisor has not reviewed it. Call consult_advisor before delivering.',
+    pickerHeader: 'Advisor model',
+    pickerQuestion: 'Choose the advisor model that reviews this task.',
+    pickerDetail: 'The advisor reads the full conversation and returns advice; it cannot run commands or edit files. The choice applies to this task and is remembered as the next default; type an exact id if the model you want is not listed.',
+  },
+}
+
+/**
+ * Pick the reply language from the user's latest message.
+ *
+ * Only user messages count: tool output and the main model's prose are data.
+ * The historical default stays Chinese when no user text is available.
+ */
+function detectLanguage(messages) {
+  try {
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const message = messages[index]
+      if (message?.role !== 'user' || message?.source?.form === 'notice') continue
+      const text = (message.content ?? [])
+        .filter(block => block?.type === 'text')
+        .map(block => block.text)
+        .join(' ')
+      if (text.trim().length === 0) continue
+      let wide = 0
+      for (const char of text) {
+        if (char.codePointAt(0) > 0x2e7f) wide += 1
+      }
+      return wide / text.length > 0.15 ? 'zh' : 'en'
+    }
+  } catch {
+    // Fall through to the historical default.
+  }
+  return 'zh'
+}
+
 const MODE_PROTOCOL = `Advisor mode protocol.
 
 You execute the task using all Standard tools. A separate advisor model chosen by the user reviews the conversation at key moments. The advisor sees the conversation so far (including tool results and, when supported, images), but it has no tools and cannot read files, run commands, or change anything. Its reply is advice: weigh it seriously, then decide. When an actual run result or reliable source contradicts a piece of advice, state the disagreement in your reply and consult once more rather than silently ignoring it.
@@ -318,6 +368,7 @@ function applyAdvisorPreset(ctx, config = {}) {
   const maxProactiveEndReviews = Number.isInteger(config.maxProactiveEndReviews) ? config.maxProactiveEndReviews : 3
   const toolResultMaxChars = Number.isInteger(config.toolResultMaxChars) ? config.toolResultMaxChars : 6000
   const adviceMaxChars = Number.isInteger(config.adviceMaxChars) ? config.adviceMaxChars : 12000
+  const defaultGuidelines = normalizeReviewGuidelines(config.reviewGuidelines)
 
   const configDefaults = {
     selection: normalizeSelection(
@@ -327,6 +378,7 @@ function applyAdvisorPreset(ctx, config = {}) {
     ),
     intervention: normalizeIntervention(config.intervention) ?? DEFAULT_INTERVENTION,
     reviewEverySteps: normalizeReviewEverySteps(config.reviewEverySteps) ?? DEFAULT_REVIEW_EVERY_STEPS,
+    ...(defaultGuidelines !== undefined && defaultGuidelines.length > 0 ? { reviewGuidelines: defaultGuidelines } : {}),
   }
 
   // The Host UI half is a separate plugin row and cannot read this preset's
@@ -374,6 +426,9 @@ function applyAdvisorPreset(ctx, config = {}) {
         proactiveEndReviewsInTurn: 0,
         declined: false,
         usage: emptyUsage(),
+        // Review history the selector can show: counts plus one-line summaries.
+        reviewStats: { reviews: 0, noConcerns: 0, advised: 0 },
+        reviewRecent: [],
         // Whether the finish reminder was already sent for the current change:
         // the reminder no longer clears `dirty`, so this keeps it from nagging
         // while still letting a follow-up consultation carry repository evidence.
@@ -462,6 +517,43 @@ function applyAdvisorPreset(ctx, config = {}) {
       rootId,
       activeSelection,
     }
+  }
+
+  /**
+   * Whether the session is in plan mode.
+   *
+   * Plan mode keeps the same tool catalog, so exploration and unfinished edits
+   * are expected there: the step counter must not interrupt it. In the shipped
+   * preset, `planMode` lives inside an isolated Cordis group, so we also read
+   * the durable `plan/mode` session event as a fallback.
+   */
+  function planModeActive(agent) {
+    const planMode = ctx.get('planMode')
+    if (planMode !== undefined) {
+      try {
+        if (typeof planMode.get === 'function') {
+          const value = planMode.get(agent)
+          if (value === true) return true
+          if (value !== null && typeof value === 'object' && value.active === true) return true
+        }
+      } catch {
+        // Fall through to the session event log.
+      }
+    }
+    try {
+      const events = agent?.session?.snapshotEvents?.()
+      if (Array.isArray(events)) {
+        for (let index = events.length - 1; index >= 0; index -= 1) {
+          const event = events[index]
+          if (event?.type === 'plan/mode') {
+            return event.data?.active === true
+          }
+        }
+      }
+    } catch {
+      // Unknown session shape: stay conservative and keep reviewing.
+    }
+    return false
   }
 
   let catalogue
@@ -720,16 +812,28 @@ function applyAdvisorPreset(ctx, config = {}) {
     }
 
     const finalList = kept.filter((_, at) => chosen.has(at))
-    const omitted = Math.max(0, kept.length - finalList.length)
+    const omitted = dropped.size + Math.max(0, kept.length - finalList.length)
 
     const bodyList = []
+    let previousKept = -1
     for (let index = 0; index < kept.length; index += 1) {
       if (!chosen.has(index)) continue
-      // Announce each elision where it happened, but never between two kept turns.
-      if (bodyList.length > 0 && !chosen.has(index - 1)) {
-        bodyList.push({ label: '…', text: `[${omitted} message(s) omitted to fit the advisor context window]`, images: [] })
+      // Announce each elision where it happened, with that gap's own count, and
+      // never between two kept turns.
+      const gap = index - previousKept - 1
+      if (gap > 0) {
+        bodyList.push({ label: '…', text: `[${gap} message(s) omitted to fit the advisor context window]`, images: [] })
       }
       bodyList.push(kept[index])
+      previousKept = index
+    }
+    const tailGap = previousKept >= 0 ? kept.length - 1 - previousKept : 0
+    if (tailGap > 0) {
+      bodyList.push({ label: '…', text: `[${tailGap} message(s) omitted to fit the advisor context window]`, images: [] })
+    }
+    // Assistant prose dropped wholesale in pass 2 is not part of a kept gap.
+    if (dropped.size > 0) {
+      bodyList.unshift({ label: '…', text: `[${dropped.size} earlier assistant message(s) dropped]`, images: [] })
     }
     if (bodyList.length === 0) bodyList.push(...kept)
 
@@ -1045,10 +1149,27 @@ function applyAdvisorPreset(ctx, config = {}) {
     }
 
     let answer = ''
+    let reasoning = ''
     let usage
     let failure
     let truncated = false
     let lastProgressAt = 0
+    let lastPhase
+    // A reasoning model can be silent for a minute: report which phase it is in
+    // and how much it has produced, at most every 1.5s (or immediately on phase
+    // transitions so thinking -> writing shows up right away).
+    const reportProgress = (phase) => {
+      if (onProgress === undefined) return
+      const now = Date.now()
+      if (phase === lastPhase && now - lastProgressAt < 1_500) return
+      lastPhase = phase
+      lastProgressAt = now
+      try {
+        onProgress({ phase, written: answer.length, reasoning: reasoning.length })
+      } catch {
+        // Progress is decoration; never fail a call over it.
+      }
+    }
     try {
       const callConfig = prepared.config ?? {
         provider: selection.provider,
@@ -1065,17 +1186,10 @@ function applyAdvisorPreset(ctx, config = {}) {
       for await (const chunk of stream) {
         if (chunk.type === 'text-delta') {
           answer += chunk.text
-          // A long reasoning turn otherwise looks frozen: report how much has
-          // been written, at most every 1.5s so the Host is not flooded.
-          const now = Date.now()
-          if (onProgress !== undefined && now - lastProgressAt >= 1_500) {
-            lastProgressAt = now
-            try {
-              onProgress(answer.length)
-            } catch {
-              // Progress is decoration; never fail a call over it.
-            }
-          }
+          reportProgress('writing')
+        } else if (chunk.type === 'reasoning-delta') {
+          reasoning += chunk.text
+          reportProgress('thinking')
         } else if (chunk.type === 'usage') {
           usage = chunk.usage
         } else if (chunk.type === 'finish') {
@@ -1145,16 +1259,32 @@ function applyAdvisorPreset(ctx, config = {}) {
         // Evidence is an enhancement; a repository that cannot answer is not a failure.
       }
     }
-    const fullRequest = evidence === undefined ? requestText : `${requestText}\n\n${evidence}`
+    // Long-lived review focus (from UI preferences or preset config): appended
+    // to the request instead of rewriting the shared system prompt so provider
+    // prefix caching keeps hitting.
+    const activeGuidelines = effectiveFor(agent).reviewGuidelines
+    const guidelineLines = typeof activeGuidelines === 'string' && activeGuidelines.length > 0
+      ? activeGuidelines.split('\n').map(line => line.trim()).filter(Boolean).map(line => `- ${line}`).join('\n')
+      : ''
+    const guidelinesBlock = guidelineLines.length === 0
+      ? ''
+      : `\n\nAdditional review focus set by the user:\n${guidelineLines}`
+    const fullRequest = `${requestText}${guidelinesBlock}${evidence === undefined ? '' : `\n\n${evidence}`}`
 
     const inputBudget = Math.max(8_000, Math.floor((contextWindow - 8_000) * 0.72))
     const { body, omitted, images } = fitTranscript(system, entries, inputBudget, fullRequest)
 
     const startedCall = Date.now()
-    // A long review otherwise looks frozen in the dock; report the written
-    // character count while it streams.
-    const result = await runAdvisor(selection, systemPrompt, body, images, signal, rootId, (chars) => {
-      setLiveStatus(rootId, { status: 'running', ...baseStatus, progress: chars })
+    // A long review otherwise looks frozen in the dock; report the phase and
+    // how much it has produced while it streams.
+    const result = await runAdvisor(selection, systemPrompt, body, images, signal, rootId, (progress) => {
+      setLiveStatus(rootId, {
+        status: 'running',
+        ...baseStatus,
+        phase: progress.phase,
+        progress: progress.written,
+        ...(progress.reasoning > 0 ? { reasoning: progress.reasoning } : {}),
+      })
     })
     const durationMs = Date.now() - startedCall
 
@@ -1223,6 +1353,15 @@ function applyAdvisorPreset(ctx, config = {}) {
     state.stepsSinceEndCheck = 0
 
     const noConcerns = kind !== 'consult' && isNoConcerns(result.text) && !result.truncated
+    state.reviewStats.reviews += 1
+    if (noConcerns) state.reviewStats.noConcerns += 1
+    else state.reviewStats.advised += 1
+    if (!noConcerns && result.text.length > 0) {
+      const summaryLine = result.text.split('\n').find(line => line.trim().length > 0) ?? ''
+      state.reviewRecent.push({ round, kind, summary: clip(summaryLine.trim(), 160) })
+      if (state.reviewRecent.length > 5) state.reviewRecent.shift()
+    }
+    setTaskReviews(rootId, { ...state.reviewStats, recent: state.reviewRecent })
     if (noConcerns) {
       setLiveStatus(rootId, {
         status: 'no_concerns',
@@ -1420,12 +1559,13 @@ function applyAdvisorPreset(ctx, config = {}) {
         if (userQuestions === undefined) {
           throw new Error('The userQuestions service is not available, so the advisor picker cannot be shown. Call advisor_select again with provider and model.')
         }
+        const runtimeText = RUNTIME_TEXT[detectLanguage(exec.agent.session.deriveMessages())]
         const result = await userQuestions.askTimed({
           questions: [{
             id: 'advisor-model',
-            header: '顾问模型',
-            question: '选择负责审阅这个任务的顾问模型？',
-            detail: '顾问会读取完整对话并返回建议，不能执行命令或修改文件。这个选择会用于当前任务，并记住作为以后的默认值；想选的模型不在列表里时，直接输入它的准确 id。',
+            header: runtimeText.pickerHeader,
+            question: runtimeText.pickerQuestion,
+            detail: runtimeText.pickerDetail,
             options,
           }],
           agent: exec.agent,
@@ -1631,6 +1771,10 @@ function applyAdvisorPreset(ctx, config = {}) {
         type: 'string',
         description: 'What was verified and the real outcome: exact commands or tests and what they printed. Omit before implementation. Never claim a check that did not run.',
       },
+      includeDiff: {
+        type: 'boolean',
+        description: 'Force (true) or suppress (false) the read-only repository diff attached to this review. By default it is attached when the workspace has unreviewed changes.',
+      },
     }),
     output: {
       schema: objectSchema({
@@ -1697,8 +1841,9 @@ function applyAdvisorPreset(ctx, config = {}) {
         signal: exec.signal,
         // A consultation of already-changed work deserves the same ground truth
         // as a pre-delivery review; consulting before implementing (clean tree)
-        // stays cheap and sends no diff.
-        withEvidence: state.dirty === true,
+        // stays cheap and sends no diff. The caller may override either way.
+        withEvidence: args.includeDiff === true
+          || (args.includeDiff !== false && state.dirty === true),
       })
 
       if (reviewed.interrupted) {
@@ -1861,6 +2006,10 @@ function applyAdvisorPreset(ctx, config = {}) {
       const failedStreak = state.errorStreak
       const stuck = failedStreak >= ERROR_STREAK_TRIGGER
       if (!stuck && state.stepsSinceReview < effective.reviewEverySteps) return decision
+      // Planning explores before acting: keep the step counter from firing
+      // during it, while a real failure streak still gets caught. The plan is
+      // reviewed at the pre-delivery check before it is presented.
+      if (!stuck && planModeActive(agent)) return decision
 
       state.stepsSinceReview = 0
       // Clear the streak that fired this review: leaving it at the threshold
@@ -1898,7 +2047,8 @@ function applyAdvisorPreset(ctx, config = {}) {
 
       const truncNote = reviewed.truncated ? '\n\n[Note: advisor output reached token limit and was truncated.]' : ''
       const noticeText = `[Advisor periodic review — step ${payload.step} (${routeLabel(selection.provider, selection.model)})]\n\n${clip(reviewed.text, adviceMaxChars)}${truncNote}`
-      const summary = `顾问定期审阅 (第${payload.step}步) · ${selection.model}`
+      const runtimeText = RUNTIME_TEXT[detectLanguage(agent.session.deriveMessages())]
+      const summary = runtimeText.periodicSummary(payload.step, selection.model)
       const notice = createNoticeMessage(noticeText, summary)
       return {
         ...decision,
@@ -1965,7 +2115,8 @@ function applyAdvisorPreset(ctx, config = {}) {
 
         const truncNote = reviewed.truncated ? '\n\n[Note: advisor output reached token limit and was truncated.]' : ''
         const noticeText = `[Advisor pre-delivery review (${routeLabel(selection.provider, selection.model)})]\n\n${clip(reviewed.text, adviceMaxChars)}${truncNote}\n\nAddress any missing requirement or unverified check above before delivering your final answer.`
-        agent.steer(createNoticeMessage(noticeText, `顾问交付前复核 · ${selection.model}`))
+        const runtimeText = RUNTIME_TEXT[detectLanguage(agent.session.deriveMessages())]
+        agent.steer(createNoticeMessage(noticeText, runtimeText.finalSummary(selection.model)))
       } catch {
         // Never block turn completion on an unexpected advisor error.
       }
@@ -1979,9 +2130,10 @@ function applyAdvisorPreset(ctx, config = {}) {
     // `dirty` stays set on purpose: the consultation the reminder asks for must
     // still see that the workspace has unreviewed changes and carry the diff.
     state.nudgedDirty = true
+    const nudgeText = RUNTIME_TEXT[detectLanguage(agent.session.deriveMessages())]
     agent.steer(createNoticeMessage(
       'Before this turn closes: the workspace changed and the advisor has not reviewed it. Call `consult_advisor` now with the real checks you ran as `evidence`, then address anything it raises. If you declined the advisor for this task, or the advisor is unavailable, say so and finish.',
-      '提醒：工作区已修改，交付前请调用 consult_advisor 复核',
+      nudgeText.nudgeSummary,
     ))
   }), 'advisor-mode.turn-stopping')
 }

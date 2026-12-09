@@ -13,12 +13,15 @@
  */
 
 import {
+  clearAdvisorSessionOverride,
   getLiveStatus,
   getRuntimeDefaults,
+  getTaskReviews,
   getTaskUsage,
   loadStoreCached,
   normalizeIntervention,
   normalizeReviewEverySteps,
+  normalizeReviewGuidelines,
   resolveEffectiveConfig,
   subscribeSessionEvents,
   subscribeLiveStatus,
@@ -110,6 +113,7 @@ function inspectSession(session) {
   // model is recorded; the UI uses it to warn when the advisor is the same model.
   let presetEvent
   let mainModel
+  let mainProvider
   let sawMessage = false
   try {
     const events = session.snapshotEvents()
@@ -122,6 +126,7 @@ function inspectSession(session) {
           const value = event.data
           if (value !== null && typeof value === 'object' && typeof value.model === 'string') {
             mainModel = value.model
+            if (typeof value.provider === 'string' && value.provider.length > 0) mainProvider = value.provider
           }
         }
       } else if (event.type === 'agent-preset/selected') {
@@ -141,6 +146,7 @@ function inspectSession(session) {
     preset: presetEvent ?? session.header?.agentPreset,
     isBlank: !sawMessage,
     mainModel,
+    mainProvider,
   }
 }
 
@@ -273,7 +279,7 @@ export function apply(ctx) {
       const session = sessionId === undefined ? undefined : ctx.get('sessions')?.get(sessionId)
       const isSubagent = session?.header?.parentSession !== undefined
       const rootId = rootSessionIdOf(ctx, session) ?? sessionId
-      const { preset, isBlank, mainModel } = inspectSession(session)
+      const { preset, isBlank, mainModel, mainProvider } = inspectSession(session)
       const active = preset === 'advisor' && !isSubagent
 
       const store = readPreferences()
@@ -283,6 +289,7 @@ export function apply(ctx) {
       const live = getLiveStatus(rootId)
       const usage = getTaskUsage(rootId)
       const spend = usage === undefined ? undefined : usageLine(usage)
+      const reviews = getTaskReviews(rootId)
 
       return json(res, 200, {
         active,
@@ -290,13 +297,17 @@ export function apply(ctx) {
         ...(isSubagent ? { isSubagent: true } : {}),
         ...(effective.selection === undefined ? {} : { selection: effective.selection }),
         selectionScope: effective.selectionScope,
+        ...(effective.hasSessionOverride ? { hasSessionOverride: true } : {}),
         ...(effective.globalSelection === undefined ? {} : { globalSelection: effective.globalSelection }),
         intervention: effective.intervention,
         reviewEverySteps: effective.reviewEverySteps,
+        ...(effective.reviewGuidelines === undefined ? {} : { reviewGuidelines: effective.reviewGuidelines }),
         ...(mainModel === undefined ? {} : { mainModel }),
+        ...(mainProvider === undefined ? {} : { mainProvider }),
         ...(live === undefined ? {} : { live }),
         ...(usage === undefined ? {} : { usage }),
         ...(spend === undefined ? {} : { spend }),
+        ...(reviews === undefined ? {} : { reviews }),
         ...(withProviders ? { providers: await readCatalogue(refresh) } : {}),
       })
     },
@@ -339,6 +350,8 @@ export function apply(ctx) {
         if (event.usage !== undefined) {
           const spend = usageLine(event.usage)
           writeSse('usage', { usage: event.usage, ...(spend === undefined ? {} : { spend }) })
+        } else if (event.reviews !== undefined) {
+          writeSse('reviews', { reviews: event.reviews })
         } else if (event.config === true) {
           writeSse('config', {})
         }
@@ -390,6 +403,28 @@ export function apply(ctx) {
       const rootId = rootSessionIdOf(ctx, session) ?? sessionIdParam
       const { isBlank } = inspectSession(session)
 
+      // Restore "follow the global default" for this session: drop its saved
+      // override instead of writing another one.
+      if (body.reset === true) {
+        if (rootId === undefined) return json(res, 400, { error: 'reset needs a sessionId' })
+        let store
+        try {
+          store = clearAdvisorSessionOverride(rootId)
+        } catch (error) {
+          return json(res, 500, { error: `could not clear the session override: ${error instanceof Error ? error.message : String(error)}` })
+        }
+        const effective = resolveEffectiveConfig(store, isBlank ? undefined : rootId, getRuntimeDefaults())
+        return json(res, 200, {
+          ...(effective.selection === undefined ? {} : { selection: effective.selection }),
+          selectionScope: effective.selectionScope,
+          ...(effective.hasSessionOverride ? { hasSessionOverride: true } : {}),
+          ...(effective.globalSelection === undefined ? {} : { globalSelection: effective.globalSelection }),
+          intervention: effective.intervention,
+          reviewEverySteps: effective.reviewEverySteps,
+          ...(effective.reviewGuidelines === undefined ? {} : { reviewGuidelines: effective.reviewGuidelines }),
+        })
+      }
+
       const requestedScope = body.scope === 'session' || body.scope === 'global'
         ? body.scope
         : (isBlank || rootId === undefined ? 'global' : 'session')
@@ -407,6 +442,13 @@ export function apply(ctx) {
         : undefined
       if (body.reviewEverySteps !== undefined && reviewEverySteps === undefined) {
         return json(res, 400, { error: 'invalid reviewEverySteps' })
+      }
+
+      const reviewGuidelines = body.reviewGuidelines !== undefined
+        ? normalizeReviewGuidelines(body.reviewGuidelines)
+        : undefined
+      if (body.reviewGuidelines !== undefined && reviewGuidelines === undefined) {
+        return json(res, 400, { error: 'invalid reviewGuidelines' })
       }
 
       const clear = body.clear === true || body.provider === null
@@ -444,8 +486,8 @@ export function apply(ctx) {
           }
         }
         hasSelection = true
-      } else if (intervention === undefined && reviewEverySteps === undefined) {
-        return json(res, 400, { error: 'nothing to update: provide provider/model, clear, intervention, or reviewEverySteps' })
+      } else if (intervention === undefined && reviewEverySteps === undefined && reviewGuidelines === undefined) {
+        return json(res, 400, { error: 'nothing to update: provide provider/model, clear, intervention, reviewEverySteps, or reviewGuidelines' })
       }
 
       let store
@@ -458,6 +500,7 @@ export function apply(ctx) {
           hasSelection,
           intervention,
           reviewEverySteps,
+          reviewGuidelines,
         })
       } catch (error) {
         return json(res, 500, { error: `could not save the advisor choice: ${error instanceof Error ? error.message : String(error)}` })
@@ -474,9 +517,11 @@ export function apply(ctx) {
               },
         }),
         selectionScope: effective.selectionScope,
+        ...(effective.hasSessionOverride ? { hasSessionOverride: true } : {}),
         ...(effective.globalSelection === undefined ? {} : { globalSelection: effective.globalSelection }),
         intervention: effective.intervention,
         reviewEverySteps: effective.reviewEverySteps,
+        ...(effective.reviewGuidelines === undefined ? {} : { reviewGuidelines: effective.reviewGuidelines }),
       })
     },
   }), 'advisor-mode: select route')

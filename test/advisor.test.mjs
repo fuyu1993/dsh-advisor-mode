@@ -7,13 +7,14 @@ import { join } from 'node:path'
 process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'advisor-mode-test-'))
 
 const { apply, inject: rootInject } = await import('../index.js')
-const { getLiveStatus, getTaskUsage } = await import('../state.js')
+const { getLiveStatus, getTaskReviews, getTaskUsage } = await import('../state.js')
 
 assert.deepEqual(rootInject, [])
 
 const toolCalls = new Map()
 const toolOptions = new Map()
 const handlers = new Map()
+let planModeValue
 
 const ctx = {
   tools: {
@@ -30,6 +31,7 @@ const ctx = {
       }
     }
     if (name === 'llm') return ctx.llm
+    if (name === 'planMode') return planModeValue
     return undefined
   },
   effect(fn) { fn(); return () => {} },
@@ -679,6 +681,129 @@ if (fingerprintRepo !== undefined) {
   await turnStopping({ agent: fpAgent, turn: 1, signal: fpExec.signal })
   assert.equal(fpAgent.steered.length, 1, 'a changed tree still earns the reminder')
 }
+
+// 21. A reasoning model reports a thinking phase before it writes an answer.
+const thinkAgent = {
+  id: 'session-think',
+  session: {
+    header: { id: 'session-think' },
+    deriveMessages: () => [{ role: 'user', content: [{ type: 'text', text: 'think task' }] }],
+  },
+}
+const thinkExec = { agent: thinkAgent, callId: 'call-think', signal: new AbortController().signal }
+ctx.llm.prepareCall = async (config) => ({
+  config,
+  context: { contextWindow: 32000 },
+  stream: async function* (options) {
+    ctx.lastStreamBody = options.messages[0].content[0].text
+    yield { type: 'reasoning-delta', text: 'weighing the options' }
+    await new Promise(resolve => setTimeout(resolve, 15))
+    yield { type: 'text-delta', text: 'Answer after thinking' }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  },
+})
+const thinking = toolCalls.get('consult_advisor').execute({ question: 'Check' }, thinkExec)
+await new Promise(resolve => setTimeout(resolve, 5))
+const liveThinking = getLiveStatus('session-think')
+assert.equal(liveThinking.phase, 'thinking')
+assert.ok(liveThinking.reasoning > 0)
+assert.match((await thinking).advice, /Answer after thinking/)
+
+// 22. includeDiff overrides the evidence decision in both directions.
+if (evidenceRepo !== undefined) {
+  const diffAgent = {
+    id: 'session-diff-override',
+    session: {
+      header: { id: 'session-diff-override', cwd: evidenceRepo },
+      deriveMessages: () => [{ role: 'user', content: [{ type: 'text', text: 'review the diff' }] }],
+    },
+  }
+  const diffExec = { agent: diffAgent, callId: 'call-diff', signal: new AbortController().signal }
+  await toolExec({ agent: diffAgent, name: 'write' }, async () => ({ isError: false }))
+  await toolCalls.get('consult_advisor').execute({ question: 'No diff please', includeDiff: false }, diffExec)
+  assert.doesNotMatch(ctx.lastStreamBody, /repository evidence collected by the runtime/)
+  // The tree is clean after that review, yet the caller can force the evidence.
+  await toolCalls.get('consult_advisor').execute({ question: 'Diff please', includeDiff: true }, diffExec)
+  assert.match(ctx.lastStreamBody, /repository evidence collected by the runtime/)
+}
+
+// 23. The selector receives review counts and one-line recent advice.
+const thinkReviews = getTaskReviews('session-think')
+assert.ok(thinkReviews.reviews >= 1)
+assert.equal(thinkReviews.advised, 1)
+assert.equal(thinkReviews.recent.length, 1)
+assert.equal(thinkReviews.recent[0].kind, 'consult')
+
+// 24. Plan mode suppresses step-count reviews, but a failure streak still fires
+// and leaving plan mode restores the normal cadence.
+const planAgent = {
+  id: 'session-plan',
+  steered: [],
+  steer(msg) { this.steered.push(msg) },
+  session: {
+    header: { id: 'session-plan', cwd: '/tmp/proj' },
+    deriveMessages: () => [{ role: 'user', content: [{ type: 'text', text: 'plan a refactor' }] }],
+  },
+}
+const planExec = { agent: planAgent, callId: 'call-plan', signal: new AbortController().signal }
+await toolCalls.get('advisor_select').execute({ intervention: 'proactive', reviewEverySteps: 1, scope: 'session' }, planExec)
+planModeValue = { get: () => ({ active: true }) }
+await toolExec({ agent: planAgent, name: 'write' }, async () => ({ isError: false }))
+await toolExec({ agent: planAgent, name: 'write' }, async () => ({ isError: false }))
+nextAdvisorText = 'Leave plan mode before acting.'
+const duringPlan = await preStep({ agent: planAgent, step: 5, signal: planExec.signal }, async () => baseDecision)
+assert.equal(duringPlan.messages.length, 0, 'plan-mode exploration must not be interrupted')
+assert.equal(getLiveStatus('session-plan'), undefined)
+planModeValue = undefined
+const afterPlan = await preStep({ agent: planAgent, step: 6, signal: planExec.signal }, async () => baseDecision)
+assert.equal(afterPlan.messages.length, 1, 'leaving plan mode restores the step cadence')
+
+// 25. Runtime notice summaries follow the user's language.
+const englishAgent = {
+  id: 'session-english',
+  steered: [],
+  steer(msg) { this.steered.push(msg) },
+  session: {
+    header: { id: 'session-english', cwd: '/tmp/proj' },
+    deriveMessages: () => [{ role: 'user', content: [{ type: 'text', text: 'please fix the failing test' }] }],
+  },
+}
+const englishExec = { agent: englishAgent, callId: 'call-english', signal: new AbortController().signal }
+await toolExec({ agent: englishAgent, name: 'write' }, async () => ({ isError: false }))
+await turnStopping({ agent: englishAgent, turn: 1, signal: englishExec.signal })
+assert.equal(englishAgent.steered.length, 1)
+assert.match(englishAgent.steered[0].source.summary, /^Reminder:/)
+
+// 26. Preset review guidelines are appended to every review request.
+const guidelineTools = new Map()
+const guidelineCtx = {
+  tools: { register: definition => guidelineTools.set(definition.name, definition) },
+  get(name) {
+    if (name === 'systemPrompt') return { section: () => () => {} }
+    if (name === 'llm') return ctx.llm
+    return undefined
+  },
+  effect(fn) { fn(); return () => {} },
+  inject(deps, fn) {
+    if (deps.includes('tools')) fn(guidelineCtx)
+  },
+  on() { return () => {} },
+}
+apply(guidelineCtx, { reviewGuidelines: ['Prefer backward compatibility.', 'Check concurrency safety.'] })
+const guidelineAgent = {
+  id: 'session-guidelines',
+  session: {
+    header: { id: 'session-guidelines' },
+    deriveMessages: () => [{ role: 'user', content: [{ type: 'text', text: 'review this' }] }],
+  },
+}
+await guidelineTools.get('consult_advisor').execute(
+  { question: 'Check' },
+  { agent: guidelineAgent, callId: 'call-guideline', signal: new AbortController().signal },
+)
+assert.match(ctx.lastStreamBody, /Additional review focus set by the user/)
+assert.match(ctx.lastStreamBody, /Prefer backward compatibility\./)
+assert.match(ctx.lastStreamBody, /Check concurrency safety\./)
 
 // hostUi mode registers webServer routes even when Host has no `tools` service
 const hostRoutes = new Map()

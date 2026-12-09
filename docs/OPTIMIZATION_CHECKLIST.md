@@ -2,7 +2,7 @@
 
 > 基线版本：`v0.5.0`（`161b1de`）  
 > 整理日期：2026-12-08  
-> 进度：**v0.5.1 已完成 P0-1 ~ P0-5；v0.6.0 已完成 P1-1 ~ P1-4**
+> 进度：**v0.5.1 已完成 P0-1 ~ P0-5；v0.6.0 已完成 P1-1 ~ P1-4；v0.7.0 已完成 P2-1 ~ P2-4**
 
 ---
 
@@ -72,11 +72,11 @@
 
 ## v0.7.0 · P2 交互体验与审阅能力
 
-- [ ] **P2-1 思考型模型推理阶段进度反馈 & 卡片进度对齐**
+- [x] **P2-1 思考型模型推理阶段进度反馈 & 卡片进度对齐**
   - **位置**：[`index.js`](../index.js#L939-L953)、[`client.js`](../client.js#L1167-L1182)
   - **方案**：监听 reasoning/thinking 流块，在 live 状态中区分 `thinking` / `writing` 阶段与进度；让 `AdvisorToolView` 运行中卡片同步显示生成进度，与 Dock 一致。
 
-- [ ] **P2-2 设置面板交互与信息展示补齐**
+- [x] **P2-2 设置面板交互与信息展示补齐**
   - **位置**：[`client.js`](../client.js#L718-L987)、[`client.js`](../client.js#L1030)、[`ui.js`](../ui.js#L119-L123)
   - **方案**：
     - 推理强度列表增加「默认」选项（复用已定义的 `copy.effortDefault`），支持清除自定义 `reasoningEffort`。
@@ -85,11 +85,11 @@
     - 同模型检测扩展为 `provider + model` 联合判断，并监听 `model/selection` 事件实时刷新。
     - 搜索框支持 `↑`/`↓`/`Enter` 键盘选择；`AdvisorPill` 的 `title` 悬浮展示当前模型、模式与任务累计用量。
 
-- [ ] **P2-3 多语言对齐 DSH 应用语言设置**
+- [x] **P2-3 多语言对齐 DSH 应用语言设置**
   - **位置**：[`client.js`](../client.js#L25)、[`index.js`](../index.js#L1293-L1295)、[`index.js`](../index.js#L1761)、[`index.js`](../index.js#L1828)、[`index.js`](../index.js#L1841)
   - **方案**：前端接入 `@deepseek-ai/dsh-client-locale` 跟随 DSH 界面语言（而非仅依赖 `navigator.language`）；后端 notice 摘要与提问文案按对话语言自适应。
 
-- [ ] **P2-4 审阅可控性与可观测性增强**
+- [x] **P2-4 审阅可控性与可观测性增强**
   - **位置**：[`index.js`](../index.js#L688-L698)、[`index.js`](../index.js#L1484-L1566)、[`client.js`](../client.js#L880-L884)
   - **方案**：
     - `consult_advisor` 增加可选 `includeDiff: boolean` 参数，允许主模型在方案咨询或特定场景显式控制是否附带仓库 Diff。
@@ -97,6 +97,7 @@
     - 设置面板增加本任务审阅统计（总次数 / 无问题次数 / 提出建议次数）及近期建议折叠回看。
     - 与 Plan Mode 协同：计划模式纯探索阶段降低中途打断，优先在 `exit_plan_mode` 前把关方案。
     - 修正 `fitTranscript` 在多处省略间隙下的分段计数，并计入 Pass 2 丢弃的 assistant 条数。
+  - **实现补充**：`includeDiff` 参数可强制/关闭仓库 Diff；`reviewGuidelines` 预设项追加到每次请求末尾（保持系统提示词稳定）；审阅统计与近期建议经共享注册表 + SSE 送达弹窗；计划模式经 `ctx.get('planMode')` 识别，仅抑制步数巡检、保留失败连击与交付复核；省略提示改为按间隙计数并单列 Pass 2 丢弃数。
 
 ---
 
