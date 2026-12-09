@@ -294,6 +294,9 @@ assert.equal(early.messages.length, 1)
 // The stuck reason travels in the request to the advisor; the folded notice keeps
 // the normal header so the transcript stays readable.
 assert.match(ctx.lastStreamBody, /consecutive tool calls have failed/)
+// The streak is captured before it is cleared: the advisor must see how many
+// failures fired this review, not the zero left behind by the reset.
+assert.match(ctx.lastStreamBody, /: 2 consecutive tool calls have failed/)
 
 // 11. Switching to clear=true disables advisor for this session
 const cleared = await toolCalls.get('advisor_select').execute({ clear: true, scope: 'session' }, exec)
@@ -496,6 +499,8 @@ try {
   execFileSync('git', ['init', '-q'], { cwd: evidenceRepo, stdio: 'ignore' })
   execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '--allow-empty', '-m', 'init'], { cwd: evidenceRepo, stdio: 'ignore' })
   writeFileSync(join(evidenceRepo, 'app.js'), 'export const answer = 42\n')
+  // A stray credential file must never be forwarded to the model provider.
+  writeFileSync(join(evidenceRepo, '.env'), 'ADVISOR_TEST_SECRET=please-do-not-forward\n')
 } catch {
   evidenceRepo = undefined
 }
@@ -513,6 +518,105 @@ if (evidenceRepo !== undefined) {
   await toolCalls.get('consult_advisor').execute({ question: 'Did the change land?' }, evidenceExec)
   assert.match(ctx.lastStreamBody, /repository evidence collected by the runtime/)
   assert.match(ctx.lastStreamBody, /app\.js/)
+  // A new file has no diff: its content must travel as an excerpt, otherwise
+  // greenfield work is invisible to the review.
+  assert.match(ctx.lastStreamBody, /--- new file: app\.js/)
+  assert.match(ctx.lastStreamBody, /export const answer = 42/)
+  assert.doesNotMatch(ctx.lastStreamBody, /please-do-not-forward/)
+}
+
+// 16. The on-demand finish reminder must leave the change unreviewed: the
+// consultation it asks for still has to carry the repository evidence.
+if (evidenceRepo !== undefined) {
+  const nudgeEvidenceAgent = {
+    id: 'session-nudge-evidence',
+    steered: [],
+    steer(msg) { this.steered.push(msg) },
+    session: {
+      header: { id: 'session-nudge-evidence', cwd: evidenceRepo },
+      deriveMessages: () => [{ role: 'user', content: [{ type: 'text', text: 'deliver the change' }] }],
+    },
+  }
+  const nudgeEvidenceExec = { agent: nudgeEvidenceAgent, callId: 'call-ne', signal: new AbortController().signal }
+  await toolExec({ agent: nudgeEvidenceAgent, name: 'write' }, async () => ({ isError: false }))
+  await turnStopping({ agent: nudgeEvidenceAgent, turn: 1, signal: nudgeEvidenceExec.signal })
+  assert.equal(nudgeEvidenceAgent.steered.length, 1, 'an unreviewed change earns one reminder')
+  // The same change must not nag again on the next stopping check.
+  await turnStopping({ agent: nudgeEvidenceAgent, turn: 1, signal: nudgeEvidenceExec.signal })
+  assert.equal(nudgeEvidenceAgent.steered.length, 1, 'the reminder is per change, not per stopping check')
+  await toolCalls.get('consult_advisor').execute({ question: 'Ready to deliver?' }, nudgeEvidenceExec)
+  assert.match(ctx.lastStreamBody, /repository evidence collected by the runtime/)
+  assert.match(ctx.lastStreamBody, /--- new file: app\.js/)
+}
+
+// 17. A failed review must not clear the unreviewed change: the pre-delivery
+// check retries while the route is failing, then gives up for the turn and
+// recovers on the next one.
+const retryAgent = {
+  id: 'session-retry',
+  steered: [],
+  steer(msg) { this.steered.push(msg) },
+  session: {
+    header: { id: 'session-retry', cwd: '/tmp/proj' },
+    deriveMessages: () => [{ role: 'user', content: [{ type: 'text', text: 'retry task' }] }],
+  },
+}
+const retryExec = { agent: retryAgent, callId: 'call-retry', signal: new AbortController().signal }
+await toolCalls.get('advisor_select').execute({ intervention: 'proactive', reviewEverySteps: 99, scope: 'session' }, retryExec)
+let failedReviews = 0
+ctx.llm.prepareCall = async () => ({
+  context: { contextWindow: 32000 },
+  stream: async function* () {
+    failedReviews += 1
+    yield { type: 'finish', reason: { kind: 'error', failure: { message: 'gateway down' } } }
+  },
+})
+await toolExec({ agent: retryAgent, name: 'write' }, async () => ({ isError: false }))
+await turnStopping({ agent: retryAgent, turn: 1, signal: retryExec.signal })
+assert.equal(failedReviews, 1)
+assert.equal(retryAgent.steered.length, 0)
+await turnStopping({ agent: retryAgent, turn: 1, signal: retryExec.signal })
+assert.equal(failedReviews, 2, 'a failed review leaves the change unreviewed, so the check retries')
+await turnStopping({ agent: retryAgent, turn: 1, signal: retryExec.signal })
+assert.equal(failedReviews, 2, 'two failures stop retrying for this turn')
+await turnStopping({ agent: retryAgent, turn: 2, signal: retryExec.signal })
+assert.equal(failedReviews, 3, 'a new turn may try the advisor again')
+
+// Restore the normal route for the remaining checks.
+ctx.llm.prepareCall = async (config) => ({
+  config,
+  context: { contextWindow: 32000 },
+  stream: async function* (options) {
+    ctx.lastStreamBody = options.messages[0].content[0].text
+    yield { type: 'text-delta', index: 0, text: 'Looks fine.' }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  },
+})
+
+// 18. A repository with no first commit yet still reports the staged change.
+let stagedRepo
+try {
+  stagedRepo = mkdtempSync(join(tmpdir(), 'advisor-staged-'))
+  execFileSync('git', ['init', '-q'], { cwd: stagedRepo, stdio: 'ignore' })
+  writeFileSync(join(stagedRepo, 'staged.js'), 'export const staged = true\n')
+  execFileSync('git', ['add', 'staged.js'], { cwd: stagedRepo, stdio: 'ignore' })
+} catch {
+  stagedRepo = undefined
+}
+if (stagedRepo !== undefined) {
+  const stagedAgent = {
+    id: 'session-staged',
+    session: {
+      header: { id: 'session-staged', cwd: stagedRepo },
+      deriveMessages: () => [{ role: 'user', content: [{ type: 'text', text: 'review the staged change' }] }],
+    },
+  }
+  const stagedExec = { agent: stagedAgent, callId: 'call-staged', signal: new AbortController().signal }
+  await toolExec({ agent: stagedAgent, name: 'write' }, async () => ({ isError: false }))
+  await toolCalls.get('consult_advisor').execute({ question: 'Is the staged change complete?' }, stagedExec)
+  assert.match(ctx.lastStreamBody, /repository evidence collected by the runtime/)
+  assert.match(ctx.lastStreamBody, /staged\.js/)
+  assert.match(ctx.lastStreamBody, /export const staged = true/)
 }
 
 // hostUi mode registers webServer routes even when Host has no `tools` service

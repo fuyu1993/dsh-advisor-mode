@@ -1076,6 +1076,21 @@ window.__ModuleLoader__.load({
         return () => window.clearInterval(id)
       }, [running])
 
+      // The quiet result banners have a TTL, but nothing else re-renders when it
+      // expires: schedule exactly the moment the banner becomes stale.
+      const liveStatus = live?.status
+      const liveUpdatedAt = typeof live?.updatedAt === 'number' ? live.updatedAt : undefined
+      useEffect(() => {
+        if (running) return
+        if (liveStatus !== 'no_concerns' && liveStatus !== 'unavailable') return
+        if (liveUpdatedAt === undefined) return
+        const ttl = liveStatus === 'unavailable' ? 20_000 : 15_000
+        const remaining = ttl - (Date.now() - liveUpdatedAt)
+        if (remaining <= 0) return
+        const id = window.setTimeout(() => setNow(Date.now()), remaining + 100)
+        return () => window.clearTimeout(id)
+      }, [running, liveStatus, liveUpdatedAt])
+
       if (!state.active || live === undefined) return null
 
       if (running) {
@@ -1100,11 +1115,19 @@ window.__ModuleLoader__.load({
       // A failed automatic review used to be completely invisible: the advisor
       // was simply absent from a turn. Surface it briefly instead.
       if (live.status === 'unavailable' && typeof live.updatedAt === 'number'
+        && live.updatedAt > store.getDismissedAt()
         && Date.now() - live.updatedAt < 20_000) {
         const detail = typeof live.summary === 'string' && live.summary.length > 0 ? `: ${live.summary}` : ''
         return h('div', { className: 'dsh-adv-dock', role: 'status', 'data-state': 'unavailable' }, [
           h(AdvisorGlyph, { key: 'g' }),
           h('span', { className: 'dsh-adv-dock-text', key: 't' }, `${copy.unavailableHint}${detail}`),
+          h('button', {
+            key: 'x',
+            type: 'button',
+            className: 'dsh-adv-dock-close',
+            'aria-label': copy.close,
+            onClick: () => store.dismissNoConcerns(live.updatedAt),
+          }, '×'),
         ])
       }
 

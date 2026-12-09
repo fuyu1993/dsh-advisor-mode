@@ -38,6 +38,7 @@ globalThis.fetch = async (url) => ({
     reviewEverySteps: 10,
     mainModel: 'm4',
     usage: { calls: 2, input: 1200, output: 300, cached: 0, thinking: 0, durationMs: 4200, unavailable: 0, truncated: 0 },
+    live: { status: 'unavailable', kind: 'final', provider: 'mock', model: 'm4', summary: 'gateway down', updatedAt: Date.now() },
     providers: [{ provider: 'mock', name: 'Mock', models: [{ model: 'm4', name: 'M4', efforts: ['low', 'high'] }] }],
   }),
 })
@@ -213,5 +214,37 @@ const dialogText = collectText(dialogPanel).join('|')
 assert.match(dialogText, /本任务顾问用量/)
 assert.match(dialogText, /次调用/)
 assert.match(dialogText, /与当前主模型相同/)
+
+// 6. A failed automatic review surfaces in the dock and can be dismissed.
+function findNode(node, predicate) {
+  if (node === null || node === undefined || typeof node === 'string') return undefined
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const hit = findNode(child, predicate)
+      if (hit !== undefined) return hit
+    }
+    return undefined
+  }
+  if (predicate(node)) return node
+  for (const child of node.children ?? []) {
+    const hit = findNode(child, predicate)
+    if (hit !== undefined) return hit
+  }
+  return undefined
+}
+
+const dockReg = slotRegistrations.get('conversation.composer.dock')
+const dockTree = dockReg.component({ ...dockReg.opts.inject('active-adv') })
+await new Promise(resolve => setTimeout(resolve, 0))
+const dockEl = dockTree.children[0]
+const dockRendered = dockEl.type(dockEl.props)
+assert.equal(dockRendered.type, 'div')
+const dockText = collectText(dockRendered).join('|')
+assert.match(dockText, /顾问暂不可用/)
+assert.match(dockText, /gateway down/)
+const dismissButton = findNode(dockRendered, node => node.props?.className === 'dsh-adv-dock-close')
+assert.ok(dismissButton, 'the unavailable banner must be dismissible')
+dismissButton.props.onClick()
+assert.equal(dockEl.type(dockEl.props), null, 'dismissing hides the stale banner')
 
 console.log('advisor-mode client tests passed')
