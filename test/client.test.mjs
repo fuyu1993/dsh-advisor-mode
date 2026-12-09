@@ -27,21 +27,25 @@ const documentStub = {
 globalThis.window = windowStub
 globalThis.document = documentStub
 Object.defineProperty(globalThis, 'navigator', { value: { language: 'zh-CN' }, configurable: true })
-globalThis.fetch = async (url) => ({
-  ok: true,
-  status: 200,
-  json: async () => ({
-    active: !String(url).includes('std-1'),
-    isBlank: String(url).includes('blank'),
-    selection: { provider: 'mock', model: 'm4', reasoningEffort: 'high' },
-    intervention: 'on_demand',
-    reviewEverySteps: 10,
-    mainModel: 'm4',
-    usage: { calls: 2, input: 1200, output: 300, cached: 0, thinking: 0, durationMs: 4200, unavailable: 0, truncated: 0 },
-    live: { status: 'unavailable', kind: 'final', provider: 'mock', model: 'm4', summary: 'gateway down', updatedAt: Date.now() },
-    providers: [{ provider: 'mock', name: 'Mock', models: [{ model: 'm4', name: 'M4', efforts: ['low', 'high'] }] }],
-  }),
-})
+const fetchCalls = []
+globalThis.fetch = async (url) => {
+  fetchCalls.push(String(url))
+  return {
+    ok: true,
+    status: 200,
+    json: async () => ({
+      active: !String(url).includes('std-1'),
+      isBlank: String(url).includes('blank'),
+      selection: { provider: 'mock', model: 'm4', reasoningEffort: 'high' },
+      intervention: 'on_demand',
+      reviewEverySteps: 10,
+      mainModel: 'm4',
+      usage: { calls: 2, input: 1200, output: 300, cached: 0, thinking: 0, durationMs: 4200, unavailable: 0, truncated: 0 },
+      live: { status: 'unavailable', kind: 'final', provider: 'mock', model: 'm4', summary: 'gateway down', updatedAt: Date.now() },
+      providers: [{ provider: 'mock', name: 'Mock', models: [{ model: 'm4', name: 'M4', efforts: ['low', 'high'] }] }],
+    }),
+  }
+}
 
 vm.runInThisContext(clientSource, { filename: 'client.js' })
 assert.ok(registeredModule && registeredModule.id === '@fuyu1993/dsh-advisor-mode')
@@ -75,6 +79,7 @@ const plugin = registeredModule.factory((id) => {
 
 const slotRegistrations = new Map()
 const commands = new Map()
+let listSubscribes = 0
 const sessionsMap = {
   'blank-adv': { id: 'blank-adv', blank: true, projectionValues: { agentPreset: 'advisor' } },
   'active-adv': { id: 'active-adv', blank: false, projectionValues: { agentPreset: 'advisor' } },
@@ -107,7 +112,7 @@ const ctx = {
       return {
         list: {
           getSnapshot: () => ({ byId: sessionsMap }),
-          subscribe: () => () => {},
+          subscribe: () => { listSubscribes += 1; return () => {} },
         },
         subagentAddress(sid) {
           return sid === 'sub-adv' ? { rootId: 'active-adv' } : undefined
@@ -246,5 +251,17 @@ const dismissButton = findNode(dockRendered, node => node.props?.className === '
 assert.ok(dismissButton, 'the unavailable banner must be dismissible')
 dismissButton.props.onClick()
 assert.equal(dockEl.type(dockEl.props), null, 'dismissing hides the stale banner')
+
+// 7. Mounting costs stay bounded: a settled consultation card asks for the lite
+// payload, and every component shares one session-list subscription.
+assert.ok(
+  fetchCalls.some(url => url.includes('sessionId=active-adv') && url.includes('providers=0')),
+  'a settled tool card must load the lite state',
+)
+assert.ok(
+  fetchCalls.some(url => url.includes('sessionId=blank-adv') && !url.includes('providers=0')),
+  'the selector needs one full load for display names',
+)
+assert.equal(listSubscribes, 1, 'the session list is watched once, not once per component')
 
 console.log('advisor-mode client tests passed')

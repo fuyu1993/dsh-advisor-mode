@@ -394,10 +394,11 @@ window.__ModuleLoader__.load({
       const pollers = new Map()
 
       function pollInterval(entry) {
-        // While the SSE stream is open the server pushes state changes, so the
-        // poll is only a slow reconciliation fallback; otherwise an active
-        // consultation needs a fast tick for its elapsed timer.
-        if (eventSources.has(entry.key)) return 15_000
+        // While the SSE stream is connected the server pushes state changes, so
+        // the poll is only a slow reconciliation fallback; a dropped stream
+        // falls back to the normal cadence instead of staying slow.
+        const stream = eventSources.get(entry.key)
+        if (stream?.connected === true) return 15_000
         return entry.fast > 0 ? 2_000 : 12_000
       }
 
@@ -448,6 +449,103 @@ window.__ModuleLoader__.load({
         if (entry !== undefined) schedulePoll(entry)
       }
 
+      /** Sessions whose model directory has already been fetched once. */
+      const fullLoaded = new Set()
+
+      /** Fetch the model directory at most once per session; polls stay lite. */
+      function ensureFullLoad(sessionId) {
+        const key = sessionId ?? '__global__'
+        if (fullLoaded.has(key)) return
+        fullLoaded.add(key)
+        load(sessionId, false, true).catch(() => {
+          // A failed load stays retryable by the next mount.
+          fullLoaded.delete(key)
+        })
+      }
+
+      /**
+       * Watch the session list for preset/blank changes, once per app rather than
+       * once per component: the pill, the dialog host and the dock used to
+       * subscribe separately and each react to the same change.
+       */
+      const watchedSessions = new Map()
+      let stopListSubscription
+
+      function currentWatchKey(sessionId) {
+        try {
+          const summary = ctx.get?.('sessions')?.list?.getSnapshot?.()?.byId?.[sessionId]
+          return `${summary?.projectionValues?.agentPreset ?? ''}|${summary?.blank ?? ''}`
+        } catch {
+          return ''
+        }
+      }
+
+      function retainSessionWatch(sessionId) {
+        if (typeof sessionId !== 'string' || sessionId.length === 0) return () => {}
+        let entry = watchedSessions.get(sessionId)
+        if (entry === undefined) {
+          entry = { refs: 0, lastKey: currentWatchKey(sessionId) }
+          watchedSessions.set(sessionId, entry)
+        }
+        entry.refs += 1
+        if (stopListSubscription === undefined) {
+          try {
+            const sessions = ctx.get?.('sessions')
+            if (sessions?.list?.subscribe) {
+              stopListSubscription = sessions.list.subscribe(() => {
+                for (const [sid, watch] of watchedSessions) {
+                  const nextKey = currentWatchKey(sid)
+                  if (nextKey === watch.lastKey) continue
+                  watch.lastKey = nextKey
+                  emit()
+                  void load(sid, false, false).catch(() => {})
+                }
+              })
+            }
+          } catch {}
+        }
+        return () => {
+          entry.refs -= 1
+          if (entry.refs > 0) return
+          watchedSessions.delete(sessionId)
+          if (watchedSessions.size === 0 && stopListSubscription !== undefined) {
+            try { stopListSubscription() } catch {}
+            stopListSubscription = undefined
+          }
+        }
+      }
+
+      // Returning to the tab is when a stale widget becomes visible again:
+      // reconcile immediately instead of waiting for the next tick.
+      let stopVisibility
+      if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        const onVisibility = () => {
+          if (document.visibilityState !== 'visible') return
+          for (const entry of pollers.values()) {
+            void load(entry.sessionId, false, false).catch(() => {})
+          }
+        }
+        document.addEventListener('visibilitychange', onVisibility)
+        stopVisibility = () => document.removeEventListener('visibilitychange', onVisibility)
+      }
+
+      /** Release every timer, stream and subscription this store owns. */
+      function dispose() {
+        stopVisibility?.()
+        stopVisibility = undefined
+        for (const entry of eventSources.values()) {
+          try { entry.es.close() } catch {}
+        }
+        eventSources.clear()
+        for (const entry of pollers.values()) stopPoll(entry)
+        pollers.clear()
+        if (stopListSubscription !== undefined) {
+          try { stopListSubscription() } catch {}
+          stopListSubscription = undefined
+        }
+        watchedSessions.clear()
+      }
+
       function retainEvents(sessionId) {
         if (typeof EventSource === 'undefined' || typeof sessionId !== 'string' || sessionId.length === 0) {
           return () => {}
@@ -455,7 +553,15 @@ window.__ModuleLoader__.load({
         let entry = eventSources.get(sessionId)
         if (entry === undefined) {
           const es = new EventSource(`/api/advisor-mode/events?sessionId=${encodeURIComponent(sessionId)}`)
-          entry = { refs: 0, es }
+          entry = { refs: 0, es, connected: false }
+          es.addEventListener('open', () => {
+            entry.connected = true
+            refreshPoll(sessionId)
+          })
+          es.addEventListener('error', () => {
+            entry.connected = false
+            refreshPoll(sessionId)
+          })
           es.addEventListener('live', (event) => {
             try {
               const payload = JSON.parse(event.data)
@@ -466,6 +572,21 @@ window.__ModuleLoader__.load({
               })
               emit()
             } catch {}
+          })
+          es.addEventListener('usage', (event) => {
+            try {
+              const payload = JSON.parse(event.data)
+              const prev = bySession.get(sessionId) ?? {}
+              bySession.set(sessionId, {
+                ...prev,
+                ...(payload.usage === undefined ? {} : { usage: payload.usage }),
+                ...(payload.spend === undefined ? {} : { spend: payload.spend }),
+              })
+              emit()
+            } catch {}
+          })
+          es.addEventListener('config', () => {
+            void load(sessionId, false, false).catch(() => {})
           })
           eventSources.set(sessionId, entry)
           refreshPoll(sessionId)
@@ -534,7 +655,7 @@ window.__ModuleLoader__.load({
           })
         }
         emit()
-        await load(sessionId, false).catch(() => {})
+        await load(sessionId, false, false).catch(() => {})
         return res
       }
 
@@ -579,6 +700,9 @@ window.__ModuleLoader__.load({
         sessionStatus,
         retainEvents,
         retainPoll,
+        ensureFullLoad,
+        retainSessionWatch,
+        dispose,
         load,
         update,
         openDialog,
@@ -609,34 +733,23 @@ window.__ModuleLoader__.load({
       // status subscription, an SSE stream or a poll timer alive.
       const live = options.poll !== false
       const stream = options.events !== false
+      // Only the widgets that show a model name need the catalogue; a settled
+      // card or a closed dialog host is fine with the next lite poll.
+      const full = options.full !== false
       const [, setTick] = useState(0)
       useEffect(() => store.subscribe(() => setTick(n => n + 1)), [store])
 
-      // React immediately when the user switches preset or session status changes.
+      // React immediately when the user switches preset or session status
+      // changes. The session-list subscription is shared by every component.
       useEffect(() => {
         if (!live) return
-        let stopSessions
-        try {
-          const sessions = ctx.get?.('sessions')
-          if (sessions?.list?.subscribe) {
-            let lastKey = ''
-            stopSessions = sessions.list.subscribe(() => {
-              const s = sessionId ? sessions.list.getSnapshot()?.byId?.[sessionId] : undefined
-              const nextKey = `${s?.projectionValues?.agentPreset ?? ''}|${s?.blank ?? ''}`
-              if (nextKey !== lastKey) {
-                lastKey = nextKey
-                store.emit()
-                void store.load(sessionId, false).catch(() => {})
-              }
-            })
-          }
-        } catch {}
-        return () => { stopSessions?.() }
-      }, [ctx, store, sessionId, live])
+        return store.retainSessionWatch(sessionId)
+      }, [store, sessionId, live])
 
       useEffect(() => {
-        void store.load(sessionId, false).catch(() => {})
-      }, [store, sessionId])
+        if (full) store.ensureFullLoad(sessionId)
+        else void store.load(sessionId, false, false).catch(() => {})
+      }, [store, sessionId, full])
 
       const state = store.sessionStatus(sessionId)
       const isRunning = state?.live?.status === 'running'
@@ -661,7 +774,9 @@ window.__ModuleLoader__.load({
       useEffect(() => store.subscribe(() => setTick(n => n + 1)), [store])
       useEffect(() => store.registerDialogHost(hostId), [store, hostId])
       const { open, sessionId } = store.getDialog()
-      const state = useAdvisorSession(store, ctx, sessionId)
+      // Three hosts stay mounted for the whole conversation; only the widget
+      // that is actually open needs the model directory.
+      const state = useAdvisorSession(store, ctx, sessionId, { full: false })
 
       const [query, setQuery] = useState('')
       const [busy, setBusy] = useState(false)
@@ -678,7 +793,7 @@ window.__ModuleLoader__.load({
         setError(undefined)
         setQuery('')
         setAlsoDefault(false)
-        void store.load(sessionId, false).catch((cause) => {
+        void store.load(sessionId, false, true).catch((cause) => {
           setError(cause instanceof Error ? cause.message : String(cause))
         })
         const timer = window.setTimeout(() => {
@@ -1164,7 +1279,7 @@ window.__ModuleLoader__.load({
       const running = !done
       // Only the in-flight card needs live status: every settled card used to
       // keep its own timer and SSE stream alive for the life of the page.
-      const state = useAdvisorSession(store, ctx, sessionId, { poll: running, events: running })
+      const state = useAdvisorSession(store, ctx, sessionId, { poll: running, events: running, full: running })
       const disclosure = typeof useDisclosure === 'function' ? useDisclosure() : { expanded: false, toggle: () => {} }
       const startedAtRef = useRef(Date.now())
       const [now, setNow] = useState(() => Date.now())
@@ -1255,6 +1370,9 @@ window.__ModuleLoader__.load({
       apply(ctx) {
         const store = createStore(ctx)
         ctx.effect(() => store.ensureStyle(), 'advisor-mode: styles')
+        // Timers, streams and the session-list subscription all live on the
+        // store now, so one cleanup owns them.
+        ctx.effect(() => () => store.dispose(), 'advisor-mode: store')
 
         // Listen for preset changes directly so hero & model menu react at once.
         try {

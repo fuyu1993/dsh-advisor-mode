@@ -588,7 +588,8 @@ ctx.llm.prepareCall = async (config) => ({
   context: { contextWindow: 32000 },
   stream: async function* (options) {
     ctx.lastStreamBody = options.messages[0].content[0].text
-    yield { type: 'text-delta', index: 0, text: 'Looks fine.' }
+    ctx.lastStreamSystem = options.system
+    yield { type: 'text-delta', index: 0, text: nextAdvisorText }
     yield { type: 'finish', reason: { kind: 'stop' } }
   },
 })
@@ -617,6 +618,66 @@ if (stagedRepo !== undefined) {
   assert.match(ctx.lastStreamBody, /repository evidence collected by the runtime/)
   assert.match(ctx.lastStreamBody, /staged\.js/)
   assert.match(ctx.lastStreamBody, /export const staged = true/)
+}
+
+// 19. Mid-task and pre-delivery reviews share one system prompt: switching it
+// would invalidate the provider's prompt cache for the whole conversation.
+const cacheAgent = {
+  id: 'session-cache',
+  steered: [],
+  steer(msg) { this.steered.push(msg) },
+  session: {
+    header: { id: 'session-cache', cwd: '/tmp/proj' },
+    deriveMessages: () => [{ role: 'user', content: [{ type: 'text', text: 'cache task' }] }],
+  },
+}
+const cacheExec = { agent: cacheAgent, callId: 'call-cache', signal: new AbortController().signal }
+await toolCalls.get('advisor_select').execute({ intervention: 'proactive', reviewEverySteps: 1, scope: 'session' }, cacheExec)
+nextAdvisorText = 'NO_CONCERNS'
+await toolExec({ agent: cacheAgent, name: 'write' }, async () => ({ isError: false }))
+const midCheck = await preStep({ agent: cacheAgent, step: 1, signal: cacheExec.signal }, async () => baseDecision)
+assert.equal(midCheck.messages.length, 0)
+const midSystem = ctx.lastStreamSystem
+assert.match(ctx.lastStreamBody, /mid-task checkpoint/)
+await toolExec({ agent: cacheAgent, name: 'write' }, async () => ({ isError: false }))
+await turnStopping({ agent: cacheAgent, turn: 1, signal: cacheExec.signal })
+assert.equal(ctx.lastStreamSystem, midSystem, 'both review kinds must send the same system prompt')
+assert.match(ctx.lastStreamBody, /pre-delivery check/)
+
+// 20. The streaming workspace fingerprint treats a no-op shell call as no
+// change, and a real edit as a change.
+let fingerprintRepo
+try {
+  fingerprintRepo = mkdtempSync(join(tmpdir(), 'advisor-fp-'))
+  execFileSync('git', ['init', '-q'], { cwd: fingerprintRepo, stdio: 'ignore' })
+  writeFileSync(join(fingerprintRepo, 'a.txt'), 'one\n')
+  execFileSync('git', ['add', 'a.txt'], { cwd: fingerprintRepo, stdio: 'ignore' })
+  execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-m', 'init'], { cwd: fingerprintRepo, stdio: 'ignore' })
+} catch {
+  fingerprintRepo = undefined
+}
+if (fingerprintRepo !== undefined) {
+  const fpAgent = {
+    id: 'session-fingerprint',
+    steered: [],
+    steer(msg) { this.steered.push(msg) },
+    session: {
+      header: { id: 'session-fingerprint', cwd: fingerprintRepo },
+      deriveMessages: () => [{ role: 'user', content: [{ type: 'text', text: 'run a command' }] }],
+    },
+  }
+  const fpExec = { agent: fpAgent, callId: 'call-fp', signal: new AbortController().signal }
+  await toolExec({ agent: fpAgent, name: 'bash' }, async () => ({ isError: false }))
+  await turnStopping({ agent: fpAgent, turn: 1, signal: fpExec.signal })
+  assert.equal(fpAgent.steered.length, 0, 'a read-only shell call must not dirty the workspace')
+  // The shell call itself is what writes, which is exactly what the
+  // before/after fingerprint compares.
+  await toolExec({ agent: fpAgent, name: 'bash' }, async () => {
+    writeFileSync(join(fingerprintRepo, 'a.txt'), 'two\n')
+    return { isError: false }
+  })
+  await turnStopping({ agent: fpAgent, turn: 1, signal: fpExec.signal })
+  assert.equal(fpAgent.steered.length, 1, 'a changed tree still earns the reminder')
 }
 
 // hostUi mode registers webServer routes even when Host has no `tools` service

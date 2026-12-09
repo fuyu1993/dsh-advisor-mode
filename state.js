@@ -35,9 +35,12 @@ export function preferenceFilePath() {
 
 export function preferenceStamp() {
   try {
-    return statSync(preferenceFilePath()).mtimeMs
+    const stat = statSync(preferenceFilePath())
+    // Size participates: two writes inside one millisecond are possible on a
+    // coarse clock, and a changed document almost always changes the size.
+    return `${stat.mtimeMs}:${stat.size}`
   } catch {
-    return 0
+    return ''
   }
 }
 
@@ -114,6 +117,23 @@ export function loadStore() {
   }
 }
 
+let storeCache
+let storeCacheStamp
+
+/**
+ * Load the preference document, reusing the previous read while the file on
+ * disk is unchanged. Long sessions poll the state route continuously, and each
+ * poll used to re-read and re-parse the same JSON.
+ */
+export function loadStoreCached() {
+  const stamp = preferenceStamp()
+  if (storeCache === undefined || storeCacheStamp !== stamp) {
+    storeCache = loadStore()
+    storeCacheStamp = stamp
+  }
+  return storeCache
+}
+
 /** Atomically persist the configuration document, pruning old session entries. */
 export function saveStore(doc) {
   const dir = dshHome()
@@ -132,6 +152,9 @@ export function saveStore(doc) {
   const temporary = `${target}.${randomUUID()}.tmp`
   writeFileSync(temporary, `${JSON.stringify(payload, null, 2)}\n`, 'utf8')
   renameSync(temporary, target)
+  // The file changed under the cache: the next reader must observe it.
+  storeCache = undefined
+  storeCacheStamp = undefined
 }
 
 /**
@@ -212,6 +235,12 @@ export function writeAdvisorPreference({
   }
 
   saveStore(store)
+  // Both the Host UI and the preset runtime may hold this document; tell the
+  // open streams to refresh instead of waiting for their next poll.
+  publishSessionEvent({
+    ...(scope === 'session' && typeof sessionId === 'string' && sessionId.length > 0 ? { sessionId } : {}),
+    config: true,
+  })
   return store
 }
 
@@ -233,17 +262,46 @@ if (globalThis[LIVE_LISTENERS_KEY] === undefined) {
 // through this process-wide registry, never through the preference file.
 const USAGE_KEY = Symbol.for('dsh-advisor-mode.task-usage')
 const DEFAULTS_KEY = Symbol.for('dsh-advisor-mode.runtime-defaults')
+// A process-wide bus for the facts the SSE stream carries: usage updates and
+// preference changes. Live review status keeps its own keyed registry below.
+const EVENTS_KEY = Symbol.for('dsh-advisor-mode.session-events')
+if (globalThis[EVENTS_KEY] === undefined) {
+  globalThis[EVENTS_KEY] = new Set()
+}
+
+/** Broadcast one session event to every open stream listener. */
+export function publishSessionEvent(event) {
+  if (event === undefined) return
+  for (const listener of globalThis[EVENTS_KEY]) {
+    try {
+      listener(event)
+    } catch {
+      // A broken stream must not break the runtime that published the event.
+    }
+  }
+}
+
+export function subscribeSessionEvents(listener) {
+  if (typeof listener !== 'function') return () => {}
+  const listeners = globalThis[EVENTS_KEY]
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+  }
+}
 
 /** Per-task advisor spend, shared with the Host UI. Numbers only. */
 export function setTaskUsage(sessionId, usage) {
   if (typeof sessionId !== 'string' || sessionId.length === 0 || usage === undefined) return
   if (globalThis[USAGE_KEY] === undefined) globalThis[USAGE_KEY] = new Map()
   const map = globalThis[USAGE_KEY]
-  map.set(sessionId, { ...usage })
+  const snapshot = { ...usage }
+  map.set(sessionId, snapshot)
   if (map.size > 200) {
     const oldest = map.keys().next().value
     if (oldest !== undefined) map.delete(oldest)
   }
+  publishSessionEvent({ sessionId, usage: { ...snapshot } })
 }
 
 export function getTaskUsage(sessionId) {

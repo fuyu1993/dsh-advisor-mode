@@ -31,6 +31,16 @@ sessions.set('session-sub', {
   header: { id: 'session-sub', agentPreset: 'advisor', parentSession: 'session-active' },
   snapshotEvents: () => [],
 })
+sessions.set('session-history', {
+  header: { id: 'session-history', agentPreset: 'standard' },
+  snapshotEvents: () => [
+    { type: 'agent-preset/selected', data: { agentPreset: 'advisor' } },
+    { type: 'model/selection', data: { provider: 'mock', model: 'first' } },
+    { type: 'user/message', data: { id: 'u1' } },
+    { type: 'agent-preset/selected', data: { agentPreset: 'standard' } },
+    { type: 'model/selection', data: { provider: 'mock', model: 'latest' } },
+  ],
+})
 
 const ctx = {
   effect(fn) { fn(); return () => {} },
@@ -114,6 +124,12 @@ assert.equal(stateSwitched.json.isBlank, true)
 const stateSub = await call('/api/advisor-mode/state', request({ url: '/api/advisor-mode/state?sessionId=session-sub' }))
 assert.equal(stateSub.json.active, false)
 assert.equal(stateSub.json.isSubagent, true)
+
+// 1b. The reverse scan takes the newest preset and model selection.
+const stateHistory = await call('/api/advisor-mode/state', request({ url: '/api/advisor-mode/state?sessionId=session-history&providers=0' }))
+assert.equal(stateHistory.json.active, false)
+assert.equal(stateHistory.json.isBlank, false)
+assert.equal(stateHistory.json.mainModel, 'latest')
 
 // SSE /api/advisor-mode/events streams initial and live status updates
 const sseChunks = []
@@ -274,5 +290,33 @@ assert.equal(lite.json.usage.calls, 3)
 assert.match(lite.json.spend, /3 call/)
 const full = await call('/api/advisor-mode/state', request({ url: '/api/advisor-mode/state?sessionId=session-active' }))
 assert.ok(Array.isArray(full.json.providers))
+
+// 8. The SSE stream also carries usage updates and preference changes, and a
+// write invalidates the cached preference document the state route reads.
+const pushChunks = []
+const pushRes = {
+  writeHead() {},
+  write(chunk) { pushChunks.push(chunk) },
+  on() {},
+}
+await routes.get('/api/advisor-mode/events').handler({
+  method: 'GET',
+  url: '/api/advisor-mode/events?sessionId=session-active',
+  headers: {},
+  socket: { remoteAddress: '127.0.0.1' },
+  on() {},
+}, pushRes)
+setTaskUsage('session-active', {
+  calls: 4, input: 800, output: 100, cached: 0, thinking: 0, durationMs: 900, unavailable: 0, truncated: 0,
+})
+const interventionWrite = await call('/api/advisor-mode/select', request({
+  method: 'POST',
+  body: JSON.stringify({ sessionId: 'session-active', intervention: 'proactive' }),
+}))
+assert.equal(interventionWrite.status, 200)
+assert.ok(pushChunks.some(chunk => /event: usage/.test(chunk)), 'usage updates are pushed')
+assert.ok(pushChunks.some(chunk => /event: config/.test(chunk)), 'preference changes are pushed')
+const afterWrite = await call('/api/advisor-mode/state', request({ url: '/api/advisor-mode/state?sessionId=session-active&providers=0' }))
+assert.equal(afterWrite.json.intervention, 'proactive', 'a write invalidates the cached preference document')
 
 console.log('advisor-mode UI tests passed')

@@ -16,10 +16,11 @@ import {
   getLiveStatus,
   getRuntimeDefaults,
   getTaskUsage,
-  loadStore,
+  loadStoreCached,
   normalizeIntervention,
   normalizeReviewEverySteps,
   resolveEffectiveConfig,
+  subscribeSessionEvents,
   subscribeLiveStatus,
   usageLine,
   writeAdvisorPreference,
@@ -105,30 +106,47 @@ function rootSessionIdOf(ctx, session) {
  */
 function inspectSession(session) {
   if (session === undefined) return { preset: undefined, isBlank: true }
-  let preset = session.header?.agentPreset
-  let isBlank = true
   // The durable `model/selection` event is the only place the session's current
   // model is recorded; the UI uses it to warn when the advisor is the same model.
+  let presetEvent
   let mainModel
+  let sawMessage = false
   try {
     const events = session.snapshotEvents()
-    for (const event of events) {
-      if (event.type === 'agent-preset/selected') {
-        const value = event.data?.agentPreset
-        if (typeof value === 'string' && value.length > 0) preset = value
-      } else if (event.type === 'model/selection') {
-        const value = event.data
-        if (value !== null && typeof value === 'object' && typeof value.model === 'string') {
-          mainModel = value.model
+    // Reverse: the newest preset/model selection decides, and any message makes
+    // the conversation non-blank. Stop as soon as every fact is known.
+    for (let index = events.length - 1; index >= 0; index -= 1) {
+      const event = events[index]
+      if (event.type === 'model/selection') {
+        if (mainModel === undefined) {
+          const value = event.data
+          if (value !== null && typeof value === 'object' && typeof value.model === 'string') {
+            mainModel = value.model
+          }
+        }
+      } else if (event.type === 'agent-preset/selected') {
+        if (presetEvent === undefined) {
+          const value = event.data?.agentPreset
+          if (typeof value === 'string' && value.length > 0) presetEvent = value
         }
       } else if (event.type === 'user/message' || event.type === 'turn/start' || event.type === 'assistant/message') {
-        isBlank = false
+        sawMessage = true
       }
+      if (sawMessage && mainModel !== undefined && presetEvent !== undefined) break
     }
   } catch {
     // Fall back to immutable header.
   }
-  return { preset, isBlank, mainModel }
+  return {
+    preset: presetEvent ?? session.header?.agentPreset,
+    isBlank: !sawMessage,
+    mainModel,
+  }
+}
+
+/** Load the durable preferences through the race-safe reader cache. */
+function readPreferences() {
+  return loadStoreCached()
 }
 
 export function apply(ctx) {
@@ -258,7 +276,7 @@ export function apply(ctx) {
       const { preset, isBlank, mainModel } = inspectSession(session)
       const active = preset === 'advisor' && !isSubagent
 
-      const store = loadStore()
+      const store = readPreferences()
       // The selector must report what the runtime will actually do, so the
       // preset's published defaults are used instead of hardcoded guesses.
       const effective = resolveEffectiveConfig(store, isBlank ? undefined : rootId, getRuntimeDefaults())
@@ -302,16 +320,29 @@ export function apply(ctx) {
         connection: 'keep-alive',
       })
 
-      const writeEvent = (live) => {
+      const writeSse = (event, data) => {
         try {
-          res.write(`event: live\ndata: ${JSON.stringify({ live: live ?? null })}\n\n`)
+          res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
         } catch {
           // Socket already closed.
         }
       }
 
-      writeEvent(getLiveStatus(rootId))
-      const unsubscribe = subscribeLiveStatus(rootId, writeEvent)
+      writeSse('live', { live: getLiveStatus(rootId) ?? null })
+      const unsubscribeLive = subscribeLiveStatus(rootId, (live) => {
+        writeSse('live', { live: live ?? null })
+      })
+      // Usage and preference changes use the same stream, so the spend line and
+      // a selection made elsewhere update without waiting for the next poll.
+      const unsubscribeEvents = subscribeSessionEvents((event) => {
+        if (event.sessionId !== undefined && event.sessionId !== rootId) return
+        if (event.usage !== undefined) {
+          const spend = usageLine(event.usage)
+          writeSse('usage', { usage: event.usage, ...(spend === undefined ? {} : { spend }) })
+        } else if (event.config === true) {
+          writeSse('config', {})
+        }
+      })
       const heartbeat = setInterval(() => {
         try {
           res.write(': keepalive\n\n')
@@ -323,7 +354,8 @@ export function apply(ctx) {
 
       const cleanup = () => {
         clearInterval(heartbeat)
-        unsubscribe()
+        unsubscribeLive()
+        unsubscribeEvents()
       }
       req.on?.('close', cleanup)
       res.on?.('close', cleanup)

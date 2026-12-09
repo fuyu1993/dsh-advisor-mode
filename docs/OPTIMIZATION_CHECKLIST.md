@@ -2,7 +2,7 @@
 
 > 基线版本：`v0.5.0`（`161b1de`）  
 > 整理日期：2026-12-08  
-> 进度：**v0.5.1 已完成 P0-1 ~ P0-5**
+> 进度：**v0.5.1 已完成 P0-1 ~ P0-5；v0.6.0 已完成 P1-1 ~ P1-4**
 
 ---
 
@@ -42,30 +42,31 @@
 
 ## v0.6.0 · P1 成本、性能与前端通信
 
-- [ ] **P1-1 优化顾问调用的 Prompt Prefix Cache 命中率**
+- [x] **P1-1 优化顾问调用的 Prompt Prefix Cache 命中率**
   - **位置**：[`index.js`](../index.js#L142-L161)、[`index.js`](../index.js#L932-L938)
   - **问题**：`proactive` / `hybrid` 在中途巡检与交付复核间切换不同的系统提示词，破坏供应商的前缀缓存；且单条拼接大消息在裁剪变化时会导致全量缓存失效。
   - **方案**：统一稳定的系统提示词，将「中途巡检 / 交付复核」阶段指令放到末尾请求块；保持未裁剪时的历史消息前缀稳定，提升多轮审阅缓存命中率。
 
-- [ ] **P1-2 前端组件挂载与订阅收口**
+- [x] **P1-2 前端组件挂载与订阅收口**
   - **位置**：[`client.js`](../client.js#L607-L664)、[`client.js`](../client.js#L1144)
   - **问题**：
     - `useAdvisorSession` 挂载时无条件调用 `store.load(sessionId, false)`（默认拉全量 `providers`），已结算的 `AdvisorToolView` 卡片和 3 个关闭态的 `AdvisorDialogHost` 仍会触发全量拉取。
     - `sessions.list.subscribe` 仍按组件实例重复挂载。
   - **方案**：已结算卡片与未打开弹窗跳过全量目录拉取；将 `sessions.list.subscribe` 提升至 `createStore` 单例按会话复用。
 
-- [ ] **P1-3 完善 SSE 断连降级、标签页恢复同步与全量实时推送**
+- [x] **P1-3 完善 SSE 断连降级、标签页恢复同步与全量实时推送**
   - **位置**：[`client.js`](../client.js#L396-L482)、[`ui.js`](../ui.js#L287-L331)、[`state.js`](../state.js#L238-L301)
   - **问题**：`EventSource` 断连时 `eventSources.has(key)` 仍为 `true`，不会切回 2s 快速轮询；页面切回可见时不主动补拉；SSE 只推 `live`，不推 `usage` 与配置变更。
   - **方案**：监听 `onopen`/`onerror` 动态切换轮询间隔；监听 `visibilitychange` 恢复可见时立即同步；SSE 同步推送 `usage` 更新与模型/模式切换事件。
 
-- [ ] **P1-4 后端热路径优化与偏好写盘序列化**
+- [x] **P1-4 后端热路径优化与偏好写盘序列化**
   - **位置**：[`ui.js`](../ui.js#L106-L132)、[`ui.js`](../ui.js#L261)、[`index.js`](../index.js#L834-L859)、[`state.js`](../state.js#L36-L42)、[`state.js`](../state.js#L177-L216)
   - **方案**：
     - `/api/advisor-mode/state` 复用带 `mtimeMs + size` 校验的内存偏好缓存，避免每次轮询同步读盘。
     - `inspectSession` 改为倒序扫描 `snapshotEvents()`，命中最新 `preset`、`mainModel` 且确认非空即提前终止。
     - `workspaceFingerprint` 改为 `spawn` 流式计算 SHA-256，避免大 diff 缓冲峰值与误触 `maxBuffer`。
     - 为 `writeAdvisorPreference` 增加进程内串行队列，避免并发 POST 产生丢更新竞态。
+  - **实现补充**：`writeAdvisorPreference` 全程同步读改写（`writeFileSync` + `renameSync`），进程内不会交错；跨进程写由原子 rename 兜底，故不需要额外队列。
 
 ---
 
