@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'advisor-mode-test-'))
 
 const { apply, inject: rootInject } = await import('../index.js')
-const { getLiveStatus, getTaskReviews, getTaskUsage } = await import('../state.js')
+const { getLiveStatus, getTaskReviews, getTaskUsage, writeAdvisorPreference } = await import('../state.js')
 
 assert.deepEqual(rootInject, [])
 
@@ -15,6 +15,7 @@ const toolCalls = new Map()
 const toolOptions = new Map()
 const handlers = new Map()
 let planModeValue
+let nextQuestionResult = { answers: [{ id: 'advisor-model', selected: ['Reviewer · mock'], custom: undefined }] }
 
 const ctx = {
   tools: {
@@ -27,7 +28,7 @@ const ctx = {
     if (name === 'systemPrompt') return { section: () => () => {} }
     if (name === 'userQuestions') {
       return {
-        askTimed: async () => ({ answers: [{ id: 'advisor-model', selected: ['Reviewer · mock'], custom: undefined }] }),
+        askTimed: async () => nextQuestionResult,
       }
     }
     if (name === 'llm') return ctx.llm
@@ -731,6 +732,9 @@ if (evidenceRepo !== undefined) {
 const thinkReviews = getTaskReviews('session-think')
 assert.ok(thinkReviews.reviews >= 1)
 assert.equal(thinkReviews.advised, 1)
+// The wire contract the selector reads: `noConcerns`, never `concerns`.
+assert.equal(thinkReviews.noConcerns, 0)
+assert.equal(thinkReviews.concerns, undefined)
 assert.equal(thinkReviews.recent.length, 1)
 assert.equal(thinkReviews.recent[0].kind, 'consult')
 
@@ -804,6 +808,364 @@ await guidelineTools.get('consult_advisor').execute(
 assert.match(ctx.lastStreamBody, /Additional review focus set by the user/)
 assert.match(ctx.lastStreamBody, /Prefer backward compatibility\./)
 assert.match(ctx.lastStreamBody, /Check concurrency safety\./)
+
+// v0.7.1 regression tests -----------------------------------------------------
+
+function installHealthyAdvisor(answer) {
+  nextAdvisorText = answer
+  ctx.llm.prepareCall = async (config) => ({
+    config,
+    context: { contextWindow: 32000 },
+    stream: async function* (options) {
+      ctx.lastStreamBody = options.messages[0].content[0].text
+      yield { type: 'text-delta', index: 0, text: nextAdvisorText }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  })
+}
+
+// 27. FIX-4: a subagent must not consult the advisor itself — its call would
+// settle the ROOT task's gate and live status from its own history.
+const subAgent = {
+  id: 'session-subagent',
+  session: {
+    header: { id: 'session-subagent', parentSession: 'session-1' },
+    deriveMessages: () => [{ role: 'user', content: [{ type: 'text', text: 'subtask' }] }],
+  },
+}
+assert.equal(toolOptions.get('consult_advisor').when({ agent: subAgent }), false)
+assert.equal(toolOptions.get('consult_advisor').when({ agent }), true)
+
+// 28. FIX-3: a skipped/disabled advisor is re-armed by a real route change,
+// including one made through the Host UI (the preference file) mid-task.
+installHealthyAdvisor('Looks fine.')
+const reArmAgent = {
+  id: 'session-rearm',
+  steered: [],
+  steer(msg) { this.steered.push(msg) },
+  session: {
+    header: { id: 'session-rearm', cwd: '/tmp/proj' },
+    deriveMessages: () => [{ role: 'user', content: [{ type: 'text', text: 're-arm task' }] }],
+  },
+}
+const reArmExec = { agent: reArmAgent, callId: 'call-rearm', signal: new AbortController().signal }
+await toolCalls.get('advisor_select').execute({ provider: 'mock', model: 'fast', scope: 'session' }, reArmExec)
+await toolCalls.get('advisor_select').execute({ clear: true, scope: 'session' }, reArmExec)
+await toolExec({ agent: reArmAgent, name: 'write' }, async () => ({ isError: false }))
+await turnStopping({ agent: reArmAgent, turn: 1, signal: reArmExec.signal })
+assert.equal(reArmAgent.steered.length, 0, 'a declined task stays silent')
+// The Web UI writes the same preference document directly.
+writeAdvisorPreference({
+  scope: 'session',
+  sessionId: 'session-rearm',
+  hasSelection: true,
+  selection: { provider: 'mock', model: 'fast' },
+})
+await turnStopping({ agent: reArmAgent, turn: 1, signal: reArmExec.signal })
+assert.equal(reArmAgent.steered.length, 1, 're-enabling via the Web UI clears the skip state')
+
+// 28b. FIX-3: skipping the picker while a route is ALREADY configured must keep
+// the task declined — an unchanged route is not a re-enable.
+const skipAgent = {
+  id: 'session-skip',
+  steered: [],
+  steer(msg) { this.steered.push(msg) },
+  session: {
+    header: { id: 'session-skip', cwd: '/tmp/proj' },
+    deriveMessages: () => [{ role: 'user', content: [{ type: 'text', text: 'skip the picker' }] }],
+  },
+}
+const skipExec = { agent: skipAgent, callId: 'call-skip', signal: new AbortController().signal }
+nextQuestionResult = { answers: [{ id: 'advisor-model', selected: [], custom: undefined }] }
+const skipped = await toolCalls.get('advisor_select').execute({}, skipExec)
+assert.match(skipped.message, /skipped choosing/)
+nextQuestionResult = { answers: [{ id: 'advisor-model', selected: ['Reviewer · mock'], custom: undefined }] }
+await toolExec({ agent: skipAgent, name: 'write' }, async () => ({ isError: false }))
+await turnStopping({ agent: skipAgent, turn: 1, signal: skipExec.signal })
+assert.equal(skipAgent.steered.length, 0, 'an unchanged route does not un-decline the task')
+
+// 28c. FIX-3: clear + re-enable the same model with no effectiveFor call in
+// between still counts as a real transition (the clear records `none`).
+const sameRouteAgent = {
+  id: 'session-same-route',
+  steered: [],
+  steer(msg) { this.steered.push(msg) },
+  session: {
+    header: { id: 'session-same-route', cwd: '/tmp/proj' },
+    deriveMessages: () => [{ role: 'user', content: [{ type: 'text', text: 'same route task' }] }],
+  },
+}
+const sameRouteExec = { agent: sameRouteAgent, callId: 'call-sr', signal: new AbortController().signal }
+await toolCalls.get('advisor_select').execute({ provider: 'mock', model: 'fast', scope: 'session' }, sameRouteExec)
+await toolCalls.get('advisor_select').execute({ clear: true, scope: 'session' }, sameRouteExec)
+writeAdvisorPreference({
+  scope: 'session',
+  sessionId: 'session-same-route',
+  hasSelection: true,
+  selection: { provider: 'mock', model: 'fast' },
+})
+await toolExec({ agent: sameRouteAgent, name: 'write' }, async () => ({ isError: false }))
+await turnStopping({ agent: sameRouteAgent, turn: 1, signal: sameRouteExec.signal })
+assert.equal(sameRouteAgent.steered.length, 1, 're-enabling the same route after a clear re-arms the task')
+
+// 29. FIX-3: switching to a healthy route within the same turn clears the
+// failure breaker, so the rest of the turn is not left without an advisor.
+const breakerAgent = {
+  id: 'session-breaker',
+  steered: [],
+  steer(msg) { this.steered.push(msg) },
+  session: {
+    header: { id: 'session-breaker', cwd: '/tmp/proj' },
+    deriveMessages: () => [{ role: 'user', content: [{ type: 'text', text: 'breaker task' }] }],
+  },
+}
+const breakerExec = { agent: breakerAgent, callId: 'call-breaker', signal: new AbortController().signal }
+await toolCalls.get('advisor_select').execute({
+  provider: 'mock',
+  model: 'reviewer',
+  intervention: 'proactive',
+  reviewEverySteps: 99,
+  scope: 'session',
+}, breakerExec)
+let breakerAttempts = 0
+ctx.llm.prepareCall = async () => ({
+  context: { contextWindow: 32000 },
+  stream: async function* () {
+    breakerAttempts += 1
+    yield { type: 'finish', reason: { kind: 'error', failure: { message: 'gateway down' } } }
+  },
+})
+await toolExec({ agent: breakerAgent, name: 'write' }, async () => ({ isError: false }))
+await turnStopping({ agent: breakerAgent, turn: 1, signal: breakerExec.signal })
+await turnStopping({ agent: breakerAgent, turn: 1, signal: breakerExec.signal })
+assert.equal(breakerAttempts, 2)
+await turnStopping({ agent: breakerAgent, turn: 1, signal: breakerExec.signal })
+assert.equal(breakerAttempts, 2, 'the open breaker stops retrying inside one turn')
+installHealthyAdvisor('Recovered route advice.')
+await toolCalls.get('advisor_select').execute({ provider: 'mock', model: 'fast', scope: 'session' }, breakerExec)
+await turnStopping({ agent: breakerAgent, turn: 1, signal: breakerExec.signal })
+assert.equal(breakerAttempts, 2, 'the model switch itself is not a review call')
+assert.equal(breakerAgent.steered.length, 1, 'a switched route gets a fresh attempt in the same turn')
+
+// 30. FIX-5: a review that could not reach the advisor leaves the step counter
+// intact, so the check is retried instead of being silently dropped.
+const retryStepAgent = {
+  id: 'session-retry-step',
+  steered: [],
+  steer(msg) { this.steered.push(msg) },
+  session: {
+    header: { id: 'session-retry-step', cwd: '/tmp/proj' },
+    deriveMessages: () => [{ role: 'user', content: [{ type: 'text', text: 'retry step task' }] }],
+  },
+}
+const retryStepExec = { agent: retryStepAgent, callId: 'call-rs', signal: new AbortController().signal }
+await toolCalls.get('advisor_select').execute({
+  provider: 'mock',
+  model: 'fast',
+  intervention: 'hybrid',
+  reviewEverySteps: 1,
+  scope: 'session',
+}, retryStepExec)
+await toolExec({ agent: retryStepAgent, name: 'write' }, async () => ({ isError: false }))
+let retryStepCalls = 0
+ctx.llm.prepareCall = async () => ({
+  context: { contextWindow: 32000 },
+  stream: async function* () {
+    retryStepCalls += 1
+    yield { type: 'finish', reason: { kind: 'error', failure: { message: 'gateway down' } } }
+  },
+})
+const failedStep = await preStep({ agent: retryStepAgent, step: 1, signal: retryStepExec.signal }, async () => baseDecision)
+assert.equal(retryStepCalls, 1)
+assert.equal(failedStep.messages.length, 0)
+installHealthyAdvisor('Retried periodic advice.')
+const retriedStep = await preStep({ agent: retryStepAgent, step: 2, signal: retryStepExec.signal }, async () => baseDecision)
+assert.equal(retriedStep.messages.length, 1, 'an unavailable review keeps the drift un-reviewed, so it retries')
+assert.match(retriedStep.messages[0].content[0].text, /Retried periodic advice/)
+
+// 31. FIX-5: an interrupted pre-delivery review must not consume the per-turn
+// review budget (maxProactiveEndReviews = 3), which the old code did.
+const interruptedEndAgent = {
+  id: 'session-interrupted-end',
+  steered: [],
+  steer(msg) { this.steered.push(msg) },
+  session: {
+    header: { id: 'session-interrupted-end', cwd: '/tmp/proj' },
+    deriveMessages: () => [{ role: 'user', content: [{ type: 'text', text: 'end review task' }] }],
+  },
+}
+const interruptedEndExec = { agent: interruptedEndAgent, callId: 'call-ie', signal: new AbortController().signal }
+await toolCalls.get('advisor_select').execute({
+  provider: 'mock',
+  model: 'fast',
+  intervention: 'proactive',
+  reviewEverySteps: 99,
+  scope: 'session',
+}, interruptedEndExec)
+await toolExec({ agent: interruptedEndAgent, name: 'write' }, async () => ({ isError: false }))
+ctx.llm.prepareCall = async (config) => ({
+  config,
+  context: { contextWindow: 32000 },
+  stream: async function* (options) {
+    await new Promise((resolve) => {
+      options.signal.addEventListener('abort', resolve, { once: true })
+    })
+  },
+})
+const pendingEndReview = turnStopping({ agent: interruptedEndAgent, turn: 1, signal: interruptedEndExec.signal })
+await new Promise(resolve => setTimeout(resolve, 20))
+inboxHandler({ agent: interruptedEndAgent, message: { role: 'user', source: { kind: 'user' } } })
+await pendingEndReview
+assert.equal(interruptedEndAgent.steered.length, 0, 'an interrupted review produced no verdict')
+installHealthyAdvisor('Real end review advice.')
+for (let index = 0; index < 3; index += 1) {
+  await toolExec({ agent: interruptedEndAgent, name: 'write' }, async () => ({ isError: false }))
+  await turnStopping({ agent: interruptedEndAgent, turn: 1, signal: interruptedEndExec.signal })
+}
+assert.equal(interruptedEndAgent.steered.length, 3, 'the interrupted call did not use up the per-turn budget')
+
+// 32. FIX-5: the usage ledger that `advisor_models` already returned is now
+// rendered for the main model too.
+installHealthyAdvisor('Looks fine.')
+const modelsValue = await toolCalls.get('advisor_models').execute({}, cleanExec)
+assert.match(modelsValue.spend, /advisor so far:/)
+const modelsRendered = toolCalls.get('advisor_models').output.render({}, modelsValue)
+assert.match(modelsRendered[0].text, /advisor so far:/)
+
+// 33. FIX-6: a new file whose name contains spaces/CJK is excerpted, a symlink
+// is never read, and a tracked credential file keeps its path but not its body.
+let hardenedRepo
+try {
+  hardenedRepo = mkdtempSync(join(tmpdir(), 'advisor-hardened-'))
+  execFileSync('git', ['init', '-q'], { cwd: hardenedRepo, stdio: 'ignore' })
+  execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '--allow-empty', '-m', 'init'], { cwd: hardenedRepo, stdio: 'ignore' })
+  writeFileSync(join(hardenedRepo, '.npmrc'), 'registry=https://registry.example/\n')
+  execFileSync('git', ['add', '.npmrc'], { cwd: hardenedRepo, stdio: 'ignore' })
+  execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-m', 'config'], { cwd: hardenedRepo, stdio: 'ignore' })
+  writeFileSync(join(hardenedRepo, '.npmrc'), 'registry=https://registry.example/\n//registry.example/:_authToken=SUPER-SECRET-TOKEN\n')
+  // A credential file under a non-ASCII directory: `core.quotepath=false` must
+  // keep the basename visible to the filter.
+  mkdirSync(join(hardenedRepo, '配置'), { recursive: true })
+  writeFileSync(join(hardenedRepo, '配置', '.env'), 'A=1\n')
+  execFileSync('git', ['add', '配置/.env'], { cwd: hardenedRepo, stdio: 'ignore' })
+  execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-m', 'cjk config'], { cwd: hardenedRepo, stdio: 'ignore' })
+  writeFileSync(join(hardenedRepo, '配置', '.env'), 'A=1\nCJK_TOKEN=CJK-SECRET-TOKEN\n')
+  // A credential file renamed to a harmless-looking name: the old side of the
+  // rename still names the secret, so both sides must be inspected.
+  const baseEnv = Array.from({ length: 10 }, (_, index) => `KEY_${index}=safe\n`).join('')
+  writeFileSync(join(hardenedRepo, '.env'), baseEnv)
+  execFileSync('git', ['add', '.env'], { cwd: hardenedRepo, stdio: 'ignore' })
+  execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-m', 'env'], { cwd: hardenedRepo, stdio: 'ignore' })
+  execFileSync('git', ['mv', '.env', 'notes.txt'], { cwd: hardenedRepo, stdio: 'ignore' })
+  writeFileSync(join(hardenedRepo, 'notes.txt'), baseEnv.replace('KEY_5=safe', 'KEY_5=RENAMED-SECRET'))
+  writeFileSync(join(hardenedRepo, '中文 文件.txt'), 'export const 中文 = 1\n')
+  try {
+    symlinkSync('/etc/hosts', join(hardenedRepo, 'outside-link.txt'))
+  } catch {
+    // Some CI filesystems disallow symlinks; the assertion below is conditional.
+  }
+} catch {
+  hardenedRepo = undefined
+}
+if (hardenedRepo !== undefined) {
+  const hardenedAgent = {
+    id: 'session-hardened',
+    session: {
+      header: { id: 'session-hardened', cwd: hardenedRepo },
+      deriveMessages: () => [{ role: 'user', content: [{ type: 'text', text: 'review the hardened repo' }] }],
+    },
+  }
+  const hardenedExec = { agent: hardenedAgent, callId: 'call-hardened', signal: new AbortController().signal }
+  await toolExec({ agent: hardenedAgent, name: 'write' }, async () => ({ isError: false }))
+  await toolCalls.get('consult_advisor').execute({ question: 'Check the evidence', includeDiff: true }, hardenedExec)
+  assert.match(ctx.lastStreamBody, /--- new file: 中文 文件\.txt/)
+  assert.match(ctx.lastStreamBody, /export const 中文 = 1/)
+  assert.match(ctx.lastStreamBody, /content withheld: the path looks like a credential file/)
+  assert.match(ctx.lastStreamBody, /b\/\.npmrc/)
+  assert.doesNotMatch(ctx.lastStreamBody, /SUPER-SECRET-TOKEN/)
+  assert.match(ctx.lastStreamBody, /配置\/\.env/)
+  assert.doesNotMatch(ctx.lastStreamBody, /CJK-SECRET-TOKEN/, 'a quoted non-ASCII credential path is still filtered')
+  assert.ok((ctx.lastStreamBody.match(/content withheld/g) ?? []).length >= 3, 'both secret files and the rename source are masked')
+  assert.doesNotMatch(ctx.lastStreamBody, /RENAMED-SECRET/, 'a renamed credential file is filtered by its source path')
+  assert.doesNotMatch(ctx.lastStreamBody, /--- new file: outside-link\.txt/)
+}
+
+// 34. FIX-6: when the first changed file alone exceeds the diff budget it is
+// reported as truncated, not as "not shown" (it IS partially shown).
+let bigDiffRepo
+try {
+  bigDiffRepo = mkdtempSync(join(tmpdir(), 'advisor-bigdiff-'))
+  execFileSync('git', ['init', '-q'], { cwd: bigDiffRepo, stdio: 'ignore' })
+  writeFileSync(join(bigDiffRepo, 'big.txt'), `${'a'.repeat(30_000)}\n`)
+  execFileSync('git', ['add', 'big.txt'], { cwd: bigDiffRepo, stdio: 'ignore' })
+  execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-m', 'big'], { cwd: bigDiffRepo, stdio: 'ignore' })
+  writeFileSync(join(bigDiffRepo, 'big.txt'), `${'b'.repeat(30_000)}\n`)
+} catch {
+  bigDiffRepo = undefined
+}
+if (bigDiffRepo !== undefined) {
+  const bigDiffAgent = {
+    id: 'session-bigdiff',
+    session: {
+      header: { id: 'session-bigdiff', cwd: bigDiffRepo },
+      deriveMessages: () => [{ role: 'user', content: [{ type: 'text', text: 'review the big diff' }] }],
+    },
+  }
+  const bigDiffExec = { agent: bigDiffAgent, callId: 'call-bigdiff', signal: new AbortController().signal }
+  await toolExec({ agent: bigDiffAgent, name: 'write' }, async () => ({ isError: false }))
+  await toolCalls.get('consult_advisor').execute({ question: 'Check the big diff', includeDiff: true }, bigDiffExec)
+  assert.match(ctx.lastStreamBody, /first file clipped: a\/big\.txt b\/big\.txt/)
+  assert.doesNotMatch(ctx.lastStreamBody, /not shown: a\/big\.txt/)
+}
+
+// 35. FIX-7: an injected runtime notice is labelled as such, so the advisor
+// does not read the plugin's own reminder as a user requirement.
+const noticeAgent = {
+  id: 'session-notice',
+  session: {
+    header: { id: 'session-notice', cwd: '/tmp/proj' },
+    deriveMessages: () => [
+      { role: 'user', content: [{ type: 'text', text: 'the real user task' }] },
+      {
+        role: 'user',
+        source: { kind: 'plugin:advisor-mode', form: 'notice', summary: 'Reminder' },
+        content: [{ type: 'text', text: 'Before this turn closes: call consult_advisor.' }],
+      },
+    ],
+  },
+}
+installHealthyAdvisor('Noted.')
+await toolCalls.get('consult_advisor').execute({ question: 'Check' }, { agent: noticeAgent, callId: 'call-notice', signal: new AbortController().signal })
+assert.match(ctx.lastStreamBody, /\[runtime notice\]\nBefore this turn closes/)
+assert.equal((ctx.lastStreamBody.match(/\[user\]/g) ?? []).length, 1, 'only the real user message is labelled [user]')
+
+// 36. FIX-2: advisor_select exposes the review rules and can explicitly disable
+// them for the session, which the UI reads back as a disabled marker.
+const rulesToolAgent = {
+  id: 'session-rule-tool',
+  session: {
+    header: { id: 'session-rule-tool' },
+    deriveMessages: () => [{ role: 'user', content: [{ type: 'text', text: 'rule tool task' }] }],
+  },
+}
+const rulesToolExec = { agent: rulesToolAgent, callId: 'call-rules', signal: new AbortController().signal }
+installHealthyAdvisor('Looks fine.')
+const rulesOn = await toolCalls.get('advisor_select').execute({
+  provider: 'mock',
+  model: 'fast',
+  reviewGuidelines: 'Check concurrency safety.',
+  scope: 'session',
+}, rulesToolExec)
+assert.equal(rulesOn.selection.model, 'fast')
+assert.equal(rulesOn.reviewGuidelines, 'Check concurrency safety.')
+let rulesToolDoc = JSON.parse(readFileSync(join(process.env.DSH_HOME, 'advisor-mode.json'), 'utf8'))
+assert.equal(rulesToolDoc.sessions['session-rule-tool'].reviewGuidelines, 'Check concurrency safety.')
+const rulesOff = await toolCalls.get('advisor_select').execute({ reviewGuidelines: '', scope: 'session' }, rulesToolExec)
+assert.equal(rulesOff.reviewGuidelines, '', 'an empty value marks the rules disabled here')
+rulesToolDoc = JSON.parse(readFileSync(join(process.env.DSH_HOME, 'advisor-mode.json'), 'utf8'))
+assert.equal(rulesToolDoc.sessions['session-rule-tool'].reviewGuidelines, '')
+const rulesOffText = toolCalls.get('advisor_select').output.render({}, rulesOff)
+assert.match(rulesOffText[0].text, /review rules disabled here/)
 
 // hostUi mode registers webServer routes even when Host has no `tools` service
 const hostRoutes = new Map()

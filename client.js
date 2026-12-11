@@ -83,6 +83,8 @@ window.__ModuleLoader__.load({
           recentLabel: '近期建议',
           guidelinesLabel: '自定义审阅规则',
           guidelinesActive: '已启用',
+          guidelinesDisabled: '本会话已禁用',
+          guidelinesInherit: '跟随全局规则',
           guidelinesPlaceholder: '每行一条关注规则（如：关注并发安全、向后兼容、不改无关文件）…',
           guidelinesSave: '保存规则',
           spendLabel: '本任务顾问用量',
@@ -154,6 +156,8 @@ window.__ModuleLoader__.load({
           recentLabel: 'Recent advice',
           guidelinesLabel: 'Custom review rules',
           guidelinesActive: 'active',
+          guidelinesDisabled: 'disabled here',
+          guidelinesInherit: 'Use global rules',
           guidelinesPlaceholder: 'One rule per line (e.g. check concurrency safety, keep API backwards compatible)…',
           guidelinesSave: 'Save rules',
           spendLabel: 'Advisor spend (this task)',
@@ -221,6 +225,7 @@ window.__ModuleLoader__.load({
       .dsh-adv-int-input:focus{border-color:var(--dsw-alias-state-business-primary,#2ea8fb)}
       .dsh-adv-guidelines-area{width:100%;box-sizing:border-box;min-height:52px;max-height:100px;margin-top:4px;resize:vertical;border-radius:8px;border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.25));background:var(--dsw-alias-bg-base,transparent);color:inherit;padding:6px 8px;font:inherit;font-size:12px;line-height:17px;outline:none}
       .dsh-adv-guidelines-area:focus{border-color:var(--dsw-alias-state-business-primary,#2ea8fb)}
+      .dsh-adv-guidelines{display:flex;flex-direction:column;gap:4px}
       .dsh-adv-guidelines-foot{display:flex;justify-content:flex-end;margin-top:4px}
 
       .dsh-adv-search-wrap{padding:10px 20px 6px}
@@ -739,6 +744,8 @@ window.__ModuleLoader__.load({
                   intervention: next.intervention,
                   reviewEverySteps: next.reviewEverySteps,
                   reviewGuidelines: next.reviewGuidelines,
+                  reviewGuidelinesDisabled: next.reviewGuidelinesDisabled,
+                  reviewGuidelinesScope: next.reviewGuidelinesScope,
                   mainModel: next.mainModel,
                   mainProvider: next.mainProvider,
                   providers: prev.providers,
@@ -768,6 +775,8 @@ window.__ModuleLoader__.load({
             intervention: res.intervention,
             reviewEverySteps: res.reviewEverySteps,
             reviewGuidelines: res.reviewGuidelines,
+            reviewGuidelinesDisabled: res.reviewGuidelinesDisabled,
+            reviewGuidelinesScope: res.reviewGuidelinesScope,
           })
         }
         emit()
@@ -900,6 +909,8 @@ window.__ModuleLoader__.load({
       const [error, setError] = useState(undefined)
       const [alsoDefault, setAlsoDefault] = useState(false)
       const [intervalDraft, setIntervalDraft] = useState('')
+      const [guidelinesDraft, setGuidelinesDraft] = useState('')
+      const [guidelinesEditing, setGuidelinesEditing] = useState(false)
       const [highlight, setHighlight] = useState(0)
       const [keyboardActive, setKeyboardActive] = useState(false)
       const dialogRef = useRef(null)
@@ -914,6 +925,11 @@ window.__ModuleLoader__.load({
         setQuery('')
         setAlsoDefault(false)
         setIntervalDraft('')
+        // Seed the rules editor from what is saved, so opening the dialog never
+        // shows a stale draft from the previous session.
+        const initial = store.sessionStatus(sessionId)
+        setGuidelinesDraft(initial.reviewGuidelines ?? '')
+        setGuidelinesEditing(false)
         setHighlight(0)
         setKeyboardActive(false)
         void store.load(sessionId, false, true).catch((cause) => {
@@ -993,17 +1009,19 @@ window.__ModuleLoader__.load({
 
       if (!activeOpen) return null
 
-      const applyPatch = async (patch) => {
+      const applyPatch = async (patch, options = {}) => {
         setBusy(true)
         setError(undefined)
         try {
           await store.update(sessionId, {
             ...patch,
             scope,
-            ...(scope === 'session' && alsoDefault ? { alsoSetDefault: true } : {}),
+            ...(scope === 'session' && alsoDefault && options.alsoDefault !== false ? { alsoSetDefault: true } : {}),
           })
+          return true
         } catch (cause) {
           setError(cause instanceof Error ? cause.message : String(cause))
+          return false
         } finally {
           setBusy(false)
         }
@@ -1034,6 +1052,26 @@ window.__ModuleLoader__.load({
         }
         setIntervalDraft('')
         void applyPatch({ reviewEverySteps: steps })
+      }
+
+      const savedGuidelines = state.reviewGuidelines ?? ''
+      const guidelinesValue = guidelinesEditing ? guidelinesDraft : savedGuidelines
+
+      // An empty string means "off" for this scope (session) or "clear" (global)
+      // while `null` explicitly drops the session override and inherits again.
+      const saveGuidelines = async () => {
+        if (!guidelinesEditing) return
+        // Keep the draft editable when the save fails: the user's text must not
+        // silently revert to the saved value while an error is shown.
+        if (await applyPatch({ reviewGuidelines: guidelinesDraft })) setGuidelinesEditing(false)
+      }
+
+      const inheritGuidelines = () => {
+        setGuidelinesEditing(false)
+        setGuidelinesDraft('')
+        // Inheritance is a session-scope action: it must never delete the global
+        // rules the user asked to inherit from.
+        void applyPatch({ reviewGuidelines: null }, { alsoDefault: false })
       }
 
       return ReactDOM.createPortal(
@@ -1172,7 +1210,7 @@ window.__ModuleLoader__.load({
             state.reviews === undefined || state.reviews.reviews === 0
               ? null
               : h('div', { className: 'dsh-adv-spend', key: 'reviews' },
-                  `${copy.statsLabel}: ${state.reviews.reviews} ${copy.statsReviews} · ${state.reviews.concerns} ${copy.statsConcerns} · ${state.reviews.advised} ${copy.statsAdvised}`),
+                  `${copy.statsLabel}: ${state.reviews.reviews} ${copy.statsReviews} · ${state.reviews.noConcerns ?? 0} ${copy.statsConcerns} · ${state.reviews.advised} ${copy.statsAdvised}`),
             state.reviews?.recent?.length > 0
               ? h('details', { className: 'dsh-adv-recent', key: 'recent' }, [
                   h('summary', { key: 's' }, `${copy.recentLabel} (${state.reviews.recent.length})`),
@@ -1180,6 +1218,46 @@ window.__ModuleLoader__.load({
                     h('div', { className: 'dsh-adv-recent-item', key: index }, `[${item.round}] ${item.summary}`)),
                 ])
               : null,
+            h('div', { className: 'dsh-adv-guidelines', key: 'guidelines' }, [
+              h('div', { className: 'dsh-adv-scope', key: 'head' }, [
+                h('span', { key: 'lbl' }, [
+                  h('span', { key: 't' }, copy.guidelinesLabel),
+                  savedGuidelines.length > 0
+                    ? h('span', { className: 'dsh-adv-badge', key: 'on', style: { marginLeft: '6px' } }, copy.guidelinesActive)
+                    : state.reviewGuidelinesDisabled === true
+                      ? h('span', { className: 'dsh-adv-badge', key: 'off', 'data-warn': true, style: { marginLeft: '6px' } }, copy.guidelinesDisabled)
+                      : null,
+                ]),
+                !isBlank && state.reviewGuidelinesScope === 'session'
+                  ? h('button', {
+                      key: 'inherit',
+                      type: 'button',
+                      className: 'dsh-adv-btn dsh-adv-reset',
+                      disabled: busy,
+                      onClick: () => inheritGuidelines(),
+                    }, copy.guidelinesInherit)
+                  : null,
+              ]),
+              h('textarea', {
+                key: 'area',
+                className: 'dsh-adv-guidelines-area',
+                placeholder: copy.guidelinesPlaceholder,
+                value: guidelinesValue,
+                disabled: busy,
+                onChange: (e) => {
+                  setGuidelinesEditing(true)
+                  setGuidelinesDraft(e.target.value)
+                },
+              }),
+              h('div', { className: 'dsh-adv-guidelines-foot', key: 'foot' },
+                h('button', {
+                  key: 'save',
+                  type: 'button',
+                  className: 'dsh-adv-btn',
+                  disabled: busy || !guidelinesEditing,
+                  onClick: () => void saveGuidelines(),
+                }, copy.guidelinesSave)),
+            ]),
           ]),
           h('div', { className: 'dsh-adv-search-wrap', key: 'search' },
             h('input', {

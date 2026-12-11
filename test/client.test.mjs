@@ -28,21 +28,29 @@ globalThis.window = windowStub
 globalThis.document = documentStub
 Object.defineProperty(globalThis, 'navigator', { value: { language: 'zh-CN' }, configurable: true })
 const fetchCalls = []
-globalThis.fetch = async (url) => {
-  fetchCalls.push(String(url))
+globalThis.fetch = async (url, init) => {
+  const urlText = String(url)
+  fetchCalls.push(`${init?.method ?? 'GET'} ${urlText}`)
+  // An active conversation can disable the review rules for itself; a blank
+  // session follows the global rules.
+  const rulesDisabled = urlText.includes('active-adv')
   return {
     ok: true,
     status: 200,
     json: async () => ({
-      active: !String(url).includes('std-1'),
-      isBlank: String(url).includes('blank'),
+      active: !urlText.includes('std-1'),
+      isBlank: urlText.includes('blank'),
       selection: { provider: 'mock', model: 'm4', reasoningEffort: 'high' },
       intervention: 'hybrid',
       reviewEverySteps: 10,
       selectionScope: 'session',
       mainModel: 'm4',
       mainProvider: 'mock',
-      reviews: { reviews: 3, concerns: 2, advised: 1, recent: [{ round: 2, kind: 'final', summary: 'Check the retry path' }] },
+      reviews: { reviews: 3, noConcerns: 2, advised: 1, recent: [{ round: 2, kind: 'final', summary: 'Check the retry path' }] },
+      ...(rulesDisabled
+        ? { reviewGuidelinesDisabled: true, reviewGuidelinesScope: 'session' }
+        : { reviewGuidelines: 'Check concurrency safety.', reviewGuidelinesScope: 'global' }),
+      hasSessionOverride: true,
       usage: { calls: 2, input: 1200, output: 300, cached: 0, thinking: 0, durationMs: 4200, unavailable: 0, truncated: 0 },
       live: { status: 'unavailable', kind: 'final', provider: 'mock', model: 'm4', summary: 'gateway down', updatedAt: Date.now() },
       providers: [{ provider: 'mock', name: 'Mock', models: [{ model: 'm4', name: 'M4', efforts: ['low', 'high'] }] }],
@@ -237,6 +245,20 @@ assert.match(dialogText, /默认/)
 const intervalInput = findNode(dialogPanel, node => node.type === 'input' && node.props?.type === 'number')
 assert.ok(intervalInput, 'a custom review interval input is rendered')
 
+// 5b. FIX-1: the review stats read `noConcerns` (the field the runtime actually
+// writes); a `concerns` typo used to render `undefined` here.
+assert.match(dialogText, /2 无问题/)
+assert.doesNotMatch(dialogText, /undefined/)
+
+// 5c. FIX-2: the dialog renders the review-rules editor and seeds it with the
+// saved rules; the session-scope "follow global" action is present.
+assert.match(dialogText, /自定义审阅规则/)
+assert.match(dialogText, /已启用/)
+const guidelinesArea = findNode(dialogPanel, node => node.type === 'textarea')
+assert.ok(guidelinesArea, 'the review rules editor is rendered')
+assert.equal(guidelinesArea.props.value, 'Check concurrency safety.')
+assert.match(dialogText, /保存规则/)
+
 // 6. A failed automatic review surfaces in the dock and can be dismissed.
 function findNode(node, predicate) {
   if (node === null || node === undefined || typeof node === 'string') return undefined
@@ -280,6 +302,31 @@ assert.ok(
   'the selector needs one full load for display names',
 )
 assert.equal(listSubscribes, 1, 'the session list is watched once, not once per component')
+
+// 7b. An active conversation renders the rules editor with the "disabled here"
+// badge and the session-scope "use global rules" action.
+const activePill = headerTreeActive.children[0].type(headerTreeActive.children[0].props)
+activePill.props.onClick()
+await new Promise(resolve => setTimeout(resolve, 0))
+// The hero host is the primary dialog host (registered first); it renders
+// whichever session the opened pill belongs to.
+const activeDialogTree = heroReg.component({ ...heroReg.opts.inject('blank-adv') })
+const activeDialogHostEl = activeDialogTree.children[1]
+const activeDialogPanel = activeDialogHostEl.type(activeDialogHostEl.props)
+assert.equal(activeDialogPanel.type, 'div')
+const activeDialogText = collectText(activeDialogPanel).join('|')
+assert.match(activeDialogText, /自定义审阅规则/)
+assert.match(activeDialogText, /本会话已禁用/)
+assert.match(activeDialogText, /跟随全局规则/)
+const inheritButton = findNode(activeDialogPanel, node =>
+  node.type === 'button' && node.children?.[0] === '跟随全局规则')
+assert.ok(inheritButton, 'the session can restore the global review rules')
+inheritButton.props.onClick()
+await new Promise(resolve => setTimeout(resolve, 0))
+assert.ok(
+  fetchCalls.some(entry => entry.startsWith('POST /api/advisor-mode/select')),
+  'restoring inheritance posts a session update',
+)
 
 // 8. The copy follows the DSH interface language, not just the browser hint.
 localeActive = 'en-US'

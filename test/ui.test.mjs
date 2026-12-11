@@ -323,13 +323,17 @@ assert.equal(afterWrite.json.intervention, 'proactive', 'a write invalidates the
 // 9. Review history reaches the selector and its live stream.
 setTaskReviews('session-active', {
   reviews: 3,
-  concerns: 2,
+  noConcerns: 2,
   advised: 1,
   recent: [{ round: 2, kind: 'final', summary: 'Check the retry path' }],
 })
 assert.ok(pushChunks.some(chunk => /event: reviews/.test(chunk)), 'review history is pushed')
 const withReviews = await call('/api/advisor-mode/state', request({ url: '/api/advisor-mode/state?sessionId=session-active&providers=0' }))
 assert.equal(withReviews.json.reviews.reviews, 3)
+// The runtime writes `noConcerns`; the old fixture used `concerns`, which let
+// the UI read an undefined field for months. Assert the wire contract itself.
+assert.equal(withReviews.json.reviews.noConcerns, 2)
+assert.equal(withReviews.json.reviews.concerns, undefined)
 assert.equal(withReviews.json.reviews.recent[0].summary, 'Check the retry path')
 
 // 10. A session can fall back to the global default again.
@@ -349,5 +353,60 @@ const savedAfterReset = JSON.parse(readFileSync(join(process.env.DSH_HOME, 'advi
 assert.equal(savedAfterReset.sessions?.['session-active'], undefined)
 const resetState = await call('/api/advisor-mode/state', request({ url: '/api/advisor-mode/state?sessionId=session-active&providers=0' }))
 assert.equal(resetState.json.selectionScope, 'global')
+
+// 11. Review rules: a global default is inherited, an explicit empty value
+// disables them for one session, and `null` restores inheritance.
+const globalRules = await call('/api/advisor-mode/select', request({
+  method: 'POST',
+  body: JSON.stringify({ sessionId: 'session-blank', reviewGuidelines: 'Prefer backward compatibility.' }),
+}))
+assert.equal(globalRules.status, 200)
+assert.equal(globalRules.json.reviewGuidelines, 'Prefer backward compatibility.')
+assert.equal(globalRules.json.reviewGuidelinesDisabled, undefined)
+
+const disabledRules = await call('/api/advisor-mode/select', request({
+  method: 'POST',
+  body: JSON.stringify({ sessionId: 'session-active', reviewGuidelines: '' }),
+}))
+assert.equal(disabledRules.status, 200)
+assert.equal(disabledRules.json.reviewGuidelines, undefined)
+assert.equal(disabledRules.json.reviewGuidelinesDisabled, true, 'an explicit empty value turns the rules off here')
+const disabledState = await call('/api/advisor-mode/state', request({ url: '/api/advisor-mode/state?sessionId=session-active&providers=0' }))
+assert.equal(disabledState.json.reviewGuidelines, undefined)
+assert.equal(disabledState.json.reviewGuidelinesDisabled, true)
+
+const inheritedRules = await call('/api/advisor-mode/select', request({
+  method: 'POST',
+  body: JSON.stringify({ sessionId: 'session-active', reviewGuidelines: null }),
+}))
+assert.equal(inheritedRules.status, 200)
+assert.equal(inheritedRules.json.reviewGuidelines, 'Prefer backward compatibility.')
+assert.equal(inheritedRules.json.reviewGuidelinesDisabled, undefined, 'null drops the session override')
+const rulesDoc = JSON.parse(readFileSync(join(process.env.DSH_HOME, 'advisor-mode.json'), 'utf8'))
+assert.equal(rulesDoc.sessions?.['session-active'], undefined, 'restoring inheritance removes the empty marker')
+assert.equal(rulesDoc.reviewGuidelines, 'Prefer backward compatibility.')
+
+// 12. "Also set as default" must not fight the value being promoted: inheriting
+// keeps the global rules, while promoting an explicit disable clears both.
+const promotedInherit = await call('/api/advisor-mode/select', request({
+  method: 'POST',
+  body: JSON.stringify({ sessionId: 'session-active', reviewGuidelines: null, alsoSetDefault: true }),
+}))
+assert.equal(promotedInherit.status, 200)
+assert.equal(promotedInherit.json.reviewGuidelines, 'Prefer backward compatibility.')
+let promotedDoc = JSON.parse(readFileSync(join(process.env.DSH_HOME, 'advisor-mode.json'), 'utf8'))
+assert.equal(promotedDoc.reviewGuidelines, 'Prefer backward compatibility.', 'inheriting must not delete the global rules')
+
+const promotedOff = await call('/api/advisor-mode/select', request({
+  method: 'POST',
+  body: JSON.stringify({ sessionId: 'session-active', reviewGuidelines: '', alsoSetDefault: true }),
+}))
+assert.equal(promotedOff.status, 200)
+assert.equal(promotedOff.json.reviewGuidelines, undefined)
+assert.equal(promotedOff.json.reviewGuidelinesDisabled, undefined, 'promoting a disable must not leave a session tombstone')
+assert.equal(promotedOff.json.reviewGuidelinesScope, 'none')
+promotedDoc = JSON.parse(readFileSync(join(process.env.DSH_HOME, 'advisor-mode.json'), 'utf8'))
+assert.equal(promotedDoc.reviewGuidelines, undefined)
+assert.equal(promotedDoc.sessions?.['session-active'], undefined)
 
 console.log('advisor-mode UI tests passed')

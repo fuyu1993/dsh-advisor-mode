@@ -302,6 +302,8 @@ export function apply(ctx) {
         intervention: effective.intervention,
         reviewEverySteps: effective.reviewEverySteps,
         ...(effective.reviewGuidelines === undefined ? {} : { reviewGuidelines: effective.reviewGuidelines }),
+        ...(effective.reviewGuidelinesDisabled ? { reviewGuidelinesDisabled: true } : {}),
+        reviewGuidelinesScope: effective.reviewGuidelinesScope,
         ...(mainModel === undefined ? {} : { mainModel }),
         ...(mainProvider === undefined ? {} : { mainProvider }),
         ...(live === undefined ? {} : { live }),
@@ -422,6 +424,8 @@ export function apply(ctx) {
           intervention: effective.intervention,
           reviewEverySteps: effective.reviewEverySteps,
           ...(effective.reviewGuidelines === undefined ? {} : { reviewGuidelines: effective.reviewGuidelines }),
+          ...(effective.reviewGuidelinesDisabled ? { reviewGuidelinesDisabled: true } : {}),
+          reviewGuidelinesScope: effective.reviewGuidelinesScope,
         })
       }
 
@@ -444,10 +448,14 @@ export function apply(ctx) {
         return json(res, 400, { error: 'invalid reviewEverySteps' })
       }
 
-      const reviewGuidelines = body.reviewGuidelines !== undefined
-        ? normalizeReviewGuidelines(body.reviewGuidelines)
-        : undefined
-      if (body.reviewGuidelines !== undefined && reviewGuidelines === undefined) {
+      // `null` restores inheritance (drop the saved value); `''` on a session
+      // scope explicitly disables the rules there instead of inheriting them.
+      const reviewGuidelines = body.reviewGuidelines === null
+        ? null
+        : body.reviewGuidelines !== undefined
+          ? normalizeReviewGuidelines(body.reviewGuidelines)
+          : undefined
+      if (body.reviewGuidelines !== undefined && body.reviewGuidelines !== null && reviewGuidelines === undefined) {
         return json(res, 400, { error: 'invalid reviewGuidelines' })
       }
 
@@ -522,6 +530,8 @@ export function apply(ctx) {
         intervention: effective.intervention,
         reviewEverySteps: effective.reviewEverySteps,
         ...(effective.reviewGuidelines === undefined ? {} : { reviewGuidelines: effective.reviewGuidelines }),
+        ...(effective.reviewGuidelinesDisabled ? { reviewGuidelinesDisabled: true } : {}),
+        reviewGuidelinesScope: effective.reviewGuidelinesScope,
       })
     },
   }), 'advisor-mode: select route')

@@ -90,16 +90,21 @@ function normalizeScopeEntry(raw) {
   const selection = raw.selection === null ? null : normalizeSelection(raw.selection)
   const intervention = normalizeIntervention(raw.intervention)
   const reviewEverySteps = normalizeReviewEverySteps(raw.reviewEverySteps)
-  const reviewGuidelines = normalizeReviewGuidelines(raw.reviewGuidelines)
+  // An empty string is meaningful for a session scope: it says "the user turned
+  // the review rules off for THIS conversation" and must survive a reload, as
+  // opposed to `undefined`, which inherits the global/preset rules.
+  const reviewGuidelines = Object.prototype.hasOwnProperty.call(raw, 'reviewGuidelines')
+    ? normalizeReviewGuidelines(raw.reviewGuidelines)
+    : undefined
   if (selection === undefined && intervention === undefined && reviewEverySteps === undefined
-    && (reviewGuidelines === undefined || reviewGuidelines.length === 0)) {
+    && reviewGuidelines === undefined) {
     return undefined
   }
   return {
     ...(selection === undefined ? {} : { selection }),
     ...(intervention === undefined ? {} : { intervention }),
     ...(reviewEverySteps === undefined ? {} : { reviewEverySteps }),
-    ...(reviewGuidelines === undefined || reviewGuidelines.length === 0 ? {} : { reviewGuidelines }),
+    ...(reviewGuidelines === undefined ? {} : { reviewGuidelines }),
     ...(typeof raw.updatedAt === 'number' ? { updatedAt: raw.updatedAt } : {}),
   }
 }
@@ -212,9 +217,28 @@ export function resolveEffectiveConfig(store, sessionId, defaults = {}) {
     ?? DEFAULT_REVIEW_EVERY_STEPS
 
   const defaultGuidelines = normalizeReviewGuidelines(defaults.reviewGuidelines)
-  const reviewGuidelines = sessionEntry?.reviewGuidelines
-    ?? store.reviewGuidelines
-    ?? (defaultGuidelines !== undefined && defaultGuidelines.length > 0 ? defaultGuidelines : undefined)
+  // Three states, mirroring `selection: null`: absent inherits, a non-empty
+  // string overrides, and an empty string means "disabled in this session".
+  const sessionHasGuidelines = sessionEntry !== undefined
+    && Object.prototype.hasOwnProperty.call(sessionEntry, 'reviewGuidelines')
+  const sessionGuidelines = sessionHasGuidelines ? sessionEntry.reviewGuidelines : undefined
+  let reviewGuidelines
+  let reviewGuidelinesDisabled = false
+  let reviewGuidelinesScope = 'none'
+  if (sessionHasGuidelines) {
+    reviewGuidelinesScope = 'session'
+    if (typeof sessionGuidelines === 'string' && sessionGuidelines.length === 0) {
+      reviewGuidelinesDisabled = true
+    } else {
+      reviewGuidelines = sessionGuidelines
+    }
+  } else if (store.reviewGuidelines !== undefined) {
+    reviewGuidelinesScope = 'global'
+    reviewGuidelines = store.reviewGuidelines
+  } else if (defaultGuidelines !== undefined && defaultGuidelines.length > 0) {
+    reviewGuidelinesScope = 'config'
+    reviewGuidelines = defaultGuidelines
+  }
 
   return {
     selection,
@@ -224,6 +248,8 @@ export function resolveEffectiveConfig(store, sessionId, defaults = {}) {
     intervention,
     reviewEverySteps,
     ...(reviewGuidelines === undefined ? {} : { reviewGuidelines }),
+    ...(reviewGuidelinesDisabled ? { reviewGuidelinesDisabled: true } : {}),
+    reviewGuidelinesScope,
   }
 }
 
@@ -239,31 +265,51 @@ export function writeAdvisorPreference({
   reviewGuidelines,
 }) {
   const store = loadStore()
-  const applyGuidelines = (target, value) => {
+  const applyGuidelines = (target, value, sessionTarget = false) => {
     if (value === undefined) return
-    if (value.length === 0) delete target.reviewGuidelines
-    else target.reviewGuidelines = value
+    // `null` explicitly restores inheritance (drops the saved value); an empty
+    // string only means "off" where an inheritance fallback exists, i.e. a
+    // session entry. On the global document an empty value simply clears it.
+    if (value === null) {
+      delete target.reviewGuidelines
+      return
+    }
+    if (value.length === 0) {
+      if (sessionTarget) target.reviewGuidelines = ''
+      else delete target.reviewGuidelines
+      return
+    }
+    target.reviewGuidelines = value
   }
   const applyPatch = (target) => {
     const next = { ...(target ?? {}) }
     if (hasSelection) next.selection = selection
     if (intervention !== undefined) next.intervention = intervention
     if (reviewEverySteps !== undefined) next.reviewEverySteps = reviewEverySteps
-    applyGuidelines(next, reviewGuidelines)
+    applyGuidelines(next, reviewGuidelines, true)
     next.updatedAt = Date.now()
     return next
   }
 
   if (scope === 'session' && typeof sessionId === 'string' && sessionId.length > 0) {
     const nextEntry = applyPatch(store.sessions[sessionId])
-    if (normalizeScopeEntry(nextEntry) === undefined) delete store.sessions[sessionId]
-    else store.sessions[sessionId] = nextEntry
     if (alsoSetDefault) {
       if (hasSelection) store.selection = selection
       if (intervention !== undefined) store.intervention = intervention
       if (reviewEverySteps !== undefined) store.reviewEverySteps = reviewEverySteps
-      applyGuidelines(store, reviewGuidelines)
+      // Promoting a session setting must not fight the value being promoted:
+      // `null` means "inherit", so the global rules must survive; `''` clears
+      // the global fallback and the session marker together, otherwise the
+      // session would stay disabled even after global rules are added later.
+      if (reviewGuidelines === '') {
+        applyGuidelines(store, '')
+        delete nextEntry.reviewGuidelines
+      } else if (reviewGuidelines !== null) {
+        applyGuidelines(store, reviewGuidelines)
+      }
     }
+    if (normalizeScopeEntry(nextEntry) === undefined) delete store.sessions[sessionId]
+    else store.sessions[sessionId] = nextEntry
   } else {
     if (hasSelection) store.selection = selection
     if (intervention !== undefined) store.intervention = intervention
