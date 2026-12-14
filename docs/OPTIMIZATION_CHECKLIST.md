@@ -1,8 +1,8 @@
 # @fuyu1993/dsh-advisor-mode 优化清单
 
 > 基线版本：`v0.7.0`（`bfeaabc`，历史基线 `v0.5.0` / `161b1de`）  
-> 最近更新：2026-12-11  
-> 进度：**已完成 `P0-1 ~ P0-5`（v0.5.1）、`P1-1 ~ P1-4`（v0.6.0）、`P2-1 ~ P2-4`（v0.7.0）、`FIX-1 ~ FIX-7`（v0.7.1）；待办 `OPT-1 ~ OPT-8`（v0.7.2）、`P3-1 ~ P3-3`、`FEAT-1 ~ FEAT-8`**
+> 最近更新：2026-12-14  
+> 进度：**已完成 `P0-1 ~ P0-5`（v0.5.1）、`P1-1 ~ P1-4`（v0.6.0）、`P2-1 ~ P2-4`（v0.7.0）、`FIX-1 ~ FIX-7`（v0.7.1）、`ADAPT-1 ~ ADAPT-4`（v0.7.2）；待办 `OPT-1 ~ OPT-8`、`P3-1 ~ P3-2`、`FEAT-1 ~ FEAT-8`**
 
 ---
 
@@ -154,7 +154,36 @@
 
 ---
 
-## v0.7.2 · 性能、缓存与交互体验优化
+## v0.7.2 · DSH 0.3.0-rc.1 适配
+
+适配目标：本机 Desktop 运行的 DSH **0.3.0-rc.1**（npm `next` 标签）。逐条对照该版本 `docs/upgrade-guide` 与安装包源码后修改如下。
+
+- [x] **ADAPT-1 preset 工具清单跟随 Standard 漂移**（v0.7.2）
+  - **位置**：[`cordis.patch.yml`](../cordis.patch.yml)
+  - **问题**：`@deepseek-ai/dsh-tool-office` 在 DSH 0.2.3-alpha.2 已改名为 `@deepseek-ai/dsh-tool-document`（工具改为 `document_*`），0.3.0-rc.1 不再提供旧包；Standard 同时新增了 `tool-cordis`（`cordis_inspect`）。旧清单会让 preset 行指向不存在的包。
+  - **方案**：`tool-office` 行改为 `tool-document`，补入 `tool-cordis`，并把 `tool-fs` 的 `applyPatch: false` 去掉——0.2.3-alpha.2 起 `apply_patch` 默认跟随 `edit`，Standard 现在提供该工具，顾问模式要与之保持一致。
+
+- [x] **ADAPT-2 条件工具注册接口已删除**（v0.7.2）
+  - **位置**：[`index.js`](../index.js)
+  - **问题**：`ctx.tools.register(tool, { when })` 与 `ResolvedToolSet` 在 0.2.3-alpha.2 被移除，第二参数被静默忽略，`proactive` 模式与子代理不再真正隐藏 `consult_advisor`。
+  - **方案**：改用 `@deepseek-ai/dsh-tools/pipeline` 的 `AgentToolRegistry`，按 Agent 的介入方式增减工具（`agent/created`、`agent/pre-step`、`advisor_select` 后刷新）；该包在宿主内解析不到时保留普通注册，并由执行期守卫拒绝子代理与 `proactive` 调用，行为在两种宿主上一致。导出 `consultationOffered()` 便于单测。
+
+- [x] **ADAPT-3 新增 `document_*` 工具计入写文件**（v0.7.2）
+  - **位置**：[`index.js`](../index.js) 的 `FILE_MUTATING_TOOLS`
+  - **问题**：`document_render` / `document_convert` / `document_recalculate` 会写输出文件，旧集合只列了从未存在的 `office_write` / `office_edit`，这类调用不会被标记为「有未审阅改动」。
+  - **方案**：补入 `document_*`，并保留 `office_*` 旧名以兼容历史会话。
+
+- [x] **ADAPT-4 声明 DSH 版本并同步客户端依赖写法**（v0.7.2）
+  - **位置**：[`package.json`](../package.json)
+  - **方案**：新增 `engines.dsh: "^0.3.0-rc.1"`（0.2.x 明确拒绝加载）；`dsh.client.inject` 中过期的 `slots` 改为 `@deepseek-ai/dsh-client-ui-slots`（0.2.3-alpha.2 起 ui-slots 为 `immediately` 动态插件包）。
+
+- [x] **P3-3（部分）补齐 `cordis.patch.yml` 漂移检查**（v0.7.2）
+  - **位置**：[`scripts/check-preset.mjs`](../scripts/check-preset.mjs)
+  - **方案**：`npm run check:preset` 对照本机 DSH 的 `standard.patch.yml` 核对行 id 与包名，并逐个 `require.resolve` 校验包存在；Desktop 装在 `app.asar` 内，脚本通过 `DSH_NODE_EXECUTABLE` + `ELECTRON_RUN_AS_NODE=1` 以 asar 感知的运行时执行。GitHub Actions 工作流仍未添加。
+
+---
+
+## 待排期 · 性能、缓存与交互体验优化（OPT-1 ~ OPT-8）
 
 - [ ] **OPT-1 修正「跟随全局默认」按钮显示条件**
   - **位置**：[`client.js`](../client.js#L1079)、[`ui.js`](../ui.js#L300)
@@ -213,11 +242,11 @@
 
 - [ ] **P3-3 补齐 CI 工作流与 `cordis.patch.yml` 漂移检查**
   - **位置**：`.github/workflows/`、[`cordis.patch.yml`](../cordis.patch.yml)
-  - **方案**：新增 push / PR 自动执行 `npm test` 的 GitHub Actions 工作流；补充核对脚本或发版检查项，防止 `cordis.patch.yml` 复制的 Standard 23 条插件清单随上游 DSH 升级而漂移。
+  - **方案**：新增 push / PR 自动执行 `npm test` 与 `npm run check:preset` 的 GitHub Actions 工作流。核对脚本已在 v0.7.2 完成（`scripts/check-preset.mjs`），CI 工作流仍待补。
 
 ---
 
-## v0.8.0+ · 功能新增规划
+## 待排期 · 功能新增规划（FEAT-1 ~ FEAT-8）
 
 - [ ] **FEAT-1 Dock 一键「取消本次咨询」与手动「立即审阅」**
   - 新增 loopback + same-origin 取消端点复用 `interruptActiveCalls(rootId)`（并区分「仅取消顾问」与「用户发送了新消息」），在 `AdvisorLiveDock` 提供取消按钮。

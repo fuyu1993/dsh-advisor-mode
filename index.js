@@ -60,7 +60,11 @@ export const inject = []
 
 /** Tools that always write files: a successful call dirties the workspace. */
 const FILE_MUTATING_TOOLS = new Set([
-  'write', 'edit', 'apply_patch', 'str_replace_editor', 'office_write', 'office_edit',
+  'write', 'edit', 'apply_patch', 'str_replace_editor',
+  // Office tools were renamed to `document_*` in DSH 0.2.3-alpha.2; the legacy
+  // names stay accepted so a resumed older Session still counts as a change.
+  'document_render', 'document_convert', 'document_recalculate',
+  'office_write', 'office_edit', 'office_render', 'office_convert', 'office_recalculate',
 ])
 
 /** Shell tools that may or may not write: judged by the repository fingerprint. */
@@ -251,7 +255,7 @@ When \`consult_advisor\` is available (on-demand mode), treat consulting the adv
 - Before reporting completion: finish writing results and running checks (for web/SVG/chart/visual output, inspect the latest rendered screenshot first), then call \`consult_advisor\` with real commands and outputs in \`evidence\`. Never claim a check you did not run.
 - Whenever the user explicitly asks you to ask the advisor.
 
-In periodic review mode, \`consult_advisor\` is hidden and the runtime invokes the advisor on its own every N weighted steps and before completion. In hybrid mode the tool stays available AND the runtime backstop still runs, so consulting proactively resets the counter instead of double-charging you. Either way, when the runtime is watching, step weight is not uniform: reads cost less, writes cost a full step, and consecutive failing tool calls trigger an early review.
+In periodic review mode the runtime invokes the advisor on its own every N weighted steps and before completion; do not call \`consult_advisor\` there — a call is refused. In hybrid mode the tool stays available AND the runtime backstop still runs, so consulting proactively resets the counter instead of double-charging you. Either way, when the runtime is watching, step weight is not uniform: reads cost less, writes cost a full step, and consecutive failing tool calls trigger an early review.
 
 How to consult well:
 - Ask one concise question in \`question\` (what to check now); the full conversation is already included.
@@ -347,6 +351,21 @@ function isNoConcerns(answer) {
 /** A subagent shares the root task's advisor budget, but not its gates. */
 function isSubagentAgent(agent) {
   return agent?.session?.header?.parentSession !== undefined
+}
+
+/**
+ * Whether one Agent may call `consult_advisor` under an intervention mode.
+ *
+ * DSH 0.2.3-alpha.2 replaced step-time `when` conditions with per-Agent tool
+ * sets, so this predicate decides the membership of the consultation tool:
+ * periodic review leaves only the runtime's own check-ins, and a subagent never
+ * consults because its call would settle the root task's gate.
+ * @param isSubagent - whether the Agent is a child of another Session.
+ * @param intervention - the effective intervention mode for that Agent.
+ * @returns Whether the tool is offered to the Agent.
+ */
+export function consultationOffered(isSubagent, intervention) {
+  return isSubagent !== true && intervention !== 'proactive'
 }
 
 /** Stable identity of the route an advisor call would actually use. */
@@ -1796,6 +1815,10 @@ function applyAdvisorPreset(ctx, config = {}) {
         warning = error instanceof Error ? error.message : String(error)
       }
 
+      // This call may have switched the mode away from (or back to) periodic
+      // review, so the next step's tool set is refreshed from the new value.
+      offerConsultation(exec.agent)
+
       return {
         selection: {
           ...selection,
@@ -1928,7 +1951,7 @@ function applyAdvisorPreset(ctx, config = {}) {
     },
   })
 
-  ctx.tools.register({
+  const consultTool = {
     name: 'consult_advisor',
     description: 'Ask the user-chosen advisor model to review the conversation so far. The advisor sees the full conversation including tool results, but it cannot read files, run commands or change anything; it returns advice only. Use it before a multi-step implementation, when stuck, before changing approach, and before reporting completion. When the workspace has unreviewed changes, the runtime also attaches a bounded read-only git diff so the advisor can check what actually landed on disk. Call advisor_select first if no advisor model is chosen.',
     parameters: objectSchema({
@@ -1976,6 +1999,15 @@ function applyAdvisorPreset(ctx, config = {}) {
     async execute(args, exec) {
       if (exec.agent === undefined) throw new Error('consult_advisor needs a calling agent')
       const effective = effectiveFor(exec.agent)
+      // A Host that can offer the tool per Agent already keeps it out of these
+      // two scopes; the check also covers a step that captured its tools before
+      // the mode changed, and a Host that cannot narrow the tool set at all.
+      if (isSubagentAgent(exec.agent)) {
+        throw new Error('A subagent cannot consult the advisor: the review covers the parent task, and a subagent call would settle the parent gate. Report your findings to the parent agent instead.')
+      }
+      if (effective.intervention === 'proactive') {
+        throw new Error(`The advisor runs in periodic review mode for this task: the runtime reviews every ${effective.reviewEverySteps} weighted steps and before delivery on its own. Do not call consult_advisor; finish the work you are on.`)
+      }
       const selection = effective.activeSelection
       if (selection === undefined) {
         throw new Error('No advisor model is chosen for this task. Tell the user to pick one in the advisor selector (or call advisor_select), then consult_advisor again.')
@@ -2064,13 +2096,68 @@ function applyAdvisorPreset(ctx, config = {}) {
         ...(notes.length === 0 ? {} : { note: notes.join(' · ') }),
       }
     },
-  }, {
-    // Only the pure periodic mode hides the tool; `hybrid` is an on-demand call
-    // with a runtime backstop, so the main model keeps its own way to ask.
-    // A subagent is hidden too: its call would review its own history yet settle
-    // the root task's gate and live status, so it must not consult on its own.
-    when: ({ agent }) => !isSubagentAgent(agent) && effectiveFor(agent).intervention !== 'proactive',
+  }
+
+  // DSH 0.2.3-alpha.2 removed `ctx.tools.register(tool, { when })`: conditional
+  // tools are now the ones a provider adds per Agent. The consultation tool
+  // therefore lives in an AgentToolRegistry that is included once, and each
+  // Agent receives it only while its own intervention mode allows it. Only the
+  // pure periodic mode hides it; `hybrid` keeps the tool with a runtime
+  // backstop, and a subagent never gets it because its call would review its own
+  // history while settling the root task's gate and live status.
+  const consultGate = { registry: undefined }
+
+  function liveAgents() {
+    try {
+      const agents = ctx.get('agents')
+      return agents?.list?.() ?? []
+    } catch {
+      return []
+    }
+  }
+
+  function offerConsultation(agent) {
+    if (agent === undefined || agent === null || consultGate.registry === undefined) return
+    let offered = false
+    try {
+      offered = consultationOffered(isSubagentAgent(agent), effectiveFor(agent).intervention)
+    } catch {
+      return
+    }
+    try {
+      consultGate.registry.set(agent, offered ? ['consult_advisor'] : [])
+    } catch {
+      // An Agent disposed between capture and use simply keeps its last set.
+    }
+  }
+
+  // Register synchronously first so the tool exists from the first step, then
+  // move it into the per-Agent registry once its class arrives. A Host without
+  // `@deepseek-ai/dsh-tools/pipeline` keeps the plain registration, where the
+  // execute guard above still enforces both scopes.
+  const disposePlainConsultation = ctx.tools.register(consultTool)
+  import('@deepseek-ai/dsh-tools/pipeline').then(({ AgentToolRegistry }) => {
+    // A conflict here leaves the plain registration below in place, so the
+    // execute guard stays the only gate: never trade a working tool for a
+    // scheme this Host cannot complete.
+    const registry = new AgentToolRegistry()
+    registry.register(consultTool)
+    disposePlainConsultation()
+    try {
+      ctx.tools.include(registry)
+    } catch {
+      ctx.tools.register(consultTool)
+      return
+    }
+    consultGate.registry = registry
+    for (const agent of liveAgents()) offerConsultation(agent)
+  }).catch(() => {
+    // No per-Agent registry in this Host: the execute guard alone decides.
   })
+
+  ctx.effect(() => ctx.on('agent/created', ({ agent }) => {
+    offerConsultation(agent)
+  }), 'advisor-mode.consult-gate')
 
   // ---------------------------------------------------------------------------
   // Lifecycle: change tracking, proactive periodic review, and finish checks
@@ -2153,6 +2240,9 @@ function applyAdvisorPreset(ctx, config = {}) {
   }), 'advisor-mode.change-tracker')
 
   ctx.effect(() => ctx.on('agent/pre-step', async (payload, next) => {
+    // The mode lives in preferences the UI can change at any time, so every
+    // proposed step re-derives this Agent's consultation tool set.
+    offerConsultation(payload?.agent)
     const decision = await next()
     if (!decision || decision.kind !== 'enter') return decision
     const agent = payload?.agent

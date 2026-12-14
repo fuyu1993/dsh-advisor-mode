@@ -1,6 +1,6 @@
 {
   "name": "@fuyu1993/dsh-advisor-mode",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "type": "module",
   "description": "DSH agent mode with Standard's complete toolset plus a separate, user-chosen advisor model. On-demand, periodic, or hybrid review; weighted step counter with failure acceleration; repository-backed pre-delivery review; per-task usage ledger.",
   "license": "MIT",
@@ -16,7 +16,11 @@
   ],
   "main": "./index.js",
   "scripts": {
-    "test": "node test/advisor.test.mjs && node test/ui.test.mjs && node test/client.test.mjs"
+    "test": "node test/advisor.test.mjs && node test/ui.test.mjs && node test/client.test.mjs",
+    "check:preset": "ELECTRON_RUN_AS_NODE=1 \"${DSH_NODE_EXECUTABLE:-node}\" scripts/check-preset.mjs"
+  },
+  "engines": {
+    "dsh": "^0.3.0-rc.1"
   },
   "exports": {
     ".": "./index.js",
@@ -48,7 +52,7 @@
       "platform": "web",
       "immediately": true,
       "inject": [
-        "slots",
+        "@deepseek-ai/dsh-client-ui-slots",
         "@deepseek-ai/dsh-client-ui-conversation"
       ]
     }

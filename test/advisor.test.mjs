@@ -6,7 +6,7 @@ import { join } from 'node:path'
 
 process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'advisor-mode-test-'))
 
-const { apply, inject: rootInject } = await import('../index.js')
+const { apply, consultationOffered, inject: rootInject } = await import('../index.js')
 const { getLiveStatus, getTaskReviews, getTaskUsage, writeAdvisorPreference } = await import('../state.js')
 
 assert.deepEqual(rootInject, [])
@@ -130,9 +130,9 @@ const agent = {
 
 const exec = { agent, callId: 'call-9', signal: new AbortController().signal }
 
-// 1. All three tools registered; consult_advisor is visible in on_demand mode
+// 1. All three tools registered; consult_advisor is offered in on_demand mode
 assert.deepEqual([...toolCalls.keys()].sort(), ['advisor_models', 'advisor_select', 'consult_advisor'])
-assert.equal(toolOptions.get('consult_advisor').when({ agent }), true)
+assert.equal(consultationOffered(false, 'on_demand'), true)
 
 // 2. Models listing survives broken adapter and reports efforts + supportsImages
 const listed = await toolCalls.get('advisor_models').execute({}, exec)
@@ -208,7 +208,7 @@ assert.match(ctx.lastStreamBody, /Run `npm test`/)
 
 // 10. Proactive periodic review mode: hides consult_advisor, silent on NO_CONCERNS, injects notice on concerns
 await toolCalls.get('advisor_select').execute({ intervention: 'proactive', reviewEverySteps: 2, scope: 'session' }, exec)
-assert.equal(toolOptions.get('consult_advisor').when({ agent }), false)
+assert.equal(consultationOffered(false, 'proactive'), false)
 
 const preStep = handlers.get('agent/pre-step')[0]
 const turnStopping = handlers.get('agent/turn-stopping')[0]
@@ -266,7 +266,7 @@ assert.equal(agent.steered.length, steeredTurn1 + 1)
 
 // 10b. Hybrid mode keeps consult_advisor AND the runtime backstop.
 await toolCalls.get('advisor_select').execute({ intervention: 'hybrid', reviewEverySteps: 2, scope: 'session' }, exec)
-assert.equal(toolOptions.get('consult_advisor').when({ agent }), true)
+assert.equal(consultationOffered(false, 'hybrid'), true)
 await toolExec({ agent, name: 'read' }, async () => ({ isError: false }))
 await toolExec({ agent, name: 'write' }, async () => ({ isError: false }))
 nextAdvisorText = 'Hybrid backstop fired.'
@@ -833,8 +833,8 @@ const subAgent = {
     deriveMessages: () => [{ role: 'user', content: [{ type: 'text', text: 'subtask' }] }],
   },
 }
-assert.equal(toolOptions.get('consult_advisor').when({ agent: subAgent }), false)
-assert.equal(toolOptions.get('consult_advisor').when({ agent }), true)
+assert.equal(consultationOffered(true, 'hybrid'), false)
+assert.equal(consultationOffered(false, 'hybrid'), true)
 
 // 28. FIX-3: a skipped/disabled advisor is re-armed by a real route change,
 // including one made through the Host UI (the preference file) mid-task.
