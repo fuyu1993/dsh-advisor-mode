@@ -55,6 +55,8 @@ window.__ModuleLoader__.load({
           close: '关闭',
           effortLabel: '推理强度',
           effortDefault: '默认',
+          durationMinutes: n => `${n} 分钟`,
+          durationSeconds: n => `${n} 秒`,
           visionBadge: '视觉',
           largeCtxBadge: '大窗口·高用量',
           proactiveTag: '定期',
@@ -66,7 +68,7 @@ window.__ModuleLoader__.load({
           periodicWaiting: '顾问定期巡检中',
           finalWaiting: '顾问交付复核中',
           waitedPrefix: '已等待',
-          interruptHint: '单次最长 5 分钟，发送消息或点击停止可打断',
+          interruptHint: duration => `单次最长 ${duration}，发送消息或点击停止可打断`,
           noConcerns: '顾问定期巡检：没有发现问题',
           unavailableHint: '顾问暂不可用',
           progressSuffix: '字',
@@ -128,6 +130,8 @@ window.__ModuleLoader__.load({
           close: 'Close',
           effortLabel: 'Effort',
           effortDefault: 'default',
+          durationMinutes: n => `${n} min`,
+          durationSeconds: n => `${n}s`,
           visionBadge: 'Vision',
           largeCtxBadge: 'Large ctx·higher cost',
           proactiveTag: 'Periodic',
@@ -139,7 +143,7 @@ window.__ModuleLoader__.load({
           periodicWaiting: 'Advisor periodic check',
           finalWaiting: 'Advisor pre-delivery review',
           waitedPrefix: 'waiting',
-          interruptHint: 'up to 5 min; send a message or stop to interrupt',
+          interruptHint: duration => `up to ${duration}; send a message or stop to interrupt`,
           noConcerns: 'Advisor periodic check: no concerns found',
           unavailableHint: 'Advisor unavailable',
           progressSuffix: ' chars',
@@ -250,7 +254,7 @@ window.__ModuleLoader__.load({
       .dsh-adv-row-name{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       .dsh-adv-row[aria-current=true] .dsh-adv-row-name{font-weight:600}
       .dsh-adv-badge{font-size:10px;padding:1px 5px;border-radius:5px;border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.25));color:var(--dsw-alias-label-secondary,#666);flex:none}
-      .dsh-adv-badge[data-warn=true]{border-color:color-mix(in srgb,#d97706 45%,transparent);color:#b45309}
+      .dsh-adv-badge[data-warn=true]{border-color:color-mix(in srgb,var(--dsw-alias-state-warning-primary,#b45309) 45%,transparent);color:var(--dsw-alias-state-warning-primary,#b45309)}
       .dsh-adv-tool{margin:2px 0;border-radius:10px;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.18));background:var(--dsw-alias-bg-module-platform,transparent);font-size:12px;line-height:18px}
       .dsh-adv-tool-head{display:flex;align-items:center;gap:8px;width:100%;border:0;background:transparent;color:inherit;text-align:left;padding:7px 11px;font:inherit;cursor:pointer;border-radius:10px}
       .dsh-adv-tool-head:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.08))}
@@ -332,6 +336,8 @@ window.__ModuleLoader__.load({
     function formatLiveProgress(live) {
       if (live === undefined || live === null) return undefined
       if (live.phase === 'thinking') {
+        // The phase name alone is progress: a reasoning model can think for a
+        // long time before its first character of visible output.
         return typeof live.reasoning === 'number' && live.reasoning > 0
           ? `${copy.thinking} ${live.reasoning}${copy.progressSuffix}`
           : copy.thinking
@@ -341,6 +347,18 @@ window.__ModuleLoader__.load({
         return `${prefix}${live.progress}${copy.progressSuffix}`
       }
       return undefined
+    }
+
+    /** The configured single-call timeout, rendered for the "up to N" hint. */
+    function formatTimeout(seconds) {
+      const total = typeof seconds === 'number' && Number.isFinite(seconds) && seconds > 0
+        ? Math.round(seconds)
+        : 300
+      // Whole minutes read better; an unusual configured value stays in seconds
+      // instead of being rounded into a promise the runtime does not keep.
+      return total >= 60 && total % 60 === 0
+        ? copy.durationMinutes(total / 60)
+        : copy.durationSeconds(total)
     }
 
     async function fetchState(sessionId, refresh = false, withProviders = true) {
@@ -379,7 +397,9 @@ window.__ModuleLoader__.load({
       let dialogOpen = false
       let dialogReturnFocus = null
       let styleInjected = false
-      let dismissedNoConcernsAt = 0
+      // Dismissal is per session: two conversations can run side by side, and
+      // closing one banner must not hide the other's.
+      const dismissedNoConcernsAt = new Map()
       const dialogHosts = []
 
       function emit() {
@@ -802,9 +822,19 @@ window.__ModuleLoader__.load({
         }
       }
 
-      function dismissNoConcerns(updatedAt) {
-        dismissedNoConcernsAt = updatedAt ?? Date.now()
+      function dismissNoConcerns(sessionId, updatedAt) {
+        const key = sessionId ?? '__global__'
+        dismissedNoConcernsAt.set(key, updatedAt ?? Date.now())
+        while (dismissedNoConcernsAt.size > 200) {
+          const oldest = dismissedNoConcernsAt.keys().next().value
+          if (oldest === undefined) break
+          dismissedNoConcernsAt.delete(oldest)
+        }
         emit()
+      }
+
+      function getDismissedAt(sessionId) {
+        return dismissedNoConcernsAt.get(sessionId ?? '__global__') ?? 0
       }
 
       return {
@@ -834,7 +864,7 @@ window.__ModuleLoader__.load({
         openDialog,
         closeDialog,
         getDialog: () => ({ open: dialogOpen, sessionId: dialogSessionId }),
-        getDismissedAt: () => dismissedNoConcernsAt,
+        getDismissedAt,
         dismissNoConcerns,
         ensureStyle,
         emit,
@@ -915,6 +945,7 @@ window.__ModuleLoader__.load({
       const [keyboardActive, setKeyboardActive] = useState(false)
       const dialogRef = useRef(null)
       const searchRef = useRef(null)
+      const listRef = useRef(null)
 
       const isPrimary = store.isPrimaryDialogHost(hostId)
       const activeOpen = open && isPrimary
@@ -1006,6 +1037,18 @@ window.__ModuleLoader__.load({
       // Flattened model rows back the search box's arrow-key navigation.
       const flatModels = filteredProviders.flatMap(provider =>
         (provider.models ?? []).map(model => ({ provider: provider.provider, model })))
+
+      // Arrow-key navigation must keep the highlighted row visible: a long
+      // provider list otherwise moves the selection off screen and Enter picks
+      // a model the user cannot see.
+      useEffect(() => {
+        if (!keyboardActive) return
+        const root = listRef.current
+        if (root === null || root === undefined || typeof root.querySelector !== 'function') return
+        const row = root.querySelector(`[data-adv-index="${highlight}"]`)
+        if (row === null || row === undefined || typeof row.scrollIntoView !== 'function') return
+        row.scrollIntoView({ block: 'nearest' })
+      }, [highlight, keyboardActive])
 
       if (!activeOpen) return null
 
@@ -1114,7 +1157,7 @@ window.__ModuleLoader__.load({
                 }),
                 h('span', { key: 'txt' }, copy.alsoDefault),
               ]) : null,
-              !isBlank && state.selectionScope === 'session'
+              !isBlank && state.hasSessionOverride === true
                 ? h('button', {
                     key: 'reset',
                     type: 'button',
@@ -1289,7 +1332,7 @@ window.__ModuleLoader__.load({
             }),
           ),
           error === undefined ? null : h('div', { className: 'dsh-adv-error', key: 'err' }, `${copy.error}: ${error}`),
-          h('div', { className: 'dsh-adv-list', key: 'list' }, [
+          h('div', { className: 'dsh-adv-list', key: 'list', ref: listRef }, [
             h('button', {
               key: '__none__',
               type: 'button',
@@ -1304,7 +1347,7 @@ window.__ModuleLoader__.load({
               ]),
               current === null ? h('span', { className: 'dsh-adv-check', key: 'c' }, '✓') : null,
             ]),
-            !state.ready
+            !state.ready || state.providers === undefined
               ? h('div', { className: 'dsh-adv-status', key: 'loading' }, copy.loading)
               : providers.length === 0
                 ? h('div', { className: 'dsh-adv-status', key: 'empty' }, copy.empty)
@@ -1328,6 +1371,7 @@ window.__ModuleLoader__.load({
                             className: 'dsh-adv-row',
                             'aria-current': selected,
                             'data-active': keyboardActive && flatIndex === highlight,
+                            'data-adv-index': flatIndex >= 0 ? flatIndex : undefined,
                             disabled: busy,
                             onClick: () => void pickModel(provider.provider, model),
                           }, [
@@ -1519,13 +1563,12 @@ window.__ModuleLoader__.load({
             ? copy.finalWaiting
             : copy.waiting
         let line = `${head} (${live.model})`
-        if (live.phase === 'thinking' && typeof live.reasoning === 'number' && live.reasoning > 0) {
-          line += ` · ${copy.thinking} · ${live.reasoning}${copy.progressSuffix}`
-        } else if (typeof live.progress === 'number' && live.progress > 0) {
-          line += ` · ${copy.writing} · ${live.progress}${copy.progressSuffix}`
-        }
+        // One formatter for the dock and the in-flight card, so the two can
+        // never describe the same call differently.
+        const progressLine = formatLiveProgress(live)
+        if (progressLine !== undefined) line += ` · ${progressLine}`
         if (secs >= 15) line += ` · ${copy.waitedPrefix} ${secs}s`
-        if (secs >= 35) line += ` · ${copy.interruptHint}`
+        if (secs >= 35) line += ` · ${copy.interruptHint(formatTimeout(state.timeoutSeconds))}`
         return h('div', { className: 'dsh-adv-dock', role: 'status' }, [
           h('span', { className: 'dsh-adv-dot', key: 'd', 'aria-hidden': true }),
           h('span', { className: 'dsh-adv-dock-text', key: 't' }, line),
@@ -1535,7 +1578,7 @@ window.__ModuleLoader__.load({
       // A failed automatic review used to be completely invisible: the advisor
       // was simply absent from a turn. Surface it briefly instead.
       if (live.status === 'unavailable' && typeof live.updatedAt === 'number'
-        && live.updatedAt > store.getDismissedAt()
+        && live.updatedAt > store.getDismissedAt(sessionId)
         && Date.now() - live.updatedAt < 20_000) {
         const detail = typeof live.summary === 'string' && live.summary.length > 0 ? `: ${live.summary}` : ''
         return h('div', { className: 'dsh-adv-dock', role: 'status', 'data-state': 'unavailable' }, [
@@ -1546,12 +1589,12 @@ window.__ModuleLoader__.load({
             type: 'button',
             className: 'dsh-adv-dock-close',
             'aria-label': copy.close,
-            onClick: () => store.dismissNoConcerns(live.updatedAt),
+            onClick: () => store.dismissNoConcerns(sessionId, live.updatedAt),
           }, '×'),
         ])
       }
 
-      const dismissedAt = store.getDismissedAt()
+      const dismissedAt = store.getDismissedAt(sessionId)
       if (live.status === 'no_concerns' && typeof live.updatedAt === 'number'
         && live.updatedAt > dismissedAt && Date.now() - live.updatedAt < 15_000) {
         const stepPart = live.step !== undefined ? ` (${copy.stepPrefix}${live.step}${copy.stepSuffix})` : ''
@@ -1563,7 +1606,7 @@ window.__ModuleLoader__.load({
             type: 'button',
             className: 'dsh-adv-dock-close',
             'aria-label': copy.close,
-            onClick: () => store.dismissNoConcerns(live.updatedAt),
+            onClick: () => store.dismissNoConcerns(sessionId, live.updatedAt),
           }, '×'),
         ])
       }
@@ -1613,13 +1656,10 @@ window.__ModuleLoader__.load({
           : startedAtRef.current
         const secs = Math.max(0, Math.floor((now - startedAt) / 1000))
         const parts = [modelName, question].filter(Boolean)
-        if (state?.live?.phase === 'thinking' && typeof state.live.reasoning === 'number' && state.live.reasoning > 0) {
-          parts.push(`${copy.thinking} · ${state.live.reasoning}${copy.progressSuffix}`)
-        } else if (typeof state?.live?.progress === 'number' && state.live.progress > 0) {
-          parts.push(`${copy.writing} · ${state.live.progress}${copy.progressSuffix}`)
-        }
+        const progressLine = formatLiveProgress(state?.live)
+        if (progressLine !== undefined) parts.push(progressLine)
         if (secs >= 15) parts.push(`${copy.waitedPrefix} ${secs}s`)
-        if (secs >= 35) parts.push(copy.interruptHint)
+        if (secs >= 35) parts.push(copy.interruptHint(formatTimeout(state?.timeoutSeconds)))
         return h('div', { className: 'dsh-adv-tool' },
           h('div', { className: 'dsh-adv-tool-head' }, [
             h('span', { className: 'dsh-adv-dot', key: 'd', 'aria-hidden': true }),
@@ -1683,28 +1723,27 @@ window.__ModuleLoader__.load({
         // Timers, streams and the session-list subscription all live on the
         // store now, so one cleanup owns them.
         ctx.effect(() => () => store.dispose(), 'advisor-mode: store')
-        // Follow the DSH interface language; the browser hint is only the
-        // provisional default until the locale service is available.
-        try {
-          const locale = ctx.get?.('locale')
-          if (locale?.getLocale) {
-            const syncLocale = () => {
-              const active = locale.getLocale()?.active ?? ''
-              copy = /^zh/i.test(active) ? copies.zh : copies.en
-              store.emit()
-            }
-            syncLocale()
-            ctx.effect(() => locale.subscribe(syncLocale), 'advisor-mode: locale')
-          }
-        } catch {}
+        // The store already adopted the DSH interface language and subscribed to
+        // it when it was created; a second subscription here only duplicated the
+        // re-render and could leave a listener behind.
 
-        // Listen for preset changes directly so hero & model menu react at once.
+        // Listen for preset and main-model changes directly so the hero, the
+        // model menu and the "same model" hint react at once. Neither change
+        // needs the model directory: the lite payload already carries them.
         try {
           const remote = ctx.get?.('remote')
           if (remote?.$on) {
-            ctx.effect(() => remote.$on('agent-preset/selected', (sessionId) => {
-              void store.load(sessionId, false).catch(() => {})
-            }), 'advisor-mode: preset listener')
+            const refresh = (...args) => {
+              const sessionId = args.find(value => typeof value === 'string' && value.length > 0)
+              if (sessionId === undefined) return
+              void store.load(sessionId, false, false).catch(() => {})
+            }
+            ctx.effect(() => remote.$on('agent-preset/selected', refresh), 'advisor-mode: preset listener')
+            // A main-model switch decides whether the advisor still offers a
+            // second opinion. DSH 0.3 does not forward `model/selection` to the
+            // browser, so the Host half pushes a stream event for it; this
+            // listener is the direct path for a Host that starts forwarding it.
+            ctx.effect(() => remote.$on('model/selection', refresh), 'advisor-mode: model listener')
           }
         } catch {}
 

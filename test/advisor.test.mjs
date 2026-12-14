@@ -6,8 +6,8 @@ import { join } from 'node:path'
 
 process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'advisor-mode-test-'))
 
-const { apply, consultationOffered, inject: rootInject } = await import('../index.js')
-const { getLiveStatus, getTaskReviews, getTaskUsage, writeAdvisorPreference } = await import('../state.js')
+const { apply, consultationOffered, inject: rootInject, redactSecrets } = await import('../index.js')
+const { getLiveStatus, getTaskReviews, getTaskUsage, subscribeSessionEvents, writeAdvisorPreference } = await import('../state.js')
 
 assert.deepEqual(rootInject, [])
 
@@ -1166,6 +1166,295 @@ rulesToolDoc = JSON.parse(readFileSync(join(process.env.DSH_HOME, 'advisor-mode.
 assert.equal(rulesToolDoc.sessions['session-rule-tool'].reviewGuidelines, '')
 const rulesOffText = toolCalls.get('advisor_select').output.render({}, rulesOff)
 assert.match(rulesOffText[0].text, /review rules disabled here/)
+
+// 37. NEXT-19: credentials anywhere in what the advisor receives — a tool
+// result, a diff, an ordinary config file — are redacted before they leave the
+// Host. The filename filter alone never covered this.
+ctx.llm.resolveModelInfo = async (provider, model) => ({
+  provider,
+  id: model,
+  name: model,
+  context: { contextWindow: 32000 },
+  inputModalities: ['text'],
+  reasoning: { efforts: [{ id: 'low' }], defaultEffort: 'low' },
+})
+const redactAgent = {
+  id: 'session-redact',
+  session: {
+    header: { id: 'session-redact', cwd: '/tmp/proj' },
+    deriveMessages: () => [
+      { role: 'user', content: [{ type: 'text', text: 'review the deployment configuration' }] },
+      {
+        role: 'tool',
+        source: { kind: 'tool', callId: 'redact-1' },
+        content: [{
+          type: 'text',
+          text: [
+            'AWS_ACCESS_KEY_ID=AKIAABCDEFGHIJKLMNOP',
+            'OPENAI_API_KEY=sk-abcdefghijklmnopqrstuvwxyz012345',
+            'GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789',
+            'Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123',
+            'DB_PASSWORD=supersecretvalue',
+            'registry_url=https://user:hunter2@registry.example.com/simple',
+            '{"password": "supersecretvalue"}',
+            '{"api_key": "my_custom_secret_key_123"}',
+            '{"client_secret": "abcdef1234567890"}',
+            '-----BEGIN RSA PRIVATE KEY-----',
+            'MIIEowIBAAKCAQEAsecretbody',
+            '-----END RSA PRIVATE KEY-----',
+          ].join('\n'),
+        }],
+      },
+    ],
+  },
+}
+const redactExec = { agent: redactAgent, callId: 'call-redact', signal: new AbortController().signal }
+await toolCalls.get('advisor_select').execute({ provider: 'mock', model: 'fast', scope: 'session' }, redactExec)
+installHealthyAdvisor('Looks fine.')
+await toolCalls.get('consult_advisor').execute({ question: 'Check the config' }, redactExec)
+for (const secret of [
+  'AKIAABCDEFGHIJKLMNOP',
+  'sk-abcdefghijklmnop',
+  'ghp_abcdefghij',
+  'abcdefghijklmnopqrstuvwxyz0123',
+  'supersecretvalue',
+  'hunter2',
+  'MIIEowIBAAKCAQEAsecretbody',
+]) {
+  assert.doesNotMatch(ctx.lastStreamBody, new RegExp(secret.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), `leaked ${secret}`)
+}
+assert.match(ctx.lastStreamBody, /\[REDACTED:aws-access-key-id\]/)
+assert.match(ctx.lastStreamBody, /\[REDACTED:github-token\]/)
+assert.match(ctx.lastStreamBody, /\[REDACTED:private-key\]/)
+assert.match(ctx.lastStreamBody, /\[REDACTED:credentials\]@registry\.example\.com/)
+assert.match(ctx.lastStreamBody, /DB_PASSWORD=\[REDACTED:secret\]/)
+// Ordinary prose is untouched: redaction must not mangle a normal transcript.
+installHealthyAdvisor('Looks fine.')
+await toolCalls.get('consult_advisor').execute({ question: 'Check the retry path' }, redactExec)
+assert.match(ctx.lastStreamBody, /review the deployment configuration/)
+// JSON-shaped credentials are quoted keys, not bare `key=value` pairs.
+assert.doesNotMatch(ctx.lastStreamBody, /"my_custom_secret_key_123"/)
+assert.doesNotMatch(ctx.lastStreamBody, /"abcdef1234567890"/)
+assert.equal((ctx.lastStreamBody.match(/\[REDACTED:secret\]/g) ?? []).length >= 3, true)
+
+// 37b. NEXT-19 precision: the redaction rule has to leave ordinary source and
+// diffs byte-identical while still catching the shapes above. These lines are
+// taken from this repository's own sources.
+const untouchedSource = [
+  'const tokens = splitQuotedTokens(header.replace(/^diff --git /, \'\'))',
+  'const SECRET_FILE_RE = /(?:^|\\/)(?:\\.env)$/i',
+  'inputTokens = usage.inputTokens',
+  'tokenBudget = 128000',
+  'const maxTokens = 100000',
+  'const key = "session-1234"',
+  'const passwordHash = "abcdef"',
+  'maxTokens: 16384,',
+  'tokens.length > 0',
+  'the token budget is a review setting',
+  'const token = getToken(req)',
+  'const accessToken = splitQuotedTokens(header)',
+  'x = foo(bar)',
+]
+for (const line of untouchedSource) {
+  assert.equal(redactSecrets(line), line, `ordinary source must survive: ${line}`)
+}
+const crossChecking = [
+  ['DB_PASSWORD=supersecretvalue', 'DB_PASSWORD=[REDACTED:secret]'],
+  ['{\"password\": \"supersecretvalue\"}', '{"password": "[REDACTED:secret]"}'],
+  ['{\"api_key\": \"my_custom_secret_key_123\"}', '{"api_key": "[REDACTED:secret]"}'],
+  ['apiKey: abcdefghijklmnop1234', 'apiKey: [REDACTED:secret]'],
+  // Hyphenated header / YAML keys are credentials too.
+  ['X-Api-Key: abcdefghijklmnop1234', 'X-Api-Key: [REDACTED:secret]'],
+  ['api-key: abcdefghijklmnop1234', 'api-key: [REDACTED:secret]'],
+]
+for (const [input, expected] of crossChecking) {
+  assert.equal(redactSecrets(input), expected, `credential must be redacted: ${input}`)
+}
+// A PEM block cut before its footer by a clip budget must not leak its body.
+const truncatedKey = ['-----BEGIN RSA PRIVATE KEY-----', 'MIIEowIBAAKCAQEAsecretbody', 'morebase64=='].join('\n')
+assert.equal(redactSecrets(truncatedKey).includes('MIIEowIBAAKCAQEAsecretbody'), false)
+assert.match(redactSecrets(truncatedKey), /\[REDACTED:private-key\]/)
+// Redaction must stay linear: an adversarial 64 KB run of `a-` used to cost
+// seconds of Host event loop in the generic key=value rule.
+const hostile = `${'a-'.repeat(32_000)}token`
+const startedRedaction = Date.now()
+assert.equal(redactSecrets(hostile), hostile, 'a hostile run of non-secrets must survive')
+assert.ok(Date.now() - startedRedaction < 1_000, `redaction of 64 KB took ${Date.now() - startedRedaction}ms`)
+
+// 38. OPT-8: a trim releases headroom under the budget instead of landing on
+// it, so the next review does not fold yet another tool result.
+ctx.llm.resolveModelInfo = async (provider, model) => ({
+  provider, id: model, name: model, context: { contextWindow: 4000 }, reasoning: { efforts: [] },
+})
+const trimAgent = {
+  id: 'session-trim',
+  session: {
+    header: { id: 'session-trim', cwd: '/tmp/proj' },
+    deriveMessages: () => [
+      { role: 'user', content: [{ type: 'text', text: 'the trim task' }] },
+      ...Array.from({ length: 60 }, (_, index) => ({
+        role: 'tool',
+        source: { kind: 'tool', callId: `trim-${index}` },
+        content: [{ type: 'text', text: `${`${index}:`.padEnd(1200, 'q')}\ntail line ${index}` }],
+      })),
+    ],
+  },
+}
+const trimExec = { agent: trimAgent, callId: 'call-trim', signal: new AbortController().signal }
+await toolCalls.get('advisor_select').execute({
+  provider: 'mock',
+  model: 'fast',
+  intervention: 'on_demand',
+  reviewEverySteps: 99,
+  scope: 'session',
+}, trimExec)
+installHealthyAdvisor('Trim advice.')
+const trimmed = await toolCalls.get('consult_advisor').execute({ question: 'Review' }, trimExec)
+assert.equal(trimmed.omitted, 0, 'folding alone was enough')
+// Each folded result ends with the ellipsis marker. Landing exactly on the
+// budget folds about 43 of the 60 results; releasing a fifth of it folds about
+// 49, which is the difference this test pins down.
+const foldedMarkers = (ctx.lastStreamBody.match(/ …/g) ?? []).length
+assert.ok(foldedMarkers >= 46, `a trimming review must release headroom (folded ${foldedMarkers})`)
+assert.match(ctx.lastStreamBody, /the trim task/)
+
+// 39. OPT-7: repeated reviews of the same task reuse one resolved route.
+let modelInfoCalls = 0
+ctx.llm.resolveModelInfo = async (provider, model) => {
+  modelInfoCalls += 1
+  return { provider, id: model, name: model, context: { contextWindow: 32000 }, reasoning: { efforts: [] } }
+}
+const cacheRouteAgent = {
+  id: 'session-route-cache',
+  session: {
+    header: { id: 'session-route-cache', cwd: '/tmp/proj' },
+    deriveMessages: () => [{ role: 'user', content: [{ type: 'text', text: 'cache the route' }] }],
+  },
+}
+const cacheRouteExec = { agent: cacheRouteAgent, callId: 'call-route', signal: new AbortController().signal }
+await toolCalls.get('advisor_select').execute({ provider: 'mock', model: 'fast', scope: 'session' }, cacheRouteExec)
+modelInfoCalls = 0
+installHealthyAdvisor('Route advice.')
+await toolCalls.get('consult_advisor').execute({ question: 'First' }, cacheRouteExec)
+await toolCalls.get('consult_advisor').execute({ question: 'Second' }, cacheRouteExec)
+assert.equal(modelInfoCalls, 1, 'the second review must reuse the cached route metadata')
+
+// A route the Host cannot describe (and the 2s bound expiring) must degrade to a
+// conservative context window, not fail the review. Both cases need a task whose
+// route is not already cached, otherwise the cache answers instead of the Host.
+let offlineCalls = 0
+ctx.llm.resolveModelInfo = async () => {
+  offlineCalls += 1
+  throw new Error('llm offline')
+}
+const offlineAgent = {
+  id: 'session-route-offline',
+  session: {
+    header: { id: 'session-route-offline', cwd: '/tmp/proj' },
+    deriveMessages: () => [{ role: 'user', content: [{ type: 'text', text: 'offline route' }] }],
+  },
+}
+const offlineExec = { agent: offlineAgent, callId: 'call-route-offline', signal: new AbortController().signal }
+// Written directly: the selector itself asks the Host to describe the route, so
+// it cannot be used to set up a route the Host refuses to describe.
+writeAdvisorPreference({
+  scope: 'session',
+  sessionId: 'session-route-offline',
+  hasSelection: true,
+  selection: { provider: 'mock', model: 'fast' },
+})
+installHealthyAdvisor('Offline route advice.')
+const offlineRoute = await toolCalls.get('consult_advisor').execute({ question: 'Offline' }, offlineExec)
+assert.equal(offlineCalls >= 1, true, 'the failing Host was actually asked')
+assert.match(offlineRoute.advice, /Offline route advice/, 'a Host that cannot describe the route still reviews')
+
+let slowCalls = 0
+ctx.llm.resolveModelInfo = () => {
+  slowCalls += 1
+  // A Host that never answers within the bound: the review must stop waiting.
+  return new Promise(() => {})
+}
+const slowRouteAgent = {
+  id: 'session-route-slow',
+  session: {
+    header: { id: 'session-route-slow', cwd: '/tmp/proj' },
+    deriveMessages: () => [{ role: 'user', content: [{ type: 'text', text: 'slow route' }] }],
+  },
+}
+const slowRouteExec = { agent: slowRouteAgent, callId: 'call-route-slow', signal: new AbortController().signal }
+writeAdvisorPreference({
+  scope: 'session',
+  sessionId: 'session-route-slow',
+  hasSelection: true,
+  selection: { provider: 'mock', model: 'reviewer' },
+})
+installHealthyAdvisor('Slow route advice.')
+const slowStarted = Date.now()
+const slowRoute = await toolCalls.get('consult_advisor').execute({ question: 'Slow' }, slowRouteExec)
+assert.equal(slowCalls >= 1, true, 'the slow Host was actually asked')
+assert.match(slowRoute.advice, /Slow route advice/, 'a Host that cannot describe the route in time still reviews')
+assert.ok(Date.now() - slowStarted < 10_000, 'the 2s bound keeps the review moving')
+
+// 40. P3-1: evidence covers every working tree the task changed, not only the
+// session's own cwd (a subagent can run in its own worktree).
+let multiRepoA
+let multiRepoB
+try {
+  multiRepoA = mkdtempSync(join(tmpdir(), 'advisor-tree-a-'))
+  multiRepoB = mkdtempSync(join(tmpdir(), 'advisor-tree-b-'))
+  for (const dir of [multiRepoA, multiRepoB]) {
+    execFileSync('git', ['init', '-q'], { cwd: dir, stdio: 'ignore' })
+    execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '--allow-empty', '-m', 'init'], { cwd: dir, stdio: 'ignore' })
+  }
+  writeFileSync(join(multiRepoA, 'root-tree.js'), 'export const root = 1\n')
+  writeFileSync(join(multiRepoB, 'sub-worktree.js'), 'export const sub = 1\n')
+} catch {
+  multiRepoA = undefined
+  multiRepoB = undefined
+}
+if (multiRepoA !== undefined && multiRepoB !== undefined) {
+  ctx.llm.resolveModelInfo = async (provider, model) => ({
+    provider, id: model, name: model, context: { contextWindow: 32000 }, reasoning: { efforts: [] },
+  })
+  const multiAgent = {
+    id: 'session-multi-tree',
+    steered: [],
+    steer(msg) { this.steered.push(msg) },
+    session: {
+      header: { id: 'session-multi-tree', cwd: multiRepoA },
+      deriveMessages: () => [{ role: 'user', content: [{ type: 'text', text: 'change two trees' }] }],
+    },
+  }
+  const multiExec = { agent: multiAgent, callId: 'call-multi', signal: new AbortController().signal }
+  await toolCalls.get('advisor_select').execute({
+    provider: 'mock',
+    model: 'fast',
+    intervention: 'proactive',
+    reviewEverySteps: 99,
+    scope: 'session',
+  }, multiExec)
+  installHealthyAdvisor('Two trees changed.')
+  await toolExec({ agent: multiAgent, name: 'write' }, async () => ({ isError: false }))
+  // The same task state now sees a write in the subagent's own worktree.
+  multiAgent.session.header.cwd = multiRepoB
+  await toolExec({ agent: multiAgent, name: 'write' }, async () => ({ isError: false }))
+  await turnStopping({ agent: multiAgent, turn: 1, signal: multiExec.signal })
+  assert.match(ctx.lastStreamBody, /root-tree\.js/, 'the first changed tree is reviewed')
+  assert.match(ctx.lastStreamBody, /sub-worktree\.js/, 'the second changed tree is reviewed too')
+  assert.equal((ctx.lastStreamBody.match(/Working tree: /g) ?? []).length, 2, 'each tree is announced')
+}
+
+// 41. OPT-4 follow-through: DSH 0.3 does not forward `model/selection` to the
+// browser, so the Host half turns a session's selection event into a config
+// stream event the selector already listens to.
+const sessionEventHandlers = handlers.get('session/event') ?? []
+assert.equal(sessionEventHandlers.length, 1, 'the runtime watches session events once')
+const published = []
+const unsubscribe = subscribeSessionEvents(event => published.push(event))
+sessionEventHandlers[0]({ header: { id: 'session-model-switch' } }, { type: 'model/selection', data: { provider: 'mock', model: 'm9' } })
+sessionEventHandlers[0]({ header: { id: 'session-model-switch' } }, { type: 'assistant/message', data: {} })
+unsubscribe()
+assert.deepEqual(published, [{ sessionId: 'session-model-switch', config: true }], 'a main-model switch refreshes the selector')
 
 // hostUi mode registers webServer routes even when Host has no `tools` service
 const hostRoutes = new Map()

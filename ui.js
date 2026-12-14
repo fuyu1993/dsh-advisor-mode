@@ -36,6 +36,22 @@ const MAX_BODY = 16 * 1024
 const CATALOGUE_TTL_MS = 60_000
 const MODEL_INFO_TIMEOUT_MS = 2000
 const MODEL_INFO_CONCURRENCY = 6
+/** Matches the runtime's own fallback when the preset publishes no timeout. */
+const DEFAULT_TIMEOUT_SECONDS = 300
+
+/**
+ * The preset's per-call timeout, so the selector can state the real limit.
+ *
+ * The Host UI half is a separate plugin row and cannot read the preset's config,
+ * so the value arrives through the shared runtime-defaults registry. Without a
+ * preset half loaded (Host UI only), the runtime's own default applies.
+ */
+function timeoutSecondsOf(defaults) {
+  const value = defaults?.timeoutSeconds
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? Math.round(value)
+    : DEFAULT_TIMEOUT_SECONDS
+}
 
 /** Only the local machine may reach these endpoints. */
 function isLoopback(req) {
@@ -285,7 +301,8 @@ export function apply(ctx) {
       const store = readPreferences()
       // The selector must report what the runtime will actually do, so the
       // preset's published defaults are used instead of hardcoded guesses.
-      const effective = resolveEffectiveConfig(store, isBlank ? undefined : rootId, getRuntimeDefaults())
+      const defaults = getRuntimeDefaults()
+      const effective = resolveEffectiveConfig(store, isBlank ? undefined : rootId, defaults)
       const live = getLiveStatus(rootId)
       const usage = getTaskUsage(rootId)
       const spend = usage === undefined ? undefined : usageLine(usage)
@@ -301,6 +318,8 @@ export function apply(ctx) {
         ...(effective.globalSelection === undefined ? {} : { globalSelection: effective.globalSelection }),
         intervention: effective.intervention,
         reviewEverySteps: effective.reviewEverySteps,
+        // The dock states the real per-call limit instead of a fixed "5 min".
+        timeoutSeconds: timeoutSecondsOf(defaults),
         ...(effective.reviewGuidelines === undefined ? {} : { reviewGuidelines: effective.reviewGuidelines }),
         ...(effective.reviewGuidelinesDisabled ? { reviewGuidelinesDisabled: true } : {}),
         reviewGuidelinesScope: effective.reviewGuidelinesScope,

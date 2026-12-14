@@ -37,24 +37,50 @@ globalThis.fetch = async (url, init) => {
   return {
     ok: true,
     status: 200,
-    json: async () => ({
-      active: !urlText.includes('std-1'),
-      isBlank: urlText.includes('blank'),
-      selection: { provider: 'mock', model: 'm4', reasoningEffort: 'high' },
-      intervention: 'hybrid',
-      reviewEverySteps: 10,
-      selectionScope: 'session',
-      mainModel: 'm4',
-      mainProvider: 'mock',
-      reviews: { reviews: 3, noConcerns: 2, advised: 1, recent: [{ round: 2, kind: 'final', summary: 'Check the retry path' }] },
-      ...(rulesDisabled
-        ? { reviewGuidelinesDisabled: true, reviewGuidelinesScope: 'session' }
-        : { reviewGuidelines: 'Check concurrency safety.', reviewGuidelinesScope: 'global' }),
-      hasSessionOverride: true,
-      usage: { calls: 2, input: 1200, output: 300, cached: 0, thinking: 0, durationMs: 4200, unavailable: 0, truncated: 0 },
-      live: { status: 'unavailable', kind: 'final', provider: 'mock', model: 'm4', summary: 'gateway down', updatedAt: Date.now() },
-      providers: [{ provider: 'mock', name: 'Mock', models: [{ model: 'm4', name: 'M4', efforts: ['low', 'high'] }] }],
-    }),
+    json: async () => {
+      const thinking = urlText.includes('thinking-adv')
+      const noCatalog = urlText.includes('no-catalog')
+      return {
+        active: !urlText.includes('std-1'),
+        isBlank: urlText.includes('blank'),
+        selection: { provider: 'mock', model: 'm4', reasoningEffort: 'high' },
+        intervention: 'hybrid',
+        reviewEverySteps: 10,
+        // OPT-5: the dock states the configured limit, not a fixed five minutes.
+        timeoutSeconds: 120,
+        // OPT-1: the model selection still follows the global default while the
+        // session overrides something else, so `selectionScope` alone is not the
+        // right test for "this session has its own settings".
+        selectionScope: urlText.includes('override-only') ? 'global' : 'session',
+        mainModel: 'm4',
+        mainProvider: 'mock',
+        reviews: { reviews: 3, noConcerns: 2, advised: 1, recent: [{ round: 2, kind: 'final', summary: 'Check the retry path' }] },
+        ...(rulesDisabled
+          ? { reviewGuidelinesDisabled: true, reviewGuidelinesScope: 'session' }
+          : { reviewGuidelines: 'Check concurrency safety.', reviewGuidelinesScope: 'global' }),
+        hasSessionOverride: true,
+        usage: { calls: 2, input: 1200, output: 300, cached: 0, thinking: 0, durationMs: 4200, unavailable: 0, truncated: 0 },
+        live: thinking
+          // OPT-3: a thinking model that has produced no reasoning text yet must
+          // still show the phase; the old inline branches dropped the line.
+          ? {
+              status: 'running',
+              kind: 'periodic',
+              provider: 'mock',
+              model: 'm4',
+              phase: 'thinking',
+              reasoning: 0,
+              progress: 0,
+              startedAt: Date.now() - 40_000,
+              updatedAt: Date.now(),
+            }
+          : { status: 'unavailable', kind: 'final', provider: 'mock', model: 'm4', summary: 'gateway down', updatedAt: Date.now() },
+        // OPT-2: a lite poll can settle `ready` while the directory is absent.
+        ...(noCatalog
+          ? {}
+          : { providers: [{ provider: 'mock', name: 'Mock', models: [{ model: 'm4', name: 'M4', efforts: ['low', 'high'] }] }] }),
+      }
+    },
   }
 }
 
@@ -93,9 +119,26 @@ const commands = new Map()
 let listSubscribes = 0
 let localeActive = 'zh-CN'
 const localeListeners = new Set()
+/** OPT-4: forwarded events the plugin subscribes to. */
+const remoteListeners = new Map()
+const remoteService = {
+  $on(event, listener) {
+    remoteListeners.set(event, listener)
+    return () => remoteListeners.delete(event)
+  },
+}
 const sessionsMap = {
   'blank-adv': { id: 'blank-adv', blank: true, projectionValues: { agentPreset: 'advisor' } },
   'active-adv': { id: 'active-adv', blank: false, projectionValues: { agentPreset: 'advisor' } },
+  // OPT-1: only the intervention differs from the global default, so the
+  // selection itself is still global while a session override exists.
+  'override-only': { id: 'override-only', blank: false, projectionValues: { agentPreset: 'advisor' } },
+  // OPT-2: a lite poll can settle `ready` before the directory arrives.
+  'no-catalog': { id: 'no-catalog', blank: false, projectionValues: { agentPreset: 'advisor' } },
+  // OPT-5: a second conversation with its own live banner.
+  'banner-adv': { id: 'banner-adv', blank: false, projectionValues: { agentPreset: 'advisor' } },
+  // OPT-3/OPT-5: a running call in the thinking phase with no reasoning text.
+  'thinking-adv': { id: 'thinking-adv', blank: false, projectionValues: { agentPreset: 'advisor' } },
   'sub-adv': { id: 'sub-adv', blank: false, projectionValues: { agentPreset: 'advisor' } },
   'std-1': { id: 'std-1', blank: true, projectionValues: { agentPreset: 'standard' } },
 }
@@ -113,6 +156,7 @@ const ctx = {
     if (deps.includes('commandUi')) fn(ctx)
   },
   get(service) {
+    if (service === 'remote') return remoteService
     if (service === 'commandUi') {
       return {
         register(spec) {
@@ -143,6 +187,10 @@ const ctx = {
 }
 
 plugin.apply(ctx)
+
+// 0. OPT-3: the store owns the single locale subscription; `apply` must not add
+// a second one (it used to bind the same service twice and re-render twice).
+assert.equal(localeListeners.size, 1, 'the locale service is subscribed exactly once')
 
 // 1. All expected slots and /advisor command are registered
 assert.ok(slotRegistrations.has('conversation.hero.options'))
@@ -327,6 +375,98 @@ assert.ok(
   fetchCalls.some(entry => entry.startsWith('POST /api/advisor-mode/select')),
   'restoring inheritance posts a session update',
 )
+
+// 7c. OPT-1: "follow the global default" keys off the session-override flag,
+// not the selection scope — a session that only changed the intervention mode
+// must still offer it.
+const overridePillTree = headerReg.component({ ...headerReg.opts.inject('override-only') })
+const overridePillEl = overridePillTree.children[0]
+const overridePill = overridePillEl.type(overridePillEl.props)
+overridePill.props.onClick()
+await new Promise(resolve => setTimeout(resolve, 0))
+const overridePanelHost = heroReg.component({ ...heroReg.opts.inject('blank-adv') }).children[1]
+const overridePanel = overridePanelHost.type(overridePanelHost.props)
+const overrideText = collectText(overridePanel).join('|')
+assert.match(overrideText, /跟随全局默认/, 'a session override without a session selection still offers the reset')
+// OPT-6: a rendered row carries the flat index the scroll effect looks up.
+assert.ok(
+  findNode(overridePanel, node => node.props?.['data-adv-index'] === 0) !== undefined,
+  'model rows carry data-adv-index for scroll-into-view',
+)
+
+// 7d. OPT-2: a settled lite state without the model directory must show the
+// loading line, never the misleading empty state.
+const noCatalogPillTree = headerReg.component({ ...headerReg.opts.inject('no-catalog') })
+const noCatalogPillEl = noCatalogPillTree.children[0]
+const noCatalogPill = noCatalogPillEl.type(noCatalogPillEl.props)
+noCatalogPill.props.onClick()
+await new Promise(resolve => setTimeout(resolve, 0))
+const noCatalogPanelHost = heroReg.component({ ...heroReg.opts.inject('blank-adv') }).children[1]
+const noCatalogPanel = noCatalogPanelHost.type(noCatalogPanelHost.props)
+const noCatalogText = collectText(noCatalogPanel).join('|')
+assert.match(noCatalogText, /正在读取模型目录/)
+assert.doesNotMatch(noCatalogText, /没有可用的模型路由/)
+
+// The /advisor command's option list loads the same shared state and can be
+// awaited, so these dock renders are deterministic instead of racing a widget's
+// own asynchronous mount.
+async function primeDockState(sessionId) {
+  await commands.get('advisor').ui.options({ sessionId })
+}
+function renderDock(sessionId) {
+  const tree = dockReg.component({ ...dockReg.opts.inject(sessionId) })
+  const el = tree.children[0]
+  return el.type(el.props)
+}
+
+// 7e. OPT-5: dismissing a banner in one conversation must not hide another
+// conversation's banner.
+await primeDockState('banner-adv')
+// One render to mount the widget and let its own full load settle, so the
+// banner's timestamp is final before it is dismissed.
+renderDock('banner-adv')
+await new Promise(resolve => setTimeout(resolve, 0))
+const bannerDock = renderDock('banner-adv')
+assert.match(collectText(bannerDock).join('|'), /顾问暂不可用/)
+const bannerDismiss = findNode(bannerDock, node => node.props?.className === 'dsh-adv-dock-close')
+assert.ok(bannerDismiss, 'the live banner is dismissible')
+bannerDismiss.props.onClick()
+assert.equal(renderDock('banner-adv'), null, 'dismissing hides this conversation\'s banner')
+// The other conversation keeps its own banner: dismissal is per session.
+assert.match(collectText(renderDock('active-adv')).join('|'), /顾问暂不可用/)
+
+// 7f. OPT-3 + OPT-5: the dock reuses one progress formatter (a thinking model
+// with no reasoning text still shows its phase) and states the configured
+// timeout instead of a hardcoded five minutes.
+await primeDockState('thinking-adv')
+const thinkingDock = renderDock('thinking-adv')
+const thinkingDockText = collectText(thinkingDock).join('|')
+assert.match(thinkingDockText, /思考中/)
+assert.match(thinkingDockText, /单次最长 2 分钟/)
+assert.doesNotMatch(thinkingDockText, /5 分钟/)
+
+// 7g. OPT-4: preset and main-model changes refresh only the lite payload.
+assert.ok(remoteListeners.has('agent-preset/selected'), 'preset changes are watched')
+assert.ok(remoteListeners.has('model/selection'), 'main-model changes are watched')
+const beforePresetEvent = fetchCalls.length
+remoteListeners.get('agent-preset/selected')('active-adv')
+await new Promise(resolve => setTimeout(resolve, 0))
+const presetRefreshes = fetchCalls.slice(beforePresetEvent)
+assert.ok(
+  presetRefreshes.some(entry => entry.includes('sessionId=active-adv') && entry.includes('providers=0')),
+  'a preset change must not re-fetch the model directory',
+)
+const beforeModelEvent = fetchCalls.length
+remoteListeners.get('model/selection')('override-only', { provider: 'mock', model: 'm5' })
+await new Promise(resolve => setTimeout(resolve, 0))
+assert.ok(
+  fetchCalls.slice(beforeModelEvent).some(entry => entry.includes('sessionId=override-only') && entry.includes('providers=0')),
+  'a main-model switch refreshes the lite state',
+)
+
+// 7h. OPT-6: arrow-key navigation keeps the highlighted row in view.
+assert.match(clientSource, /data-adv-index/, 'rows carry their flat index for scrolling')
+assert.match(clientSource, /scrollIntoView\(\{ block: 'nearest' \}\)/)
 
 // 8. The copy follows the DSH interface language, not just the browser hint.
 localeActive = 'en-US'

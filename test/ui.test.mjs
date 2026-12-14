@@ -6,7 +6,7 @@ import { join } from 'node:path'
 process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'advisor-ui-test-'))
 
 const { apply } = await import('../ui.js')
-const { setLiveStatus, setTaskReviews, setTaskUsage } = await import('../state.js')
+const { setLiveStatus, setRuntimeDefaults, setTaskReviews, setTaskUsage } = await import('../state.js')
 
 const routes = new Map()
 const sessions = new Map()
@@ -408,5 +408,17 @@ assert.equal(promotedOff.json.reviewGuidelinesScope, 'none')
 promotedDoc = JSON.parse(readFileSync(join(process.env.DSH_HOME, 'advisor-mode.json'), 'utf8'))
 assert.equal(promotedDoc.reviewGuidelines, undefined)
 assert.equal(promotedDoc.sessions?.['session-active'], undefined)
+
+// 13. OPT-5: the selector reports the configured per-call timeout (the preset
+// publishes it through the shared registry), and falls back to the runtime's own
+// default when no preset half is loaded.
+const defaultTimeout = await call('/api/advisor-mode/state', request({ url: '/api/advisor-mode/state?sessionId=session-active&providers=0' }))
+assert.equal(defaultTimeout.json.timeoutSeconds, 300, 'the built-in default is reported without a preset')
+setRuntimeDefaults({ intervention: 'on_demand', reviewEverySteps: 10, timeoutSeconds: 120 })
+const configuredTimeout = await call('/api/advisor-mode/state', request({ url: '/api/advisor-mode/state?sessionId=session-active&providers=0' }))
+assert.equal(configuredTimeout.json.timeoutSeconds, 120, 'the dock states the preset timeout')
+setRuntimeDefaults({ intervention: 'on_demand', reviewEverySteps: 10, timeoutSeconds: 0 })
+const invalidTimeout = await call('/api/advisor-mode/state', request({ url: '/api/advisor-mode/state?sessionId=session-active&providers=0' }))
+assert.equal(invalidTimeout.json.timeoutSeconds, 300, 'an unusable configured value falls back')
 
 console.log('advisor-mode UI tests passed')

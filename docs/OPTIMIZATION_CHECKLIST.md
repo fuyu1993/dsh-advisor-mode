@@ -1,8 +1,8 @@
 # @fuyu1993/dsh-advisor-mode 优化清单
 
-> 基线版本：`v0.7.0`（`bfeaabc`，历史基线 `v0.5.0` / `161b1de`）  
+> 基线版本：`v0.7.2`（`f31e6e1`，历史基线 `v0.7.0` / `bfeaabc`、`v0.5.0` / `161b1de`）  
 > 最近更新：2026-12-14  
-> 进度：**已完成 `P0-1 ~ P0-5`（v0.5.1）、`P1-1 ~ P1-4`（v0.6.0）、`P2-1 ~ P2-4`（v0.7.0）、`FIX-1 ~ FIX-7`（v0.7.1）、`ADAPT-1 ~ ADAPT-4`（v0.7.2）；待办 `OPT-1 ~ OPT-8`、`P3-1 ~ P3-2`、`FEAT-1 ~ FEAT-8`**
+> 进度：**已完成 `P0-1 ~ P0-5`（v0.5.1）、`P1-1 ~ P1-4`（v0.6.0）、`P2-1 ~ P2-4`（v0.7.0）、`FIX-1 ~ FIX-7`（v0.7.1）、`ADAPT-1 ~ ADAPT-4`（v0.7.2）、`OPT-1 ~ OPT-8` + `P3-1` + `P3-3` + `NEXT-19`（v0.7.3）；待办 `P3-2`、`FEAT-1 ~ FEAT-8`、剩余 `NEXT-*`**
 
 ---
 
@@ -183,66 +183,152 @@
 
 ---
 
-## 待排期 · 性能、缓存与交互体验优化（OPT-1 ~ OPT-8）
+## v0.7.3 · 收口修复、安全底线与 CI
 
-- [ ] **OPT-1 修正「跟随全局默认」按钮显示条件**
-  - **位置**：[`client.js`](../client.js#L1079)、[`ui.js`](../ui.js#L300)
-  - **问题**：按钮当前判断 `state.selectionScope === 'session'`，当会话仅覆盖了介入方式、步数间隔或审阅规则而未单独改模型时不显示。
+目标：清掉已知小瑕疵，在继续加功能前先补齐外发隐私与 CI 门禁。本版本不新增功能面，全部改动都是在既有行为上收口。
+
+- [x] **OPT-1 修正「跟随全局默认」按钮显示条件**（v0.7.3）
+  - **位置**：[`client.js`](../client.js)
+  - **问题**：按钮判断 `state.selectionScope === 'session'`；会话只覆盖了介入方式、步数间隔或审阅规则而未单独改模型时不显示。
   - **方案**：改用后端已返回的 `state.hasSessionOverride === true`。
 
-- [ ] **OPT-2 消除设置弹窗首次打开前的空态闪烁**
-  - **位置**：[`client.js`](../client.js#L1229-L1232)
-  - **问题**：若 lite 轮询（`providers=0`）先于全量目录拉取完成，`state.ready` 已为 `true` 而 `state.providers` 仍为 `undefined`，弹窗会短暂显示「没有可用的模型路由」。
+- [x] **OPT-2 消除设置弹窗首次打开前的空态闪烁**（v0.7.3）
+  - **位置**：[`client.js`](../client.js)
+  - **问题**：lite 轮询（`providers=0`）先于全量目录拉取完成时，`state.ready` 已为 `true` 而 `state.providers` 仍为 `undefined`，弹窗会短暂显示「没有可用的模型路由」。
   - **方案**：加载态判断改为 `!state.ready || state.providers === undefined`。
 
-- [ ] **OPT-3 清理前端 `locale` 重复订阅并复用 `formatLiveProgress`**
-  - **位置**：[`client.js`](../client.js#L327-L339)、[`client.js`](../client.js#L591-L625)、[`client.js`](../client.js#L1444-L1448)、[`client.js`](../client.js#L1538-L1542)、[`client.js`](../client.js#L1610-L1621)
-  - **问题**：`createStore` 与 `apply` 重复订阅了 `locale` 服务；`formatLiveProgress` 已定义却未被复用，`AdvisorLiveDock` 与 `AdvisorToolView` 内联分支在 `thinking` 且 `reasoning === 0` 时漏显阶段文案。
-  - **方案**：统一使用 `store.bindLocale`；让 Dock 与运行中工具卡片复用 `formatLiveProgress`。
+- [x] **OPT-3 清理前端 `locale` 重复订阅并复用 `formatLiveProgress`**（v0.7.3）
+  - **位置**：[`client.js`](../client.js)
+  - **问题**：`createStore` 与 `apply` 重复订阅了 `locale` 服务；`formatLiveProgress` 已定义却未被复用，Dock 与运行中工具卡片内联分支在 `thinking` 且 `reasoning === 0` 时漏显阶段文案。
+  - **方案**：删除 `apply` 里的第二份订阅（只保留 `store.bindLocale`）；Dock 与运行中工具卡片统一走 `formatLiveProgress`，因此「思考中」在没有推理字数时也会显示。
 
-- [ ] **OPT-4 优化 `remote.$on` 事件监听**
-  - **位置**：[`client.js`](../client.js#L1624-L1631)
-  - **问题**：监听 `agent-preset/selected` 时默认触发全量 `store.load`（含 `providers`）；且未监听 `model/selection`，切换主模型后同模型提醒需等待下一次同步。
-  - **方案**：预设切换改为 `store.load(sessionId, false, false)`，并补充 `model/selection` 监听触发 lite 刷新。
+- [x] **OPT-4 优化 `remote.$on` 事件监听**（v0.7.3）
+  - **位置**：[`client.js`](../client.js)
+  - **问题**：监听 `agent-preset/selected` 时默认触发全量 `store.load`（含 `providers`）；且未监听主模型切换，切换主模型后「与主模型相同」提醒要等下一次同步。
+  - **方案**：预设切换改为 `store.load(sessionId, false, false)`；补上 `model/selection` 监听触发同样的 lite 刷新（事件参数里取 `sessionId`，取不到就忽略，不影响其他功能）。
+  - **实现补充**：核对 DSH 0.3.0-rc.1 后发现 `model/selection` **不在**宿主的转发事件清单里，浏览器端的 `remote.$on` 在该版本不会触发。因此在宿主侧（`index.js`）补了 `session/event` 监听：收到 `model/selection` 时通过 `publishSessionEvent({ sessionId, config: true })` 推一次 SSE `config`，选择器已有的监听会立即做一次 lite 刷新；浏览器端监听保留，作为宿主将来转发该事件时的直连路径。
 
-- [ ] **OPT-5 按 `sessionId` 隔离横幅关闭状态并联动超时提示文案**
-  - **位置**：[`client.js`](../client.js#L69)、[`client.js`](../client.js#L140)、[`client.js`](../client.js#L377)
+- [x] **OPT-5 按 `sessionId` 隔离横幅关闭状态并联动超时提示文案**（v0.7.3）
+  - **位置**：[`client.js`](../client.js)、[`index.js`](../index.js)、[`ui.js`](../ui.js)
   - **问题**：`dismissedNoConcernsAt` 为全局单值，多会话并行时关闭一个横幅会影响其他会话；Dock 中「最长 5 分钟 / up to 5 min」为硬编码，未反映配置的 `timeoutSeconds`。
-  - **方案**：改为 `Map<sessionId, number>` 记录关闭时间戳；通过 `runtimeDefaults` 与 `/api/advisor-mode/state` 下发 `timeoutSeconds` 动态格式化提示。
+  - **方案**：关闭状态改为 `Map<sessionId, timestamp>`（上限 200）；预设通过共享的 runtime-defaults 注册表发布 `timeoutSeconds`，`/api/advisor-mode/state` 下发该值，前端按「整分钟/秒」格式化提示，异常值回落到 300 秒。
 
-- [ ] **OPT-6 为模型搜索键盘导航补充可视区跟随滚动**
-  - **位置**：[`client.js`](../client.js#L1197-L1209)
+- [x] **OPT-6 为模型搜索键盘导航补充可视区跟随滚动**（v0.7.3）
+  - **位置**：[`client.js`](../client.js)
   - **问题**：模型列表较长时，通过 `↑`/`↓` 移动高亮行不会自动滚动到视野内。
-  - **方案**：高亮项变更时对目标行执行 `scrollIntoView({ block: 'nearest' })`。
+  - **方案**：每一行带 `data-adv-index`，高亮变化时对目标行执行 `scrollIntoView({ block: 'nearest' })`（缺少 DOM API 时静默跳过）。
 
-- [ ] **OPT-7 并行化 `describeRoute` 与仓库证据采集并补充超时/缓存**
-  - **位置**：[`index.js`](../index.js#L1243-L1257)
-  - **问题**：每次审阅都会串行调用无超时保护的 `describeRoute(selection, signal)`，之后才执行 `collectRepositoryEvidence`。
-  - **方案**：使用 `Promise.all` 并行执行二者，并为 `describeRoute` 增加短超时（如 2s）与目录元数据缓存复用。
+- [x] **OPT-7 并行化 `describeRoute` 与仓库证据采集并补充超时/缓存**（v0.7.3）
+  - **位置**：[`index.js`](../index.js)
+  - **问题**：每次审阅都先串行等待无超时保护的 `describeRoute(selection, signal)`，再执行 `collectRepositoryEvidence`。
+  - **方案**：`Promise.all` 并行执行二者；`describeRoute` 增加 60s、按任务键（`rootId + provider + model`）的元数据缓存，审阅路径加 2s 超时（超时即中止 Host 侧解析并回落 128k 保守窗口）。选择器路径不加超时也不使用缓存——它需要的是「刚切换过去的那条路由」的准确信息。
+  - **实现补充**：超时定时器**不加 `unref`**：安静的宿主里 unref 定时器不会触发，审阅会一直等下去；回归用例分别覆盖「解析抛错」与「解析永不返回」两条降级路径，并断言宿主确实被问过（避免缓存掩盖用例）。
 
-- [ ] **OPT-8 优化 `fitTranscript` 折叠计费并引入滞回裁剪**
-  - **位置**：[`index.js`](../index.js#L700-L710)、[`index.js`](../index.js#L758-L765)、[`index.js`](../index.js#L1182)
-  - **问题**：`foldEntry` 将 `cost` 置为 `undefined` 后，Pass 1 循环每次调用 `totalCost(working)` 都会重复估算已折叠条目的 token；此外，超窗时刚好裁剪到 `<= transcriptBudget` 会让后续每轮审阅都继续从头部多折一条，频繁破坏单条消息前缀的 Prefix Cache。
-  - **方案**：折叠时回填 `cost` 并用标量增量维护总 token；触发 Pass 1 裁剪时一次性多释放约 20%~25% 预算余量，降低连续审阅的缓存击穿频率。
+- [x] **OPT-8 优化 `fitTranscript` 折叠计费并引入滞回裁剪**（v0.7.3）
+  - **位置**：[`index.js`](../index.js)
+  - **问题**：`foldEntry` 将 `cost` 置为 `undefined` 后，Pass 1 循环每次调用 `totalCost(working)` 都会重复估算已折叠条目的 token（O(n²)）；此外超窗时刚好裁剪到 `<= transcriptBudget` 会让后续每轮审阅都继续从头部多折一条。
+  - **方案**：折叠时直接回填 `cost`，Pass 1/Pass 2 用标量增量维护总量；触发裁剪时一次性多释放 20% 预算（`TRANSCRIPT_TRIM_HEADROOM = 0.8`），使裁剪后的请求在后续若干轮仍有余量，减少前缀缓存被反复击穿。
+
+- [x] **P3-1 清理死代码与主题/文案细节**（v0.7.3）
+  - **位置**：[`index.js`](../index.js)、[`client.js`](../client.js)
+  - **方案**：
+    - `state.dirtyCwd` 升级为 `state.dirtyCwds: Set<string>`（上限 3，最新在后），并在 `collectRepositoryEvidence` 真正使用：交付前复核会为**每个被改动的工作树**各采一份证据（子代理在自己的 worktree 动手时不再只看到根会话目录）；审阅成功后清空。Shell 的前后指纹采样也从「整个任务是否已脏」改为「**这个工作树**是否已脏」——否则一个树脏了以后，另一个干净树里的只读命令会因为拿不到 before 指纹而误标脏，挤占证据预算甚至顶掉真正改动的树。
+    - `MODE_PROTOCOL` 补上 `hybrid` 说明（与另外两种模式并列）。
+    - `.dsh-adv-badge[data-warn=true]` 改用 `--dsw-alias-state-warning-primary` 主题 token。
+
+- [x] **P3-3 补齐 CI 工作流**（v0.7.3）
+  - **位置**：[`.github/workflows/ci.yml`](../.github/workflows/ci.yml)
+  - **方案**：每次 push / PR 自动跑 `npm test`；另起 `preset` 任务，从 npm 安装 `engines.dsh` 范围内的 `@deepseek-ai/dsh`，再用它的 Standard 预设执行 `npm run check:preset`（通过 `DSH_INSTALL_DIR` 指向该安装）。宿主重命名或移除插件时 CI 先失败，而不是等用户会话里报错。
+
+- [x] **NEXT-19 发送给顾问前对内容脱敏**（v0.7.3）
+  - **位置**：[`index.js`](../index.js)
+  - **问题**：此前只按**文件名**过滤敏感文件，但工具输出（`env`、`cat config`、日志、报错堆栈）和普通文件的 diff 里都可能出现 API key、token、密码，这些会原样发给第三方顾问供应商。
+  - **方案**：在请求组装完成、调用顾问之前统一脱敏：私钥块（含被裁剪、没有 `-----END` 的截断私钥）、`AKIA…`/`ASIA…` 云访问密钥、`sk-ant-…`/`sk-…`、`ghp_…`/`github_pat_…`、`xox[baprs]-…`、`AIza…`、`npm_…`、JWT、`Bearer …`、URL 内嵌账号密码、以及 `password=` / `{"api_key": "…"}` 一类键值赋值，全部替换为 `[REDACTED:<类型>]`。因为只在唯一出口做一次，转录稿、diff、未跟踪文件摘录与主模型自己填写的 `evidence` 都被覆盖；带负向先行断言，避免二次脱敏覆盖掉更具体的类型标签。README 与 `docs/DETAIL.md` 已说明该行为。
+  - **实现补充**：键值规则要求标识符**以凭据词结尾**、值在分隔符处结束（`DB_PASSWORD` / `AWS_SECRET_ACCESS_KEY` / `apiKey` / `X-Api-Key` 命中；`inputTokens` / `tokenBudget` / `SECRET_FILE_RE` / `token = getToken(req)` 不命中），并允许 JSON 的带引号键；URL 凭据规则的协议与账号密码段都加了长度上界。截断私钥用正向先行断言收尾，避免把后面的空行与正文一起吞掉。回归用例把仓库自身的源码行（`const tokens = splitQuotedTokens(…)`、`const SECRET_FILE_RE = …`、`tokenBudget = 128000`、`const token = getToken(req)`）喂给脱敏函数断言**逐字节不变**，并对 64 KB 对抗性输入断言耗时 < 1s（旧规则在该输入上要数秒，等于卡住宿主事件循环）；另外对仓库全部文本文件跑一次脱敏，确认结果与原文逐字节一致。
+
+## 版本排期路线（v0.7.3 ~ v1.0.0）
+
+> `v0.7.3` 已完成（`OPT-1 ~ OPT-8`、`P3-1`、`P3-3`、`NEXT-19`），下列路线从 `v0.8.0` 起继续。剩余待办：`P3-2`、`FEAT-1 ~ FEAT-8`、`NEXT-1 ~ NEXT-24`（不含 `NEXT-19`）。原则：**风险先清、先拆模块再堆功能、先质量内核再做交互**。
+
+```text
+v0.7.3 收口与安全底线 (OPT-1~8, P3-1/3, NEXT-19)  ✅ 已完成
+  │
+  ▼
+v0.8.0 拆分底座 + 控制力 (P3-2 → FEAT-1~6, FEAT-8)
+  │
+  ▼
+v0.9.0 审阅质量内核 (NEXT-1→2/4, NEXT-3→9, NEXT-5, NEXT-8, FEAT-7)
+  │
+  ▼
+v0.10.0 提速降本 + 人机交互 (NEXT-11/12/7/14, NEXT-16→15, NEXT-17/18)
+  │
+  ▼
+v1.0.0 解耦开放 + 评测基建 (NEXT-21/22/20/24/23/13)
+```
+
+### Phase 1 · `v0.7.3`：收口修复、安全底线与 CI ✅ 已完成
+
+目标：清掉已知小瑕疵，在继续加功能前先把外发隐私和 CI 门禁补齐。逐条实现与验证记录见上文 [v0.7.3 一节](#v073--收口修复安全底线与-ci)。
+
+| 批次 | 条目 | 说明 |
+|---|---|---|
+| 1.1 前端修复 | `OPT-1` `OPT-2` `OPT-3` `OPT-4` `OPT-5` `OPT-6` | 集中在 `client.js`（少量涉及 `ui.js`），改动独立，可合并为单个 PR。 |
+| 1.2 后端与清理 | `OPT-7` `OPT-8` `P3-1` | 并行化 `describeRoute`、优化 `fitTranscript` 滞回裁剪、清理死代码与主题 token。 |
+| 1.3 安全与 CI | `NEXT-19` `P3-3` | 发送前内容脱敏优先落地；同步补上 GitHub Actions 自动跑 `npm test` 与 `check:preset`。 |
+
+### Phase 2 · `v0.8.0`：模块拆分与基础控制力（建议 5~7 人天）
+
+目标：在 `index.js`（当前 2,400+ 行）继续膨胀前完成拆分，并补齐取消、拦截、Fallback 与预算护栏。
+
+| 顺序 | 条目 | 关键依赖 / 说明 |
+|---|---|---|
+| 2.1 先重构 | `P3-2` | 拆分 `index.js` 并抽离与 `ui.js` 的重复逻辑。**须在 `FEAT-*` 大规模改动前完成**。 |
+| 2.2 核心干预 | `FEAT-1` `FEAT-2` `FEAT-3` | Dock 取消与手动审阅、`exit_plan_mode` 与高风险操作前检、备用路由自动降级。 |
+| 2.3 预算与规则 | `FEAT-4` `FEAT-5` `FEAT-6` `FEAT-8` | Token 预算护栏、按阶段分层推理强度、增量 Diff 与可配预算/忽略、规则模板与可选仓库规则。 |
+
+### Phase 3 · `v0.9.0`：审阅质量内核升级（建议 6~8 人天）
+
+目标：把顾问从「纯文本提建议」升级为「有级别、有验证证据、可追踪需求与采纳闭环」。
+
+| 顺序 | 条目 | 关键依赖 / 说明 |
+|---|---|---|
+| 3.1 结构化结论 | `NEXT-1` → `NEXT-2` | 先定 `<verdict>` 分级结构（`blocker/major/minor`）和 `checks[]`，再做工具执行的采纳匹配跟踪。 |
+| 3.2 证据与触发 | `NEXT-4` `NEXT-5` `NEXT-8` | 自动附带测试/lint 退出码证据卡；按改动类型追加侧重点（复用 `FEAT-8` 模板）；补充更多风险提前触发信号。 |
+| 3.3 需求防丢 | `NEXT-3` → `NEXT-9` | 先实现需求清单锚定，再做压缩后检查。`NEXT-9` 开工前需先确认 DSH `0.3.0-rc.1` 压缩插件触发的 hook 名称。 |
+| 3.4 历史底座 | `FEAT-7` | 审阅历史全文展开与轻量持久化，为下一阶段交互卡片和报告导出打底。 |
+
+### Phase 4 · `v0.10.0`：体验提速与人机交互（建议 5~7 人天）
+
+目标：降低长任务等待体感，补全用户对顾问建议的直接交互和费用可视化。
+
+| 顺序 | 条目 | 关键依赖 / 说明 |
+|---|---|---|
+| 4.1 速度与成本 | `NEXT-11` `NEXT-12` `NEXT-7` `NEXT-14` | 中途巡检异步化不阻塞、`NO_CONCERNS` 早停；基于 `NEXT-1` 结论做自适应步数间隔；基于 `FEAT-4` 账本做单价换算与金额告警。 |
+| 4.2 交互闭环 | `NEXT-16` → `NEXT-15` | 先做侧边对话（用户直接问顾问），再给建议卡片加上「采纳 / 忽略 / 追问」按钮。 |
+| 4.3 通知与导出 | `NEXT-17` `NEXT-18` | 后台 blocker/熔断系统通知；结合 `NEXT-3` 清单和 `FEAT-7` 历史导出 Markdown 审阅报告。 |
+
+### Phase 5 · `v1.0.0`：解耦开放与工程化基建（建议 6~9 人天）
+
+目标：脱离 `advisor` 单一预设绑定，并建立可量化的提示词评测与宿主兼容性防护。
+
+| 顺序 | 条目 | 关键依赖 / 说明 |
+|---|---|---|
+| 5.1 核心解耦与事件 | `NEXT-21` `NEXT-22` `NEXT-20` | 基于 `P3-2` 抽离 `advisor-core` 供其他预设挂载；向外发出 `advisor/reviewed` 事件；补供应商分级信任。 |
+| 5.2 质量与兼容 | `NEXT-24` `NEXT-23` | JSDoc `tsc --checkJs` + 定时跑 DSH `latest`/`next` 兼容性矩阵（基于 `P3-3`）；建立录制回放离线评测体系。 |
+| 5.3 长上下文增强 | `NEXT-13` | 用增量滚动摘要替换中间省略，放在 `NEXT-23` 离线评测就绪后推进，便于对比缓存命中与漏报率。 |
+
+### 暂缓 / 按需评估池
+
+- **`NEXT-6`（可选的只读取证）**：打破「顾问零工具」原设计，带来额外提示注入面与轮次延迟；待 `v0.9.0` 跑稳后视真实误判/漏报情况再决定是否引入。
+- **`NEXT-10`（可选审阅子代理产出）**：主要服务重度多子代理任务，可在 `v1.0.0` 前后按需独立插单。
 
 ---
 
 ## P3 · 架构重构与工程化
 
-- [ ] **P3-1 清理死代码与主题/文案细节**
-  - **位置**：[`index.js`](../index.js#L112)、[`index.js`](../index.js#L245)、[`index.js`](../index.js#L443)、[`client.js`](../client.js#L248)
-  - **方案**：
-    - 在 `collectRepositoryEvidence` 中实际使用 `state.dirtyCwd`（建议升级为 `Set` 以兼容子代理在多个独立 worktree 修改文件），或移除该未读字段。
-    - `MODE_PROTOCOL`（第 245 行）补齐 `"hybrid"` 说明。
-    - `.dsh-adv-badge[data-warn=true]` 改用 `--dsw-alias-state-warning-primary` 主题 token。
-
 - [ ] **P3-2 拆分 `index.js` 并消除与 `ui.js` 的重复逻辑**
   - **位置**：[`index.js`](../index.js)、[`ui.js`](../ui.js)、[`state.js`](../state.js)
   - **方案**：将 2139 行的 `index.js` 按职责拆分为 `transcript.js`、`git.js`、`prompts.js`、`runner.js`、`tools.js`；抽离 `index.js` 与 `ui.js` 重复的 `rootSessionIdOf`、`withTimeout`/`mapLimit` 与统一 60s 模型目录缓存。
-
-- [ ] **P3-3 补齐 CI 工作流与 `cordis.patch.yml` 漂移检查**
-  - **位置**：`.github/workflows/`、[`cordis.patch.yml`](../cordis.patch.yml)
-  - **方案**：新增 push / PR 自动执行 `npm test` 与 `npm run check:preset` 的 GitHub Actions 工作流。核对脚本已在 v0.7.2 完成（`scripts/check-preset.mjs`），CI 工作流仍待补。
 
 ---
 
@@ -276,3 +362,138 @@
 - [ ] **FEAT-8 自定义审阅规则快捷模板与可选仓库级规则文件**
   - 在规则编辑区上方提供常用一键标签（如最小改动、并发安全、向后兼容、安全边界）。
   - 可选支持读取仓库级规则文件（如 `.dsh/advisor-rules.md`），需默认显式开启或严格隔离为非指令数据，防范陌生仓库 prompt injection。
+
+---
+
+## 迭代拓展方向（NEXT-1 ~ NEXT-24）
+
+> 来源：2026-12-14 方向评审。以下条目与上方 `OPT` / `P3` / `FEAT` 不重复；涉及同一区域时在条目内注明关联项，排期见上方「[版本排期路线](#版本排期路线v073--v100)」。
+>
+> 已完成：`NEXT-19`（外发前脱敏，v0.7.3，见上方 [v0.7.3 一节](#v073--收口修复安全底线与-ci)）。
+
+### A · 审阅质量
+
+- [ ] **NEXT-1 分级的结构化审阅结论**
+  - **位置**：[`index.js`](../index.js#L160-L195)（`ADVISOR_SYSTEM_PROMPT` / `MIDTASK_CHECK_REQUEST` / `FINAL_CHECK_REQUEST`）、[`index.js`](../index.js#L346)（`isNoConcerns`）、[`index.js`](../index.js#L1390)（`executeReview`）
+  - **问题**：现在只有 `NO_CONCERNS` 和「有意见」两种结果，运行时无法区分「必须先修」和「顺手一提」，所有意见都以同样的力度注入。
+  - **方案**：要求顾问在回答末尾附一个机器可读块（如 `<verdict>{"severity":"blocker|major|minor","checks":[...]}</verdict>`），解析失败时退回现有的纯文本行为。运行时按级别处理：`blocker` 拦住交付并要求主模型先处理，`minor` 只记录不打断。格式说明放在请求末尾，保持系统提示词前缀稳定（不破坏 P1-1）。
+
+- [ ] **NEXT-2 跟踪建议是否被采纳**
+  - **位置**：[`index.js`](../index.js#L697)（`transcriptEntries`）、[`index.js`](../index.js#L2174)（`tools/execute`）、[`state.js`](../state.js#L402)（`setTaskReviews`）
+  - **问题**：系统提示词第 4 条只靠顾问自己读文本判断「采纳 / 合理拒绝 / 忽略」，运行时没有任何记录。
+  - **方案**：基于 `NEXT-1` 的 `checks[]` 记下建议执行的命令或要读的文件，在 `tools/execute` 中匹配主模型后续有没有真的执行；交付复核时把未执行的 blocker 列进请求末尾重点追问；面板展示采纳率。
+
+- [ ] **NEXT-3 锚定需求清单**
+  - **位置**：[`index.js`](../index.js#L779)（`fitTranscript`）、[`index.js`](../index.js#L1390)（`executeReview`）、[`client.js`](../client.js#L898)（`AdvisorDialogHost`）
+  - **问题**：长任务里用户需求散在多条消息中，裁剪或压缩后容易丢；每次审阅都要顾问重新从全量转录稿里归纳需求。
+  - **方案**：第一次审阅时让顾问额外输出需求清单（编号 + 原文引用），存入任务状态；之后每次审阅都附带这份清单，交付复核逐条核对；面板里可以查看，用户也能手动修正。用户发出新消息时标记清单「可能过期」，下次审阅时增量更新。
+
+- [ ] **NEXT-4 自动附带验证证据**
+  - **位置**：[`index.js`](../index.js#L697)（`transcriptEntries`）、[`index.js`](../index.js#L1154)（`collectRepositoryEvidence`）
+  - **问题**：顾问只能依赖主模型复述「测试已通过」，或者在很长的转录稿里自己去找命令输出。
+  - **方案**：从转录稿中识别最近一次测试 / lint / 类型检查命令（如 `npm test`、`pytest`、`tsc`、`cargo test`），抽出命令、退出码和末尾 N 行输出，整理成一张「验证证据卡」放在 diff 旁边；同时注明「这一轮改动之后有没有再跑过验证」。
+
+- [ ] **NEXT-5 按改动类型选审阅侧重点**
+  - **位置**：[`index.js`](../index.js#L1056)（`prioritizeDiff`）、`reviewGuidelines` 注入处
+  - **问题**：`reviewGuidelines` 是静态的，不同类型的改动需要的关注点不一样。
+  - **方案**：根据 diff 涉及的路径和扩展名自动追加侧重点：前端 UI 要求先看最新截图，`migrations/` 看能否回滚和数据安全，鉴权 / 加密代码看安全边界，`.github/`、`Dockerfile` 看对 CI 和部署的影响。侧重点模板可以和 `FEAT-8` 的快捷模板共用。
+
+- [ ] **NEXT-6 可选的只读取证（默认关闭）**
+  - **位置**：[`index.js`](../index.js#L1263)（`runAdvisor`）、[`index.js`](../index.js#L1390)（`executeReview`）
+  - **问题**：顾问没有工具，遇到「不读这个文件就判断不了」时只能叫主模型去看，多花一轮。
+  - **方案**：允许顾问输出 `NEED_EVIDENCE: read <path>#L1-L80` / `grep <pattern> <path>`，运行时在白名单（只读命令、仅限工作区、复用 `SECRET_FILE_RE` 与符号链接过滤）和预算（每次审阅最多 1~2 轮、总字符上限）内执行，再调用一次顾问。这会突破「顾问没有工具」的原设计，必须默认关闭，并在 README 中明确说明。
+
+### B · 介入时机
+
+- [ ] **NEXT-7 自适应巡检间隔**
+  - **位置**：[`index.js`](../index.js#L2242-L2274)（`agent/pre-step`）
+  - **问题**：固定每 10 个加权步巡检一次，方向一直正确时浪费钱，出过问题后又太稀疏。
+  - **方案**：连续 K 次 `NO_CONCERNS` 后逐步拉长间隔（如 ×1.5，设上限），出现 major / blocker 后收紧到基础值的一半；`reviewEverySteps` 作为基准值，新增可选开关 `adaptiveInterval`。
+
+- [ ] **NEXT-8 更多风险信号提前触发**
+  - **位置**：[`index.js`](../index.js#L2174-L2240)（`tools/execute`）、[`index.js`](../index.js#L123)（`ERROR_STREAK_TRIGGER`）
+  - **问题**：目前提前触发只看连续失败，主模型陷入「能跑通但在原地打转」时发现不了。
+  - **方案**：新增几种信号：同一个文件在短时间内被反复改（thrash）、同一条命令重复执行、单次删除大量行、动了关键路径（`.github/`、`migrations/`、`auth*`、`*.lock` 以外的依赖清单）。每种信号可单独开关，统一走现有的 `stuck` 提前巡检通道，并在请求末尾说明触发原因。
+
+- [ ] **NEXT-9 上下文压缩后检查需求有没有丢**
+  - **位置**：`agent/*` 压缩事件监听（需确认 DSH 0.3 的压缩 hook 名称）、`NEXT-3` 需求清单
+  - **问题**：预设里有压缩插件，长任务压缩后，早期需求和约束容易在摘要里丢掉，主模型自己察觉不到。
+  - **方案**：压缩完成后让顾问拿压缩摘要对照需求清单检查一次，发现遗漏时以提醒的形式补回去；计入配额，并受 `maxConsultations` 约束。
+
+- [ ] **NEXT-10 可选审阅子代理产出**
+  - **位置**：[`index.js`](../index.js#L352)（`isSubagentAgent`）、子代理结果回传的工具结果
+  - **问题**：子代理被完全隔离（FIX-4），它产出的大段改动只在主代理交付复核时才被顺带审阅。
+  - **方案**：在子代理结果交回主会话时（`task` 类工具返回），可选触发一次针对该产出的审阅，结论只注入主会话，不改动子代理的门禁；默认关闭。
+
+### C · 成本与速度
+
+- [ ] **NEXT-11 中途巡检不阻塞主模型**
+  - **位置**：[`index.js`](../index.js#L2242-L2328)（`agent/pre-step` 中的 `periodic` 审阅）
+  - **问题**：中途巡检同步阻塞主模型，思考型顾问常要几十秒到几分钟，长任务总耗时被明显拉长。
+  - **方案**：`periodic` 审阅放到后台执行，主模型继续干活；结论返回时，在下一个 `pre-step` 以提醒注入（`NO_CONCERNS` 则直接丢弃）。`stuck` 和 `final` 仍然阻塞。需要处理审阅期间转录稿已前进的情况：在提醒中注明「基于第 N 步的状态」。
+
+- [ ] **NEXT-12 一确定无问题就停止生成**
+  - **位置**：[`index.js`](../index.js#L1263)（`runAdvisor` 流式处理）
+  - **问题**：中途巡检大多返回 `NO_CONCERNS`，但思考型模型仍会把推理过程完整跑完；顾问偶尔先输出 `NO_CONCERNS` 再接着展开。
+  - **方案**：正文开头一旦匹配到完整的 `NO_CONCERNS` 且后面没有更多内容，就立即中止流；为 `periodic` 设置较小的输出上限（如 600 tokens），超出时按「有意见」截断处理。
+
+- [ ] **NEXT-13 用滚动摘要代替「中间省略」**
+  - **位置**：[`index.js`](../index.js#L779)（`fitTranscript`）
+  - **问题**：超出顾问上下文窗口时直接删除中间消息，顾问会丢掉中段的关键决策；裁剪点每次移动又会破坏前缀缓存（与 `OPT-8` 相关）。
+  - **方案**：维护一份顾问侧滚动摘要，只在裁剪边界推进时增量更新（可以用更便宜的模型生成），用它替换被省略的中段，前缀更稳定，缓存更容易命中。
+
+- [ ] **NEXT-14 按价格换算金额并告警**
+  - **位置**：[`state.js`](../state.js#L522-L552)（`recordAdvisorUsage` / `usageLine`）、[`client.js`](../client.js#L898)
+  - **问题**：用量台账只有 token 数字，用户难以直观感受花了多少钱。
+  - **方案**：允许在预设中配置各模型的单价（输入 / 输出 / 缓存命中），面板和 `advisor_models` 显示估算金额；与 `FEAT-4` 的 token 预算一起支持金额阈值告警。
+
+### D · 交互
+
+- [ ] **NEXT-15 对建议表态：采纳 / 忽略 / 追问**
+  - **位置**：[`client.js`](../client.js#L1582)（`AdvisorToolView`）、[`client.js`](../client.js#L1485)（`AdvisorLiveDock`）
+  - **问题**：顾问建议出现后，是否听从完全由主模型自行决定，用户没有简单的方式表态。
+  - **方案**：在建议卡片上加「采纳 / 忽略 / 追问」三个按钮，用户的选择作为**用户发出的**消息写入对话（例如「请按顾问第 2 点处理」），变成真正的需求；「追问」打开 `NEXT-16` 的侧边对话。
+
+- [ ] **NEXT-16 用户直接问顾问（侧边对话）**
+  - **位置**：[`ui.js`](../ui.js#L382)（新增 API）、[`client.js`](../client.js#L898)
+  - **问题**：用户想听听第二意见（比如「这个方案靠谱吗」）时，只能经过主模型转述。
+  - **方案**：在面板里提供侧边对话，用户就当前会话直接向顾问提问；带上当前转录稿，但问答不写进主对话，也不影响门禁状态；计入用量台账。
+
+- [ ] **NEXT-17 窗口在后台时发系统通知**
+  - **位置**：[`client.js`](../client.js#L1485)（`AdvisorLiveDock`）
+  - **问题**：长任务时用户往往切走窗口，交付复核发现 blocker 或顾问不可用时察觉不到。
+  - **方案**：在 `document.hidden` 时，对 blocker 结论、顾问连续不可用（熔断）、超时等事件调用 Notification API（首次使用时申请权限，面板里可以关闭）。
+
+- [ ] **NEXT-18 导出审阅报告**
+  - **位置**：`advisor_models` 输出、[`client.js`](../client.js#L898)
+  - **问题**：审阅过程只留在会话里，难以复用到 PR 或代码评审。
+  - **方案**：一键把本任务的需求清单、各次审阅（触发原因 / 结论级别 / 摘要）、采纳情况和最终 `diff --stat` 导出成 Markdown，可以直接当 PR 描述的附录。
+
+### E · 安全与隐私
+
+- [ ] **NEXT-20 按供应商分级信任**
+  - **位置**：[`state.js`](../state.js#L193)（`resolveEffectiveConfig`）、[`index.js`](../index.js#L1154)（`collectRepositoryEvidence`）
+  - **问题**：不同供应商的数据政策不同，目前所有顾问拿到的内容完全一样。
+  - **方案**：预设新增 `untrustedProviders`（或按路由单独标记），对这些供应商不附 diff 和未跟踪文件摘录、不转发图片，只发送脱敏后的对话；面板中用标识提示当前顾问属于受限模式。
+
+### F · 架构、生态与工程化
+
+- [ ] **NEXT-21 顾问能力不再绑定 advisor 预设**
+  - **位置**：[`index.js`](../index.js#L378-L391)（`apply` / `applyAdvisorPreset`）、[`cordis.patch.yml`](../cordis.patch.yml)
+  - **问题**：顾问能力只能通过复制 Standard 全部 24 条插件的 `advisor` 预设使用；PTC、极简等预设用不了，而且每次 DSH 调整 Standard 都要同步（参见 `ADAPT-1`）。
+  - **方案**：把核心逻辑拆成可单独挂载的插件（如 `@fuyu1993/dsh-advisor-core`），让用户可以在任意预设上一键开启顾问；`advisor` 预设保留，作为「Standard + 顾问」的便捷组合。可以和 `P3-2` 的模块拆分一起做。
+
+- [ ] **NEXT-22 对外发出审阅事件**
+  - **位置**：[`state.js`](../state.js#L362)（`publishSessionEvent`）、[`index.js`](../index.js#L1390)
+  - **问题**：审阅结论只供本插件内部使用，workflow 等其他插件无法据此编排。
+  - **方案**：通过 `ctx.emit` 发出 `advisor/reviewed` 一类事件，载荷为 `{ sessionId, kind, severity, checks, usage }`（不含对话正文），并在 README 中写明契约。
+
+- [ ] **NEXT-23 离线评测：回放会话对比模型与提示词**
+  - **位置**：新增 `scripts/eval/`、`test/fixtures/`
+  - **问题**：修改提示词、换顾问模型都缺乏量化依据，只能凭感觉。
+  - **方案**：录制若干真实会话，在用户同意的前提下脱敏后存成样本，人工标注「应该报的问题」；回放时调用不同顾问模型或提示词版本，统计检出率、误放行率（该报问题却回了 `NO_CONCERNS`）、误报率、token 和耗时，作为提示词改动的回归基线。
+
+- [ ] **NEXT-24 类型检查与 DSH 兼容性矩阵**
+  - **位置**：`.github/workflows/`、`package.json`
+  - **问题**：5,000+ 行的 JS 没有类型检查；DSH 仍处在 rc 阶段，宿主接口变化（比如 `ADAPT-2` 删掉了 `when`）只能等到出问题才发现。
+  - **方案**：用 JSDoc 加 `tsc --checkJs --noEmit` 做类型检查；在 `P3-3` 的 CI 中增加定时任务，对 npm 上 DSH 的 `latest` / `next` 标签跑 `npm test` 和 `check:preset`，失败时自动开 issue。
