@@ -175,10 +175,14 @@ export function createAdvisorGates(deps) {
 
     if (signal?.aborted) return { ok: true }
     if (reviewed.interrupted || reviewed.unavailable || reviewed.text.length === 0) return { ok: true }
-    if (reviewed.noConcerns) {
-      gate.planApprovedHash = hash
-      gate.planHash = undefined
-      gate.planDenies = 0
+    // NEXT-1: a "minor" note never blocks the plan or the command; only
+    // blocker/major (or an unparsed plain-text concern) does.
+    if (reviewed.noConcerns || reviewed.severity === 'minor') {
+      if (reviewed.noConcerns) {
+        gate.planApprovedHash = hash
+        gate.planHash = undefined
+        gate.planDenies = 0
+      }
       return { ok: true }
     }
     gate.planHash = hash
@@ -234,7 +238,7 @@ export function createAdvisorGates(deps) {
 
     if (signal?.aborted) return { ok: true }
     if (reviewed.interrupted || reviewed.unavailable || reviewed.text.length === 0) return { ok: true }
-    if (reviewed.noConcerns) {
+    if (reviewed.noConcerns || reviewed.severity === 'minor') {
       gate.riskApproved.add(hash)
       if (gate.riskApproved.size > 64) {
         const oldest = gate.riskApproved.values().next().value

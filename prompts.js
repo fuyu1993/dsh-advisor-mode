@@ -127,6 +127,11 @@ export const FINAL_CHECK_REQUEST = `Additional rules for this pre-delivery check
 - If EVERY user requirement is already satisfied and verified with concrete evidence in the conversation, and no meaningful risk or unaddressed earlier advice remains, reply with ONLY the exact token NO_CONCERNS and nothing else.
 - Otherwise, state the concrete gaps and the exact checks that would settle them.`
 
+/** Appended to every review that asks for a structured verdict (NEXT-1). */
+export const VERDICT_FORMAT_REQUEST = `Structured verdict (append as the VERY LAST line of your reply; omit it when replying ONLY the exact token NO_CONCERNS):
+<verdict>{"severity":"blocker|major|minor","checks":[{"type":"command|file|grep","target":"...","path":"optional","lines":"optional","reason":"optional"}]}</verdict>
+Severity guide: "blocker" = must fix or verify before delivering (broken requirement, failing check, real bug or security hazard); "major" = important issue worth interrupting or fixing now; "minor" = optional polish or note that must NOT block delivery. checks[] lists concrete, runnable things the main model can do (at most 8): a command to run, a file to read, or a pattern to grep.`
+
 /** Appended to a plan review requested before `exit_plan_mode` is submitted. */
 export const PLAN_CHECK_REQUEST = `Additional rules for this plan review:
 - The plan below is about to be shown to the user for approval. Judge the PLAN, not delivered work: it is expected to describe changes that have not been made yet.

@@ -27,11 +27,19 @@ import {
 import { collectRepositoryEvidence } from './git.js'
 import { fitTranscript, transcriptEntries } from './transcript.js'
 import {
+  VERDICT_FORMAT_REQUEST,
   formatRepoRulesBlock,
   isNoConcerns,
   readRepoRules,
   redactSecrets,
 } from './prompts.js'
+import {
+  adoptionSummary,
+  observeToolCall,
+  parseAdvisorReply,
+  pendingBlockerChecks,
+  recordSuggestedChecks,
+} from './verdict.js'
 
 /** How long one resolved route's metadata stays reusable. */
 const ROUTE_INFO_TTL_MS = 60_000
@@ -52,7 +60,7 @@ export function createAdvisorRunner(deps) {
     ctx, stateOf, rootIdOf, effectiveFor,
     timeoutSeconds, adviceMaxChars, toolResultMaxChars,
     diffBudgetChars, ignoreGlobs, reasoningEffortByKind, maxInputTokensPerCall, maxTaskTokens,
-    repoRules,
+    repoRules, structuredVerdict,
   } = deps
 
   /** Active in-flight advisor calls per root task, so a new user message can interrupt them. */
@@ -340,6 +348,15 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
     }
   }
 
+  /** Earlier blocker checks the main model has not acted on yet (NEXT-2). */
+  function pendingBlockersText(state) {
+    const pending = pendingBlockerChecks(state.adoption)
+    if (pending.length === 0) return ''
+    return `\n\n[unexecuted blocker checks from earlier advice — verify whether each was addressed, or explicitly follow up]\n${pending
+      .map(check => `- [round ${check.round}] ${check.type}: ${check.target}${check.reason === undefined ? '' : ` (${check.reason})`}`)
+      .join('\n')}`
+  }
+
   /**
    * Build transcript + execute one advisor review while updating live Host status.
    *
@@ -347,7 +364,7 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
    * `reasoningEffort` / `usedFallback`), so callers report the truth even when
    * the primary route failed over to the backup.
    */
-  async function executeReview({ agent, selection, systemPrompt, requestText, kind, step, signal, withEvidence }) {
+  async function executeReview({ agent, selection, systemPrompt, requestText, kind, step, signal, withEvidence, trigger }) {
     const rootId = rootIdOf(agent)
     const state = stateOf(rootId)
     const round = state.advice.length + 1
@@ -445,7 +462,13 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
       const repoRulesBlock = repoRules === undefined
         ? ''
         : formatRepoRulesBlock(repoRules.relPath, readRepoRules(agent.session?.header?.cwd, repoRules))
-      const fullRequest = `${requestText}${guidelinesBlock}${repoRulesBlock}${evidence === undefined ? '' : `\n\n${evidence}`}`
+      // NEXT-1: the structured-output instructions live at the very end of the
+      // request (never in the system prompt), so the cached prefix is untouched.
+      const verdictBlock = structuredVerdict === false ? '' : `\n\n${VERDICT_FORMAT_REQUEST}`
+      const blockersBlock = kind === 'final' || kind === 'consult' || kind === 'manual'
+        ? pendingBlockersText(state)
+        : ''
+      const fullRequest = `${requestText}${guidelinesBlock}${blockersBlock}${repoRulesBlock}${evidence === undefined ? '' : `\n\n${evidence}`}${verdictBlock}`
 
       // The phase-specific effort (FEAT-5) is resolved against the route's own
       // effort list; an unsupported value degrades to the base selection.
@@ -648,30 +671,80 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
       state.stepsSinceReview = 0
       state.stepsSinceEndCheck = 0
 
-      const noConcerns = kind !== 'consult' && isNoConcerns(result.text) && !result.truncated
+      // NEXT-1: parse the trailing machine-readable blocks out of the reply.
+      // `parsed.verdict` degrades to plain-text behaviour when absent/malformed.
+      const parsed = result.truncated
+        ? { cleanText: result.text, verdict: { parsed: false, severity: 'major', checks: [] }, requirements: undefined }
+        : parseAdvisorReply(result.text, round)
+      const verdict = parsed.verdict
+      const cleanText = parsed.cleanText.length > 0 || result.text.length === 0 ? parsed.cleanText : result.text
+      const noConcerns = kind !== 'consult' && !result.truncated
+        && (isNoConcerns(cleanText) || (verdict.parsed && verdict.severity === 'none' && cleanText.length === 0))
+
+      // NEXT-2: remember the concrete checks so later tool calls can be matched
+      // against them, and clear the ones this review already settled.
+      if (state.adoption === undefined) state.adoption = { checks: [] }
+      if (!noConcerns && verdict.checks.length > 0) {
+        recordSuggestedChecks(state.adoption, verdict.checks, round, verdict.severity)
+      }
+      if (verdict.severity === 'blocker') state.unresolvedBlockerRound = round
+      else if (!noConcerns && state.unresolvedBlockerRound === round) state.unresolvedBlockerRound = undefined
+      else if (noConcerns || (verdict.parsed && verdict.severity !== 'blocker')) {
+        // A later clean review clears the outstanding blocker flag.
+        state.unresolvedBlockerRound = undefined
+      }
+
       state.reviewStats.reviews += 1
       if (noConcerns) state.reviewStats.noConcerns += 1
       else state.reviewStats.advised += 1
-      if (!noConcerns && result.text.length > 0) {
-        const summaryLine = result.text.split('\n').find(line => line.trim().length > 0) ?? ''
-        state.reviewRecent.push({ round, kind, summary: clip(summaryLine.trim(), 160) })
-        if (state.reviewRecent.length > 5) state.reviewRecent.shift()
+      if (!noConcerns) {
+        if (verdict.severity === 'blocker') state.reviewStats.blockers = (state.reviewStats.blockers ?? 0) + 1
+        else if (verdict.severity === 'major') state.reviewStats.majors = (state.reviewStats.majors ?? 0) + 1
+        else if (verdict.severity === 'minor') state.reviewStats.minors = (state.reviewStats.minors ?? 0) + 1
       }
-      setTaskReviews(rootId, { ...state.reviewStats, recent: state.reviewRecent })
+      // FEAT-7: keep an expandable history entry per review (in memory, last 20).
+      const summaryLine = cleanText.split('\n').find(line => line.trim().length > 0) ?? ''
+      const historyEntry = {
+        round,
+        kind,
+        ...(trigger === undefined ? {} : { trigger }),
+        severity: noConcerns ? 'none' : verdict.severity,
+        ...(verdict.parsed ? { parsed: true } : {}),
+        noConcerns,
+        summary: clip(noConcerns ? 'NO_CONCERNS' : (summaryLine.trim() || clip(cleanText, 160)), 160),
+        body: noConcerns ? '' : clip(cleanText, 4000),
+        ...(verdict.checks.length === 0 ? {} : { checks: verdict.checks }),
+        provider: callSelection.provider,
+        model: callSelection.model,
+        ...(usedFallback ? { usedFallback: true } : {}),
+        ...(result.usage?.inputTokens === undefined ? {} : { inputTokens: result.usage.inputTokens }),
+        ...(result.usage?.outputTokens === undefined ? {} : { outputTokens: result.usage.outputTokens }),
+        durationMs,
+        ...(result.truncated ? { truncated: true } : {}),
+        at: Date.now(),
+      }
+      state.reviewRecent.push(historyEntry)
+      while (state.reviewRecent.length > 20) state.reviewRecent.shift()
+      setTaskReviews(rootId, {
+        ...state.reviewStats,
+        adoption: adoptionSummary(state.adoption),
+        recent: state.reviewRecent,
+      })
       if (noConcerns) {
         setLiveStatus(rootId, {
           status: 'no_concerns',
           ...finalStatus,
         })
       } else {
-        const clipped = clip(result.text.length === 0 ? '(the advisor returned an empty answer)' : result.text, adviceMaxChars)
-        if (result.text.length > 0) {
-          state.advice.push({ round, text: clip(result.text, 2000) })
+        const clipped = clip(cleanText.length === 0 ? '(the advisor returned an empty answer)' : cleanText, adviceMaxChars)
+        if (cleanText.length > 0) {
+          state.advice.push({ round, text: clip(cleanText, 2000) })
         }
         setLiveStatus(rootId, {
           status: 'advice',
           ...finalStatus,
           ...(result.truncated ? { truncated: true } : {}),
+          severity: verdict.severity,
           summary: clip(clipped.split('\n').find(l => l.trim().length > 0) ?? '', 120),
         })
       }
@@ -681,11 +754,15 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
         interrupted: false,
         truncated: result.truncated,
         noConcerns,
-        text: result.text,
+        text: cleanText,
         failure: result.failure,
         round,
         omitted: request.omitted,
         usage: result.usage,
+        verdict,
+        severity: noConcerns ? 'none' : verdict.severity,
+        cleanText,
+        durationMs,
         ...routeFields,
       }
     } finally {

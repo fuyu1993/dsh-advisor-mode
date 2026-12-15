@@ -42,6 +42,7 @@ import {
   setRuntimeControls,
   setRuntimeDefaults,
   setTaskBudget,
+  setTaskReviews,
 } from './state.js'
 import {
   DEFAULT_TIMEOUT_SECONDS,
@@ -67,6 +68,7 @@ import {
 } from './prompts.js'
 import { createAdvisorRunner } from './runner.js'
 import { createAdvisorGates, highRiskCategories, normalizeGateConfig } from './gates.js'
+import { adoptionSummary, observeToolCall } from './verdict.js'
 import { isSubagentAgent, registerAdvisorTools } from './tools.js'
 
 export { redactSecrets } from './prompts.js'
@@ -237,6 +239,9 @@ function applyAdvisorPreset(ctx, config = {}) {
   const maxTaskTokens = Number.isFinite(config.maxTaskTokens) && config.maxTaskTokens > 0
     ? Math.round(config.maxTaskTokens)
     : undefined
+  // NEXT-1: structured <verdict> blocks are requested by default; set
+  // `structuredVerdict: false` to keep the old plain-text-only behaviour.
+  const structuredVerdict = config.structuredVerdict !== false
   // FEAT-5: per-review-kind reasoning effort (e.g. periodic: 'low', final: 'high').
   const reasoningEffortByKind = normalizeReasoningEffortByKind(config.reasoningEffortByKind)
   // FEAT-6: the unified-diff character budget (default 24k).
@@ -357,8 +362,13 @@ function applyAdvisorPreset(ctx, config = {}) {
         declined: false,
         usage: emptyUsage(),
         // Review history the selector can show: counts plus one-line summaries.
-        reviewStats: { reviews: 0, noConcerns: 0, advised: 0 },
+        reviewStats: { reviews: 0, noConcerns: 0, advised: 0, blockers: 0, majors: 0, minors: 0 },
         reviewRecent: [],
+        // NEXT-2: checks suggested by earlier reviews and whether the main model
+        // actually acted on them.
+        adoption: { checks: [] },
+        // NEXT-1: round of the latest blocker verdict still awaiting resolution.
+        unresolvedBlockerRound: undefined,
         // Whether the finish reminder was already sent for the current change:
         // the reminder no longer clears `dirty`, so this keeps it from nagging
         // while still letting a follow-up consultation carry repository evidence.
@@ -419,6 +429,7 @@ function applyAdvisorPreset(ctx, config = {}) {
     reasoningEffortByKind,
     maxInputTokensPerCall,
     maxTaskTokens,
+    structuredVerdict,
   })
   const { describeRoute, executeReview, interruptActiveCalls } = runner
 
@@ -513,12 +524,13 @@ function applyAdvisorPreset(ctx, config = {}) {
       withEvidence: true,
     }).then((reviewed) => {
       if (reviewed.interrupted || reviewed.unavailable || reviewed.noConcerns || reviewed.text.length === 0) return
+      // NEXT-1: a "minor" verdict is recorded, never pushed at the model.
+      if (reviewed.severity === 'minor') return
       try {
         const runtimeText = RUNTIME_TEXT[detectLanguage(agent.session.deriveMessages())]
+        const badge = reviewed.severity === 'blocker' ? '[BLOCKER] ' : ''
         agent.steer(createNoticeMessage(
-          `[Advisor manual review (${routeLabel(reviewed.provider ?? selection.provider, reviewed.model ?? selection.model)})]
-
-${clip(reviewed.text, adviceMaxChars)}`,
+          `${badge}[Advisor manual review (${routeLabel(reviewed.provider ?? selection.provider, reviewed.model ?? selection.model)})]\n\n${clip(reviewed.text, adviceMaxChars)}`,
           runtimeText.manualSummary(reviewed.model ?? selection.model),
         ))
       } catch {
@@ -766,6 +778,20 @@ ${clip(reviewed.text, adviceMaxChars)}`,
 
     const result = await next()
 
+    // NEXT-2: adopt the observed call against the checks earlier advice asked
+    // for. Both passing and failing runs count: running the suggested check and
+    // seeing it fail is acting on the advice.
+    observeToolCall(state.adoption, {
+      name: execution.name,
+      arguments: execution.arguments,
+      isError: result?.isError === true,
+      at: Date.now(),
+    })
+    if (state.adoption !== undefined) {
+      const summary = adoptionSummary(state.adoption)
+      if (summary.total > 0) setTaskReviews(rootId, { ...state.reviewStats, adoption: summary, recent: state.reviewRecent })
+    }
+
     if (result?.isError === true) {
       // A failing call repeats the same mistake until something interrupts the
       // loop, so it counts double and feeds the stuck signal.
@@ -895,10 +921,14 @@ ${clip(reviewed.text, adviceMaxChars)}`,
         return decision
       }
 
+      // NEXT-1: a "minor" verdict is recorded in history and the live status
+      // only; it never interrupts the main model.
+      if (reviewed.severity === 'minor') return decision
       const truncNote = reviewed.truncated ? '\n\n[Note: advisor output reached token limit and was truncated.]' : ''
       const reviewedRoute = routeLabel(reviewed.provider ?? selection.provider, reviewed.model ?? selection.model)
       const fallbackNote = reviewed.usedFallback === true ? ' — backup route' : ''
-      const noticeText = `[Advisor periodic review — step ${payload.step} (${reviewedRoute}${fallbackNote})]\n\n${clip(reviewed.text, adviceMaxChars)}${truncNote}`
+      const badge = reviewed.severity === 'blocker' ? '[BLOCKER] ' : ''
+      const noticeText = `${badge}[Advisor periodic review — step ${payload.step} (${reviewedRoute}${fallbackNote})]\n\n${clip(reviewed.text, adviceMaxChars)}${truncNote}`
       const runtimeText = RUNTIME_TEXT[detectLanguage(agent.session.deriveMessages())]
       const summary = (stuck ? runtimeText.stuckSummary : runtimeText.periodicSummary)(payload.step, reviewed.model ?? selection.model)
       const notice = createNoticeMessage(noticeText, summary)
@@ -987,10 +1017,19 @@ ${clip(reviewed.text, adviceMaxChars)}`,
           return
         }
 
+        // NEXT-1: a "minor" verdict is recorded only; it must not interrupt delivery.
+        if (reviewed.severity === 'minor') return
         const truncNote = reviewed.truncated ? '\n\n[Note: advisor output reached token limit and was truncated.]' : ''
         const reviewedRoute = routeLabel(reviewed.provider ?? selection.provider, reviewed.model ?? selection.model)
         const fallbackNote = reviewed.usedFallback === true ? ' — backup route' : ''
-        const noticeText = `[Advisor pre-delivery review (${reviewedRoute}${fallbackNote})]\n\n${clip(reviewed.text, adviceMaxChars)}${truncNote}\n\nAddress any missing requirement or unverified check above before delivering your final answer.`
+        const isBlocker = reviewed.severity === 'blocker'
+        const heading = isBlocker
+          ? `[BLOCKER — advisor pre-delivery review (${reviewedRoute}${fallbackNote})]`
+          : `[Advisor pre-delivery review (${reviewedRoute}${fallbackNote})]`
+        const closing = isBlocker
+          ? 'This is a BLOCKER verdict: do NOT deliver yet. Fix or verify the issue above first, then consult the advisor again before reporting completion.'
+          : 'Address any missing requirement or unverified check above before delivering your final answer.'
+        const noticeText = `${heading}\n\n${clip(reviewed.text, adviceMaxChars)}${truncNote}\n\n${closing}`
         const runtimeText = RUNTIME_TEXT[detectLanguage(agent.session.deriveMessages())]
         agent.steer(createNoticeMessage(noticeText, runtimeText.finalSummary(reviewed.model ?? selection.model)))
       } catch {

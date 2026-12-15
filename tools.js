@@ -479,11 +479,12 @@ const consultTool = {
       unavailable: { type: 'boolean' },
       interrupted: { type: 'boolean' },
       fallback: { type: 'boolean' },
+      severity: { type: 'string' },
       spend: { type: 'string' },
       note: { type: 'string' },
     }, ['advice', 'provider', 'model', 'round']),
     render: (_args, value) => text([
-      `Advisor · ${value.provider} / ${value.model}${value.round === undefined ? '' : ` · round ${value.round}`}`,
+      `Advisor · ${value.provider} / ${value.model}${value.round === undefined ? '' : ` · round ${value.round}`}${value.severity === undefined ? '' : ` · ${value.severity.toUpperCase()}`}`,
       '',
       value.advice,
       ...value.note === undefined ? [] : ['', value.note],
@@ -590,12 +591,25 @@ const consultTool = {
       ? undefined
       : `${reviewed.usage.inputTokens ?? 0} in / ${reviewed.usage.outputTokens ?? 0} out`
     const spend = usageLine(state.usage)
+    // NEXT-1: a graded verdict is surfaced next to the advice; a minor one is
+    // flagged as non-blocking so the model does not treat it as a delivery stop.
+    const severity = reviewed.severity ?? reviewed.verdict?.severity
+    const gradeNote = severity === undefined || severity === 'none'
+      ? undefined
+      : severity === 'minor'
+        ? 'Severity: MINOR — optional note, not a delivery blocker.'
+        : severity === 'major'
+          ? 'Severity: MAJOR — address this before delivering.'
+          : 'Severity: BLOCKER — do not deliver until this is fixed or verified. The user cannot accept delivery while a blocker is unresolved; fix it, then consult the advisor again.'
+    if (notes.length > 0 && gradeNote !== undefined) notes.push(gradeNote)
+    else if (gradeNote !== undefined) notes.push(gradeNote)
     return {
       advice,
       provider: answeredProvider,
       model: answeredModel,
       round: reviewed.round,
       omitted: reviewed.omitted,
+      ...(severity === undefined ? {} : { severity }),
       ...(usage === undefined ? {} : { usage }),
       ...(spend === undefined ? {} : { spend }),
       ...(notes.length === 0 ? {} : { note: notes.join(' · ') }),
