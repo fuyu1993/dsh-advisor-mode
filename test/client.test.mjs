@@ -54,7 +54,12 @@ globalThis.fetch = async (url, init) => {
         selectionScope: urlText.includes('override-only') ? 'global' : 'session',
         mainModel: 'm4',
         mainProvider: 'mock',
-        reviews: { reviews: 3, noConcerns: 2, advised: 1, recent: [{ round: 2, kind: 'final', summary: 'Check the retry path' }] },
+        reviews: {
+          reviews: 3, noConcerns: 2, advised: 1, blockers: 1, majors: 1, minors: 0,
+          adoption: { total: 2, executed: 1, pending: 1, pendingBlockers: 1, rate: 0.5 },
+          recent: [{ round: 2, kind: 'final', summary: 'Check the retry path', severity: 'blocker', body: 'Full advisor reply body.\nDetailed finding.', inputTokens: 900, outputTokens: 120, durationMs: 2100, model: 'm4' }],
+        },
+        requirements: { items: [{ id: 'R1', text: 'Keep the API backwards compatible', status: 'open', source: 'advisor' }], stale: false },
         ...(rulesDisabled
           ? { reviewGuidelinesDisabled: true, reviewGuidelinesScope: 'session' }
           : urlText.includes('tpl-adv')
@@ -300,8 +305,18 @@ assert.match(dialogText, /本任务顾问用量/)
 assert.match(dialogText, /次调用/)
 assert.match(dialogText, /与当前主模型相同/)
 assert.match(dialogText, /本任务审阅/)
-assert.match(dialogText, /近期建议/)
+assert.match(dialogText, /审阅历史/)
 assert.match(dialogText, /Check the retry path/)
+// FEAT-7: history entries expand to the full body with severity/trigger/tokens.
+assert.match(dialogText, /Full advisor reply body\.\nDetailed finding\./)
+assert.match(dialogText, /交付复核/)
+assert.match(dialogText, /阻断/)
+assert.match(dialogText, /in 900 · out 120/)
+// NEXT-2: adoption is visible.
+assert.match(dialogText, /采纳率: 1\/2 \(50%\)/)
+// NEXT-3: the anchored requirements list and its editor are shown.
+assert.match(dialogText, /锚定需求清单 \(1\)/)
+assert.match(dialogText, /Keep the API backwards compatible/)
 assert.match(dialogText, /默认/)
 const intervalInput = findNode(dialogPanel, node => node.type === 'input' && node.props?.type === 'number')
 assert.ok(intervalInput, 'a custom review interval input is rendered')

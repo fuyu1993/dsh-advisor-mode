@@ -96,7 +96,21 @@ window.__ModuleLoader__.load({
           statsReviews: '次',
           statsConcerns: '无问题',
           statsAdvised: '建议',
-          recentLabel: '近期建议',
+          recentLabel: '审阅历史',
+          adoptionLabel: '采纳率',
+          severityBlocker: '阻断',
+          severityMajor: '重要',
+          severityMinor: '轻微',
+          severityNone: '无问题',
+          triggerLabel: '触发',
+          requirementsLabel: '锚定需求清单',
+          requirementsStale: '可能过期',
+          requirementsPlaceholder: '每行一条需求（可手动修正顾问归纳的清单）…',
+          requirementsSave: '保存需求',
+          requirementsHint: '从你的消息中归纳的需求，每次审阅都会附带核对；你手动修改的条目会被固定，不会被顾问覆盖。',
+          compactionWaiting: '顾问核对压缩摘要中',
+          compactionNoConcerns: '顾问压缩后核对：需求未丢失',
+          triggerKinds: { consult: '按需咨询', periodic: '定期巡检', stuck: '异常巡检', final: '交付复核', plan: '方案把关', risk: '风险前检', manual: '手动审阅', compaction: '压缩后核对' },
           guidelinesLabel: '自定义审阅规则',
           guidelinesActive: '已启用',
           guidelinesDisabled: '本会话已禁用',
@@ -195,7 +209,21 @@ window.__ModuleLoader__.load({
           statsReviews: 'total',
           statsConcerns: 'no concerns',
           statsAdvised: 'advised',
-          recentLabel: 'Recent advice',
+          recentLabel: 'Review history',
+          adoptionLabel: 'Adoption',
+          severityBlocker: 'blocker',
+          severityMajor: 'major',
+          severityMinor: 'minor',
+          severityNone: 'none',
+          triggerLabel: 'trigger',
+          requirementsLabel: 'Anchored requirements',
+          requirementsStale: 'possibly stale',
+          requirementsPlaceholder: 'One requirement per line (correct the advisor\'s list if needed)…',
+          requirementsSave: 'Save requirements',
+          requirementsHint: 'Requirements derived from your messages; every review checks against them. Items you edit are pinned and never overwritten by the advisor.',
+          compactionWaiting: 'Advisor auditing the compaction',
+          compactionNoConcerns: 'Post-compaction audit: requirements preserved',
+          triggerKinds: { consult: 'consult', periodic: 'periodic', stuck: 'stuck', final: 'final', plan: 'plan', risk: 'risk', manual: 'manual', compaction: 'compaction' },
           guidelinesLabel: 'Custom review rules',
           guidelinesActive: 'active',
           guidelinesDisabled: 'disabled here',
@@ -335,6 +363,11 @@ window.__ModuleLoader__.load({
       .dsh-adv-recent{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary,#888)}
       .dsh-adv-recent summary{cursor:pointer;user-select:none}
       .dsh-adv-recent-item{padding:2px 0;color:var(--dsw-alias-label-secondary,#666);white-space:normal;word-break:break-word}
+      .dsh-adv-recent-entry{padding:2px 0;color:var(--dsw-alias-label-secondary,#666)}
+      .dsh-adv-recent-entry summary{cursor:pointer;user-select:none}
+      .dsh-adv-recent-meta{padding:2px 0 0 10px;color:var(--dsw-alias-label-tertiary,#888);font-size:10px}
+      .dsh-adv-recent-body{padding:4px 0 4px 10px;color:var(--dsw-alias-label-secondary,#666);white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto}
+      .dsh-adv-requirements-list{padding:2px 0;max-height:160px;overflow:auto}
       .dsh-adv-row-main{display:flex;flex-direction:column;min-width:0;flex:1}
       .dsh-adv-row-top{display:flex;align-items:center;gap:6px;min-width:0}
       .dsh-adv-row-name{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -443,6 +476,7 @@ window.__ModuleLoader__.load({
       if (kind === 'plan') return copy.planWaiting
       if (kind === 'risk') return copy.riskWaiting
       if (kind === 'manual') return copy.manualWaiting
+      if (kind === 'compaction') return copy.compactionWaiting
       return copy.waiting
     }
 
@@ -451,6 +485,7 @@ window.__ModuleLoader__.load({
       if (kind === 'manual') return copy.noConcernsManual
       if (kind === 'plan') return copy.noConcernsPlan
       if (kind === 'risk') return copy.noConcernsRisk
+      if (kind === 'compaction') return copy.compactionNoConcerns
       return copy.noConcerns
     }
 
@@ -825,6 +860,17 @@ window.__ModuleLoader__.load({
               emit()
             } catch {}
           })
+          es.addEventListener('requirements', (event) => {
+            try {
+              const payload = JSON.parse(event.data)
+              const prev = bySession.get(sessionId) ?? {}
+              bySession.set(sessionId, {
+                ...prev,
+                ...(payload.requirements === undefined ? {} : { requirements: payload.requirements }),
+              })
+              emit()
+            } catch {}
+          })
           es.addEventListener('budget', (event) => {
             try {
               const payload = JSON.parse(event.data)
@@ -888,6 +934,7 @@ window.__ModuleLoader__.load({
                   budget: next.budget,
                   budgetPaused: next.budgetPaused,
                   maxTaskTokens: next.maxTaskTokens,
+                  requirements: next.requirements,
                   providers: prev.providers,
                 }
             bySession.set(key, merged)
@@ -935,6 +982,25 @@ window.__ModuleLoader__.load({
         const payload = await response.json().catch(() => ({}))
         await load(sessionId, false, false).catch(() => {})
         if (!response.ok) throw new Error(payload.error ?? `HTTP ${response.status}`)
+        return payload
+      }
+
+      /** NEXT-3: replace the anchored requirements list from the settings panel. */
+      async function updateRequirements(sessionId, items) {
+        const response = await fetch('/api/advisor-mode/requirements', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ ...(sessionId ? { sessionId } : {}), items }),
+        })
+        const payload = await response.json().catch(() => ({}))
+        if (!response.ok) throw new Error(payload.error ?? `HTTP ${response.status}`)
+        const key = sessionId ?? '__global__'
+        const prev = bySession.get(key)
+        if (prev !== undefined && payload.requirements !== undefined) {
+          bySession.set(key, { ...prev, requirements: payload.requirements })
+        }
+        emit()
         return payload
       }
 
@@ -1016,6 +1082,7 @@ window.__ModuleLoader__.load({
         dismissNoConcerns,
         cancelReview,
         triggerReview,
+        updateRequirements,
         ensureStyle,
         emit,
       }
@@ -1091,6 +1158,9 @@ window.__ModuleLoader__.load({
       const [intervalDraft, setIntervalDraft] = useState('')
       const [guidelinesDraft, setGuidelinesDraft] = useState('')
       const [guidelinesEditing, setGuidelinesEditing] = useState(false)
+      const [requirementsEditing, setRequirementsEditing] = useState(false)
+      const [requirementsDraft, setRequirementsDraft] = useState('')
+      const [requirementsBusy, setRequirementsBusy] = useState(false)
       const [highlight, setHighlight] = useState(0)
       const [keyboardActive, setKeyboardActive] = useState(false)
       const dialogRef = useRef(null)
@@ -1111,6 +1181,8 @@ window.__ModuleLoader__.load({
         const initial = store.sessionStatus(sessionId)
         setGuidelinesDraft(initial.reviewGuidelines ?? '')
         setGuidelinesEditing(false)
+        setRequirementsEditing(false)
+        setRequirementsDraft('')
         setHighlight(0)
         setKeyboardActive(false)
         void store.load(sessionId, false, true).catch((cause) => {
@@ -1267,6 +1339,34 @@ window.__ModuleLoader__.load({
         void applyPatch({ reviewGuidelines: null }, { alsoDefault: false })
       }
 
+      // NEXT-3: the anchored requirement list, with a small line-per-item editor.
+      const requirementItems = state.requirements?.items ?? []
+      const requirementsText = requirementsEditing
+        ? requirementsDraft
+        : requirementItems.map(item => item.text).join('\n')
+      const saveRequirements = async () => {
+        if (requirementsBusy) return
+        setRequirementsBusy(true)
+        try {
+          const lines = requirementsDraft.split('\n').map(line => line.trim()).filter(line => line.length > 0)
+          await store.updateRequirements(sessionId, lines.map(line => ({ text: line })))
+          setRequirementsEditing(false)
+          setRequirementsDraft('')
+        } catch (cause) {
+          setError(cause instanceof Error ? cause.message : String(cause))
+        } finally {
+          setRequirementsBusy(false)
+        }
+      }
+      const severityBadge = (severity) => {
+        if (severity === 'blocker') return copy.severityBlocker
+        if (severity === 'major') return copy.severityMajor
+        if (severity === 'minor') return copy.severityMinor
+        if (severity === 'none') return copy.severityNone
+        return undefined
+      }
+      const triggerLabel = (kind) => copy.triggerKinds?.[kind] ?? kind ?? ''
+
       return ReactDOM.createPortal(
         h('div', {
           className: 'dsh-adv-overlay',
@@ -1407,11 +1507,69 @@ window.__ModuleLoader__.load({
               ? null
               : h('div', { className: 'dsh-adv-spend', key: 'reviews' },
                   `${copy.statsLabel}: ${state.reviews.reviews} ${copy.statsReviews} · ${state.reviews.noConcerns ?? 0} ${copy.statsConcerns} · ${state.reviews.advised} ${copy.statsAdvised}`),
+            state.reviews?.adoption?.total > 0
+              ? h('div', { className: 'dsh-adv-spend', key: 'adoption' },
+                  `${copy.adoptionLabel}: ${state.reviews.adoption.executed}/${state.reviews.adoption.total} (${Math.round((state.reviews.adoption.rate ?? 0) * 100)}%)` +
+                  (state.reviews.adoption.pendingBlockers > 0 ? ` · ${state.reviews.adoption.pendingBlockers} !` : ''))
+              : null,
             state.reviews?.recent?.length > 0
               ? h('details', { className: 'dsh-adv-recent', key: 'recent' }, [
                   h('summary', { key: 's' }, `${copy.recentLabel} (${state.reviews.recent.length})`),
-                  ...state.reviews.recent.map((item, index) =>
-                    h('div', { className: 'dsh-adv-recent-item', key: index }, `[${item.round}] ${item.summary}`)),
+                  // FEAT-7: every entry expands to the full advice body, its
+                  // trigger kind and severity, plus token and timing details.
+                  ...state.reviews.recent.map((item, index) => {
+                    const badge = severityBadge(item.severity)
+                    const meta = [
+                      triggerLabel(item.kind),
+                      badge,
+                      typeof item.durationMs === 'number' && item.durationMs > 0 ? `${(item.durationMs / 1000).toFixed(1)}s` : undefined,
+                      typeof item.inputTokens === 'number' ? `in ${item.inputTokens}` : undefined,
+                      typeof item.outputTokens === 'number' ? `out ${item.outputTokens}` : undefined,
+                      item.model,
+                    ].filter(part => part !== undefined && part !== '').join(' · ')
+                    return typeof item.body === 'string' && item.body.length > 0
+                      ? h('details', { className: 'dsh-adv-recent-entry', key: index }, [
+                          h('summary', { key: 's' }, `[${item.round}] ${item.summary}`),
+                          meta.length === 0 ? null : h('div', { className: 'dsh-adv-recent-meta', key: 'm' }, meta),
+                          h('div', { className: 'dsh-adv-recent-body', key: 'b' }, item.body),
+                        ])
+                      : h('div', { className: 'dsh-adv-recent-item', key: index }, [
+                          h('div', { key: 's' }, `[${item.round}] ${item.summary}`),
+                          meta.length === 0 ? null : h('div', { className: 'dsh-adv-recent-meta', key: 'm' }, meta),
+                        ])
+                  }),
+                ])
+              : null,
+            // NEXT-3: the anchored requirement list, user-editable.
+            state.requirements !== undefined && (state.requirements.items?.length > 0 || requirementsEditing)
+              ? h('details', { className: 'dsh-adv-recent dsh-adv-requirements', key: 'requirements' }, [
+                  h('summary', { key: 's' }, `${copy.requirementsLabel} (${state.requirements.items?.length ?? 0})` +
+                    (state.requirements.stale === true ? ` · ${copy.requirementsStale}` : '')),
+                  h('div', { className: 'dsh-adv-hint', key: 'hint' }, copy.requirementsHint),
+                  requirementsEditing
+                    ? h('textarea', {
+                        className: 'dsh-adv-guidelines-area',
+                        key: 'area',
+                        rows: 3,
+                        placeholder: copy.requirementsPlaceholder,
+                        value: requirementsText,
+                        onChange: (e) => setRequirementsDraft(e.target.value),
+                      })
+                    : h('div', { className: 'dsh-adv-requirements-list', key: 'list' },
+                        ...(state.requirements.items ?? []).map(item =>
+                          h('div', { className: 'dsh-adv-recent-item', key: item.id },
+                            `${item.id} · ${item.text}${item.source === 'user' ? ' ★' : ''}`))),
+                  h('div', { className: 'dsh-adv-guidelines-foot', key: 'foot' },
+                    requirementsEditing
+                      ? h('button', { type: 'button', className: 'dsh-adv-btn dsh-adv-primary', disabled: requirementsBusy, onClick: () => void saveRequirements() }, copy.requirementsSave)
+                      : h('button', {
+                          type: 'button',
+                          className: 'dsh-adv-btn',
+                          onClick: () => {
+                            setRequirementsDraft(requirementItems.map(item => item.text).join('\n'))
+                            setRequirementsEditing(true)
+                          },
+                        }, copy.guidelinesSave)),
                 ])
               : null,
             h('div', { className: 'dsh-adv-guidelines', key: 'guidelines' }, [

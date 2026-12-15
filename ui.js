@@ -404,6 +404,11 @@ export function apply(ctx) {
       const session = ctx.get('sessions')?.get(sessionId)
       const rootId = rootSessionIdOf(ctx, session) ?? sessionId
       const items = normalizeUserRequirements(body.items)
+      // A submission where every entry is blank/invalid is a no-op, not a wipe.
+      if (body.items.length > 0 && items.length === 0) {
+        const existing = loadSessionHistory(rootId)?.requirements
+        return json(res, 200, { requirements: existing ?? { items: [], stale: false, version: 0, updatedAt: Date.now() } })
+      }
       const controls = getRuntimeControls()
       if (controls?.updateRequirements !== undefined) {
         const result = controls.updateRequirements(rootId, items)

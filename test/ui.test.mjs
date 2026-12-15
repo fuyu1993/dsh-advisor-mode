@@ -498,4 +498,73 @@ const budgetState = await call('/api/advisor-mode/state', request({ url: '/api/a
 assert.equal(budgetState.json.budgetPaused, true)
 assert.equal(budgetState.json.budget.limit, 4000)
 
+// 16. NEXT-3: user-corrected anchored requirements are saved, pinned as user
+// items, broadcast and returned by the state route. Loopback + same-origin JSON
+// only, length-capped, and a blank submission never wipes an existing list.
+assert.ok(routes.has('/api/advisor-mode/requirements'))
+const { getTaskRequirements } = await import('../state.js')
+const { loadSessionHistory } = await import('../history.js')
+const reqPayload = JSON.stringify({ sessionId: 'session-active', items: [{ text: 'Keep the API backwards compatible.' }, { text: '  ' }, { text: 'Add a retry with backoff.' }] })
+const reqSaved = await call('/api/advisor-mode/requirements', request({ method: 'POST', body: reqPayload }))
+assert.equal(reqSaved.status, 200)
+assert.equal(reqSaved.json.requirements.items.length, 2)
+assert.equal(reqSaved.json.requirements.items[0].text, 'Keep the API backwards compatible.')
+assert.equal(reqSaved.json.requirements.items[0].source, 'user', 'a panel edit is pinned as user-authored')
+assert.equal(reqSaved.json.requirements.stale, false)
+// The runtime control is not loaded in this process: the edit is persisted and
+// picked up on resume.
+const persisted = loadSessionHistory('session-active')
+assert.equal(persisted.requirements.items.length, 2)
+// The state route serves the persisted list when memory is empty.
+const stateReq = await call('/api/advisor-mode/state', request({ url: '/api/advisor-mode/state?sessionId=session-active&providers=0' }))
+assert.equal(stateReq.json.requirements.items[1].text, 'Add a retry with backoff.')
+// A blank submission is a no-op, not a wipe.
+const reqBlank = await call('/api/advisor-mode/requirements', request({ method: 'POST', body: JSON.stringify({ sessionId: 'session-active', items: ['   ', {}] }) }))
+assert.equal(reqBlank.status, 200)
+assert.equal(loadSessionHistory('session-active').requirements.items.length, 2, 'invalid items never wipe the saved list')
+// Rejections: cross-origin, wrong method, wrong content type, missing session, non-array items.
+assert.equal((await call('/api/advisor-mode/requirements', request({ method: 'POST', origin: 'https://evil.example', body: reqPayload }))).status, 403)
+assert.equal((await call('/api/advisor-mode/requirements', request({ method: 'GET' }))).status, 405)
+assert.equal((await call('/api/advisor-mode/requirements', request({ method: 'POST', contentType: 'text/plain', body: reqPayload }))).status, 415)
+assert.equal((await call('/api/advisor-mode/requirements', request({ method: 'POST', body: JSON.stringify({ items: [] }) }))).status, 400)
+assert.equal((await call('/api/advisor-mode/requirements', request({ method: 'POST', body: JSON.stringify({ sessionId: 'session-active', items: 'nope' }) }))).status, 400)
+assert.equal((await call('/api/advisor-mode/requirements', request({ method: 'POST', remote: '10.0.0.5', body: reqPayload }))).status, 403)
+// Length caps: text is clipped to 240 chars, at most 25 items are kept.
+const many = await call('/api/advisor-mode/requirements', request({
+  method: 'POST',
+  body: JSON.stringify({ sessionId: 'session-active', items: Array.from({ length: 40 }, (_, i) => ({ text: `requirement ${i} ${'x'.repeat(200)}` })) }),
+}))
+if (many.status !== 200) console.error('MANY-DEBUG', many.status, many.body)
+assert.equal(many.status, 200)
+assert.equal(many.json.requirements.items.length, 25)
+assert.ok(many.json.requirements.items[0].text.length <= 240)
+void getTaskRequirements
+
+// 17. FEAT-7: after in-memory registries are cleared (a Host restart), the
+// state route falls back to the persisted history for usage, reviews and recent.
+setTaskUsage('session-persisted', { calls: 4, input: 2000, output: 500, cached: 100, thinking: 0, durationMs: 3000, unavailable: 0, truncated: 0 })
+setTaskReviews('session-persisted', {
+  reviews: 4, noConcerns: 2, advised: 2, blockers: 1, majors: 1, minors: 0,
+  adoption: { total: 3, executed: 2, pending: 1, pendingBlockers: 1, rate: 0.67 },
+  recent: [{ round: 3, kind: 'consult', summary: 'Check it', body: 'the full body', severity: 'major', at: 5 }],
+})
+const { saveSessionHistory } = await import('../history.js')
+saveSessionHistory('session-persisted', {
+  usage: { calls: 4, input: 2000, output: 500, cached: 100, thinking: 0, durationMs: 3000, unavailable: 0, truncated: 0 },
+  reviewStats: { reviews: 4, noConcerns: 2, advised: 2, blockers: 1, majors: 1, minors: 0 },
+  adoption: { total: 3, executed: 2, pending: 1, pendingBlockers: 1, rate: 0.67 },
+  recent: [{ round: 3, kind: 'consult', summary: 'Check it', body: 'the full body', severity: 'major', at: 5 }],
+  requirements: { items: [{ id: 'R1', text: 'Persisted requirement', status: 'open', source: 'advisor', updatedAt: 1 }], stale: true },
+})
+for (const key of ['task-usage', 'task-reviews', 'task-requirements']) delete globalThis[Symbol.for(`dsh-advisor-mode.${key}`)]
+const afterRestart = await call('/api/advisor-mode/state', request({ url: '/api/advisor-mode/state?sessionId=session-persisted&providers=0' }))
+assert.equal(afterRestart.status, 200)
+assert.equal(afterRestart.json.usage.calls, 4)
+assert.equal(afterRestart.json.reviews.reviews, 4)
+assert.equal(afterRestart.json.reviews.adoption.executed, 2)
+assert.equal(afterRestart.json.reviews.recent.length, 1)
+assert.equal(afterRestart.json.reviews.recent[0].body, undefined, 'the state route never serves a persisted full body')
+assert.equal(afterRestart.json.requirements.items[0].text, 'Persisted requirement')
+assert.equal(afterRestart.json.requirements.stale, true)
+
 console.log('advisor-mode UI tests passed')
