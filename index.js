@@ -209,6 +209,15 @@ function applyAdvisorPreset(ctx, config = {}) {
   const diffBudgetChars = Number.isFinite(config.diffBudgetChars)
     ? Math.min(120_000, Math.max(4_000, Math.round(config.diffBudgetChars)))
     : DEFAULT_DIFF_BUDGET_CHARS
+  // FEAT-6: custom ignore globs, applied to the diff chunks and to the
+  // untracked excerpts before the budget is spent (lockfiles keep their own
+  // built-in deprioritisation; credential files keep their masking).
+  const ignoreGlobs = Array.isArray(config.ignoreGlobs)
+    ? config.ignoreGlobs
+      .filter(glob => typeof glob === 'string' && glob.trim().length > 0)
+      .slice(0, 64)
+      .map(glob => glob.trim().slice(0, 200))
+    : []
 
   const configDefaults = {
     selection: normalizeSelection(
@@ -329,6 +338,7 @@ function applyAdvisorPreset(ctx, config = {}) {
     adviceMaxChars,
     toolResultMaxChars,
     diffBudgetChars,
+    ignoreGlobs,
     reasoningEffortByKind,
     maxInputTokensPerCall,
     maxTaskTokens,

@@ -33,6 +33,8 @@ const ROUTE_INFO_TTL_MS = 60_000
 /** A Host that cannot describe a route quickly must not delay the review. */
 const ROUTE_INFO_TIMEOUT_MS = 2_000
 const ROUTE_INFO_CACHE_LIMIT = 32
+/** Working trees whose last-reviewed snapshot one task may remember. */
+const MAX_TRACKED_REVIEW_SNAPSHOTS = 16
 
 /**
  * Build the review runner for one preset instance.
@@ -44,7 +46,7 @@ export function createAdvisorRunner(deps) {
   const {
     ctx, stateOf, rootIdOf, effectiveFor,
     timeoutSeconds, adviceMaxChars, toolResultMaxChars,
-    diffBudgetChars, reasoningEffortByKind, maxInputTokensPerCall, maxTaskTokens,
+    diffBudgetChars, ignoreGlobs, reasoningEffortByKind, maxInputTokensPerCall, maxTaskTokens,
   } = deps
 
   /** Active in-flight advisor calls per root task, so a new user message can interrupt them. */
@@ -331,16 +333,27 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
       // The trees that actually changed come first; the session cwd is only a
       // fallback for a task whose writes were never observed.
       const evidenceBudget = Math.max(8_000, Math.round(diffBudgetChars / Math.max(1, evidenceCwds.length)))
+      // FEAT-6: a tree the task already reviewed successfully sends an
+      // incremental diff (only what changed since that snapshot, plus the full
+      // diff --stat), so consecutive reviews do not re-pay for the same lines.
+      const snapshots = state.reviewedSnapshots instanceof Map ? state.reviewedSnapshots : new Map()
       const [info, evidenceParts] = await Promise.all([
         describeRoute(selection, reviewSignal, { cacheKey: rootId, timeoutMs: ROUTE_INFO_TIMEOUT_MS }).catch(() => undefined),
         withEvidence === true
           ? Promise.all(evidenceCwds.map(cwd =>
-              collectRepositoryEvidence(cwd, reviewSignal, evidenceBudget).catch(() => undefined)))
+              collectRepositoryEvidence(cwd, reviewSignal, {
+                charBudget: evidenceBudget,
+                ignoreGlobs,
+                ...(snapshots.has(cwd) ? { previousSnapshot: snapshots.get(cwd) } : {}),
+              }).catch(() => undefined)))
           : Promise.resolve([]),
       ])
       // One section per working tree: the review must be able to tell which
       // tree a change came from when a subagent worked in its own worktree.
-      const evidence = evidenceParts.filter(part => typeof part === 'string').join('\n\n') || undefined
+      const evidence = evidenceParts
+        .filter(part => typeof part === 'object' && part !== null)
+        .map(part => part.text)
+        .join('\n\n') || undefined
 
       const messages = agent.session.deriveMessages()
       const { system, entries } = transcriptEntries(messages, { toolResultMaxChars })
@@ -530,6 +543,23 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
           usage: result.usage,
           ...routeFields,
         }
+      }
+
+      // FEAT-6: remember what this review actually saw, so the next review of
+      // the same tree can send only the delta. Snapshots are committed only on a
+      // real verdict: an interrupted or failed review saw nothing to remember.
+      if (state.reviewedSnapshots instanceof Map) {
+        evidenceCwds.forEach((cwd, index) => {
+          const part = evidenceParts[index]
+          if (part !== undefined && part !== null && part.snapshot !== undefined) {
+            state.reviewedSnapshots.set(cwd, part.snapshot)
+            while (state.reviewedSnapshots.size > MAX_TRACKED_REVIEW_SNAPSHOTS) {
+              const oldest = state.reviewedSnapshots.keys().next().value
+              if (oldest === undefined) break
+              state.reviewedSnapshots.delete(oldest)
+            }
+          }
+        })
       }
 
       state.lastUnavailable = false
