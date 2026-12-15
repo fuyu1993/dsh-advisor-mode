@@ -131,9 +131,12 @@ export function mergeAdvisorRequirements(state, incoming, now = Date.now()) {
   }
   state.items = next
   if (state.items.length > MAX_REQUIREMENTS) state.items = state.items.slice(0, MAX_REQUIREMENTS)
-  state.version = (state.version ?? 0) + 1
-  state.updatedAt = now
-  return JSON.stringify(state.items) !== before || true
+  const changed = JSON.stringify(state.items) !== before
+  if (changed) {
+    state.version = (state.version ?? 0) + 1
+    state.updatedAt = now
+  }
+  return changed
 }
 
 /** The next free `R<n>` id for one list. */

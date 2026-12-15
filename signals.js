@@ -41,7 +41,10 @@ export const MUTATING_TOOL_NAMES = new Set([
 const VERIFICATION_PATTERNS = [
   { category: 'typecheck', re: /\b(?:tsc\b|mypy\b|pyright\b|flow\s+check\b|vue-tsc\b|svelte-check\b)/i },
   { category: 'lint', re: /\b(?:eslint\b|biome\s+(?:check|lint)\b|ruff\s+check\b|flake8\b|shellcheck\b|stylelint\b|prettier\s+--check\b|golangci-lint\b|clippy\b|lint\b)/i },
-  { category: 'test', re: /\b(?:npm (?:run )?test|pnpm (?:run )?test|yarn (?:run )?test|bun (?:run )?test|node --test|vitest\b|jest\b|pytest\b|python3? -m pytest\b|unittest\b|cargo test\b|go test\b|dotnet test\b|mvn (?:test|verify)\b|gradle\w* test\b|rspec\b|phpunit\b|bats\b|test\b)/i },
+  // `test` is only a verification run as a run subcommand (`npm test`) or a
+  // known runner (`pytest`, `cargo test`, `node --test`, …). A bare word such as
+  // `cat test.txt` or `rm -rf test/` is not a test run.
+  { category: 'test', re: /\b(?:npm (?:run )?test|pnpm (?:run )?test|yarn (?:run )?test|bun (?:run )?test|node --test|vitest\b|jest\b|pytest\b|python3? -m (?:pytest|unittest)\b|unittest\b|cargo test\b|go test\b|dotnet test\b|mvn (?:test|verify)\b|gradle\w* test\b|rspec\b|phpunit\b|bats\b)/i },
   { category: 'build', re: /\b(?:npm run build|pnpm (?:run )?build|yarn build|vite build|cargo build\b|go build\b|make\b|tsc\s+-p\b|webpack\b|rollup\b)/i },
 ]
 
@@ -290,7 +293,7 @@ export function isCriticalPath(path) {
   if (/(?:^|\/)(?:package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|Cargo\.lock|poetry\.lock|Gemfile\.lock|composer\.lock|go\.sum)$/i.test(normalized)) return false
   if (/(?:^|\/)\.github\//.test(normalized)) return true
   if (/(?:^|\/)migrations?\//i.test(normalized) || /\.sql$/i.test(normalized)) return true
-  if (/(?:^|\/)auth[^/]*/i.test(normalized)) return true
+  if (/(?:^|\/)(?:auth|authn|authz|oauth2?|jwt|session|security|crypto)(?:[._-]|\/|$)/i.test(normalized)) return true
   if (/(?:^|\/)(?:package\.json|Cargo\.toml|go\.mod|pyproject\.toml|requirements[\w.-]*\.txt|Gemfile|pom\.xml|build\.gradle(?:\.kts)?)$/i.test(normalized)) return true
   return false
 }
@@ -355,9 +358,7 @@ export function observeRiskSignal(risk, config, observation) {
   if (MUTATING_TOOL_NAMES.has(name)) {
     const path = args.path ?? args.file_path ?? args.file ?? args.filename
     if (typeof path === 'string' && path.length > 0) {
-      // A write sets the content; an edit changes it.
-      if (name === 'write') risk.recentEdits.push({ path, at: now })
-      else risk.recentEdits.push({ path, at: now })
+        risk.recentEdits.push({ path, at: now })
       const count = risk.recentEdits.filter(entry => entry.path === path).length
       if (config.thrash && count >= config.thrashEdits) {
         trigger('thrash', `${path} edited ${count} times within 10 minutes`)
