@@ -1247,7 +1247,7 @@ function applyAdvisorPreset(ctx, config = {}) {
           : `[Advisor pre-delivery review (${reviewedRoute}${fallbackNote})]`
         const closing = isBlocker
           ? 'This is a BLOCKER verdict: do NOT deliver yet. Fix or verify the issue above first, then consult the advisor again before reporting completion.'
-          : 'The earlier BLOCKER was not confirmed unresolved; address any missing requirement or unverified check above before delivering your final answer.'
+          : 'The earlier BLOCKER was not confirmed resolved; address any missing requirement or unverified check above before delivering your final answer.'
         const noticeText = `${heading}\n\n${clip(reviewed.text, adviceMaxChars)}${truncNote}\n\n${closing}`
         const runtimeText = RUNTIME_TEXT[detectLanguage(agent.session.deriveMessages())]
         agent.steer(createNoticeMessage(noticeText, runtimeText.finalSummary(reviewed.model ?? selection.model)))
