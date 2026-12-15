@@ -62,6 +62,10 @@ globalThis.fetch = async (url, init) => {
             : { reviewGuidelines: 'Check concurrency safety.', reviewGuidelinesScope: 'global' }),
         hasSessionOverride: true,
         usage: { calls: 2, input: 1200, output: 300, cached: 0, thinking: 0, durationMs: 4200, unavailable: 0, truncated: 0 },
+        // FEAT-4: the token budget pause and its UI warning line.
+        ...(urlText.includes('budget-adv')
+          ? { budgetPaused: true, budget: { paused: true, spent: 5000, limit: 4000 }, maxTaskTokens: 4000 }
+          : {}),
         live: thinking
           // OPT-3: a thinking model that has produced no reasoning text yet must
           // still show the phase; the old inline branches dropped the line.
@@ -76,7 +80,9 @@ globalThis.fetch = async (url, init) => {
               startedAt: Date.now() - 40_000,
               updatedAt: Date.now(),
             }
-          : { status: 'unavailable', kind: 'final', provider: 'mock', model: 'm4', summary: 'gateway down', updatedAt: Date.now() },
+          : urlText.includes('cancel-adv')
+            ? { status: 'cancelled', kind: 'manual', provider: 'mock', model: 'm4', updatedAt: Date.now() }
+            : { status: 'unavailable', kind: 'final', provider: 'mock', model: 'm4', summary: 'gateway down', updatedAt: Date.now() },
         // OPT-2: a lite poll can settle `ready` while the directory is absent.
         ...(noCatalog
           ? {}
@@ -144,6 +150,9 @@ const sessionsMap = {
   'sub-adv': { id: 'sub-adv', blank: false, projectionValues: { agentPreset: 'advisor' } },
   // FEAT-8: a session whose saved rules already contain one template line.
   'tpl-adv': { id: 'tpl-adv', blank: false, projectionValues: { agentPreset: 'advisor' } },
+  // FEAT-1: a cancelled consultation banner; FEAT-4: a paused task budget.
+  'cancel-adv': { id: 'cancel-adv', blank: false, projectionValues: { agentPreset: 'advisor' } },
+  'budget-adv': { id: 'budget-adv', blank: false, projectionValues: { agentPreset: 'advisor' } },
   'std-1': { id: 'std-1', blank: true, projectionValues: { agentPreset: 'standard' } },
 }
 
@@ -502,6 +511,94 @@ assert.ok(
 // 7h. OPT-6: arrow-key navigation keeps the highlighted row in view.
 assert.match(clientSource, /data-adv-index/, 'rows carry their flat index for scrolling')
 assert.match(clientSource, /scrollIntoView\(\{ block: 'nearest' \}\)/)
+
+// 7i. FEAT-1: the Dock shows a cancel button while a review runs, and clicking it
+// posts to the loopback cancel route for that session.
+{
+  await primeDockState('thinking-adv')
+  const runningDock = renderDock('thinking-adv')
+  const cancelButton = findNode(runningDock, node => node.props?.className === 'dsh-adv-dock-cancel')
+  assert.ok(cancelButton, 'the running dock renders a cancel button')
+  assert.equal(cancelButton.children?.[0] ?? cancelButton.props?.children, '取消咨询')
+  cancelButton.props.onClick()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.ok(
+    fetchCalls.some(entry => entry.startsWith('POST /api/advisor-mode/cancel')),
+    'the cancel button posts to the cancel route',
+  )
+}
+
+// 7j. FEAT-1: a cancelled consultation shows its own dismissible banner.
+{
+  await primeDockState('cancel-adv')
+  renderDock('cancel-adv')
+  await new Promise(resolve => setTimeout(resolve, 0))
+  const cancelledDock = renderDock('cancel-adv')
+  const cancelledText = collectText(cancelledDock).join('|')
+  assert.match(cancelledText, /已取消本次顾问咨询/)
+  const closeCancelled = findNode(cancelledDock, node => node.props?.className === 'dsh-adv-dock-close')
+  assert.ok(closeCancelled, 'the cancelled banner is dismissible')
+  closeCancelled.props.onClick()
+  assert.equal(renderDock('cancel-adv'), null, 'dismissing hides the cancelled banner')
+}
+
+// 7k. FEAT-1: the header mounts a "review now" button beside the pill; clicking
+// it posts to the review route without switching the mode.
+{
+  const reviewHeaderTree = headerReg.component({ ...headerReg.opts.inject('active-adv') })
+  assert.equal(reviewHeaderTree.children.length, 3, 'pill + review button + dialog host')
+  assert.equal(reviewHeaderTree.children[0].type(reviewHeaderTree.children[0].props).type, 'button', 'children[0] is still the pill')
+  const reviewButtonEl = reviewHeaderTree.children[1].type(reviewHeaderTree.children[1].props)
+  assert.equal(reviewButtonEl.type, 'button')
+  assert.match(collectText(reviewButtonEl).join('|'), /立即审阅/)
+  reviewButtonEl.props.onClick()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.ok(
+    fetchCalls.some(entry => entry.startsWith('POST /api/advisor-mode/review')),
+    'the review button posts to the review route',
+  )
+  // A blank conversation has nothing to review: no header button there.
+  const blankHeaderTree = headerReg.component({ ...headerReg.opts.inject('blank-adv') })
+  assert.equal(blankHeaderTree.children[1].type(blankHeaderTree.children[1].props), null)
+}
+
+// 7l. FEAT-1: the dialog footer offers "review now" for an active conversation
+// with a chosen model, and it posts to the review route.
+{
+  await primeDockState('active-adv')
+  headerReg.component({ ...headerReg.opts.inject('active-adv') }).children[0].type(headerReg.component({ ...headerReg.opts.inject('active-adv') }).children[0].props).props.onClick()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  const reviewPanelHost = heroReg.component({ ...heroReg.opts.inject('blank-adv') }).children[1]
+  const reviewPanel = reviewPanelHost.type(reviewPanelHost.props)
+  const reviewAction = findNode(reviewPanel, node => node.props?.className === 'dsh-adv-btn dsh-adv-review-action')
+  assert.ok(reviewAction, 'the dialog footer renders a review-now button')
+  assert.equal(collectText(reviewAction).join(''), '立即审阅')
+  const before = fetchCalls.filter(entry => entry.startsWith('POST /api/advisor-mode/review')).length
+  reviewAction.props.onClick()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  const after = fetchCalls.filter(entry => entry.startsWith('POST /api/advisor-mode/review')).length
+  assert.equal(after, before + 1, 'the footer action starts a review')
+}
+
+// 7m. FEAT-1: /advisor lists the manual review row (and cancel only while running).
+{
+  const opts = await commands.get('advisor').ui.options({ sessionId: 'active-adv' })
+  assert.ok(opts.some(o => o.id === '__review_now__'), 'the command offers review now')
+  assert.ok(!opts.some(o => o.id === '__cancel_review__'), 'cancel is not offered when nothing runs')
+  const thinkingOpts = await commands.get('advisor').ui.options({ sessionId: 'thinking-adv' })
+  assert.ok(thinkingOpts.some(o => o.id === '__cancel_review__'), 'the command offers cancel while a review runs')
+}
+
+// 7n. FEAT-4: a paused token budget renders its warning line in the dialog.
+{
+  await primeDockState('budget-adv')
+  const bPill = headerReg.component({ ...headerReg.opts.inject('budget-adv') }).children[0]
+  bPill.type(bPill.props).props.onClick()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  const bHost = heroReg.component({ ...heroReg.opts.inject('blank-adv') }).children[1]
+  const bPanel = bHost.type(bHost.props)
+  assert.match(collectText(bPanel).join('|'), /本任务顾问 Token 预算已达上限/)
+}
 
 // 8. The copy follows the DSH interface language, not just the browser hint.
 localeActive = 'en-US'

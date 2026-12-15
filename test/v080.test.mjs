@@ -359,3 +359,128 @@ assert.equal(selectionForKind(baseSel, 'periodic', { final: 'low' }, info).reaso
 }
 
 console.log('advisor-mode v0.8.0 kernel tests passed')
+
+// ---------------------------------------------------------------------------
+// Review-round regressions (agy review round 1)
+// ---------------------------------------------------------------------------
+
+// A. effortIds must tolerate an undescribable route, and a configured phase
+// effort must not crash a review when resolveModelInfo fails.
+{
+  const { effortIds } = await import('../shared.js')
+  assert.deepEqual(effortIds(undefined), [], 'a missing route description degrades to no efforts')
+  assert.deepEqual(effortIds({}), [])
+  assert.equal(
+    selectionForKind({ provider: 'p', model: 'm', reasoningEffort: 'high' }, 'periodic', { periodic: 'low' }, undefined).reasoningEffort,
+    'low',
+    'without route metadata an override is applied as configured',
+  )
+}
+{
+  const h = createHarness({
+    provider: 'primary',
+    model: 'primary-model',
+    intervention: 'proactive',
+    reviewEverySteps: 1,
+    reasoningEffortByKind: { periodic: 'low' },
+  })
+  h.llm.resolveModelInfo = async () => { throw new Error('llm offline') }
+  const agent = makeAgent(h, 's-effort-offline')
+  h.nextText = 'NO_CONCERNS'
+  await h.on('tools/execute')({ agent, name: 'edit' }, async () => ({ isError: false }))
+  const decision = await h.on('agent/pre-step')({ agent, step: 1, signal: execFor(agent).signal }, async () => baseDecision)
+  assert.equal(h.prepared.length, 1, 'the review still ran')
+  assert.equal(decision.messages.length, 0, 'a quiet verdict stays silent')
+  assert.equal(getLiveStatus('s-effort-offline').status, 'no_concerns', 'the live status settles instead of staying "running"')
+}
+
+// B. Cancelling while the route metadata is still being resolved must not reach
+// the provider at all (no prepareCall, no fallback, no counter settlement).
+{
+  const h = createHarness({
+    provider: 'primary',
+    model: 'primary-model',
+    fallback: { provider: 'backup', model: 'backup-model' },
+  })
+  const agent = makeAgent(h, 's-cancel-early')
+  let release
+  h.llm.resolveModelInfo = () => new Promise((resolve) => { release = () => resolve({ context: { contextWindow: 32000 } }) })
+  h.llm.prepareCall = async (cfg) => { h.prepared.push(cfg); throw new Error('must not be called') }
+  const pending = h.tool('consult_advisor').execute({ question: 'Check' }, execFor(agent))
+  await new Promise(resolve => setTimeout(resolve, 10))
+  // Cancel while describeRoute is in flight: the review-level controller aborts,
+  // and the 2s route-info bound is not what ends this review.
+  const { getRuntimeControls } = await import('../state.js')
+  getRuntimeControls().cancelReview('s-cancel-early')
+  release?.()
+  const reviewed = await pending
+  assert.equal(reviewed.interrupted, true)
+  assert.match(reviewed.advice, /cancelled by the user/)
+  assert.equal(h.prepared.length, 0, 'a cancelled review never reaches the provider')
+  assert.equal(getLiveStatus('s-cancel-early').status, 'cancelled')
+  assert.equal(getTaskUsage('s-cancel-early'), undefined, 'nothing was charged for a cancelled review')
+}
+
+// C. A task token budget is announced once per task, across later turns.
+{
+  const h = createHarness({
+    provider: 'primary',
+    model: 'primary-model',
+    intervention: 'hybrid',
+    reviewEverySteps: 1,
+    maxTaskTokens: 100,
+  })
+  const agent = makeAgent(h, 's-budget-turns')
+  h.nextText = 'Looks fine.'
+  await h.tool('consult_advisor').execute({ question: 'Check' }, execFor(agent))
+  assert.equal(getTaskBudget('s-budget-turns')?.paused, true)
+
+  const firstStep = await h.on('agent/pre-step')({ agent, step: 1, signal: execFor(agent).signal }, async () => baseDecision)
+  assert.equal(firstStep.messages.length, 1, 'the pause is announced once')
+  // A later turn does not repeat the notice.
+  await h.on('agent/inbox/inserted')({ agent, message: { role: 'user', source: { kind: 'user' } } })
+  const secondStep = await h.on('agent/pre-step')({ agent, step: 2, signal: execFor(agent).signal }, async () => baseDecision)
+  assert.equal(secondStep.messages.length, 0, 'a new user message does not re-announce the task budget')
+  const turnStopping = h.on('agent/turn-stopping')
+  await turnStopping({ agent, turn: 2, signal: execFor(agent).signal })
+  assert.equal(agent.steered.length, 0, 'turn-stopping does not steer a duplicate budget notice')
+}
+
+// D. A cancelled pre-execute gate cancels the call instead of allowing it.
+{
+  const h = createHarness({ provider: 'primary', model: 'primary-model', reviewHighRiskCommands: true })
+  const agent = makeAgent(h, 's-gate-cancel')
+  h.nextText = 'NO_CONCERNS'
+  const controller = new AbortController()
+  const preExecute = h.on('tools/pre-execute')
+  h.llm.resolveModelInfo = async (provider, model) => {
+    controller.abort()
+    return { provider, id: model, context: { contextWindow: 32000 }, reasoning: { efforts: [{ id: 'low' }] } }
+  }
+  const verdict = await preExecute({
+    name: 'bash',
+    arguments: { command: 'git push origin main' },
+    agent,
+    signal: controller.signal,
+  }, async () => ({ kind: 'allow' }))
+  assert.equal(verdict.kind, 'cancel', 'an aborted gate review cancels the tool call')
+}
+
+// E. The pre-execute gate also reads `execution.args`, not only `arguments`.
+{
+  const h = createHarness({ provider: 'primary', model: 'primary-model' })
+  const agent = makeAgent(h, 's-plan-args')
+  h.nextText = 'A real concern.'
+  const preExecute = h.on('tools/pre-execute')
+  const verdict = await preExecute({
+    name: 'exit_plan_mode',
+    args: { plan: '# Plan\n\nFrom the args property.' },
+    agent,
+    signal: new AbortController().signal,
+  }, async () => ({ kind: 'allow' }))
+  assert.equal(verdict.kind, 'deny', 'the plan is read from either argument property')
+  // `lastBody` is only recorded by the scripted-function stream; this harness
+  // uses the default stream, so assert through the live status instead.
+  assert.equal(getLiveStatus('s-plan-args').kind, 'plan')
+  assert.equal(getLiveStatus('s-plan-args').status, 'advice')
+}

@@ -85,7 +85,6 @@ window.__ModuleLoader__.load({
           riskWaiting: '顾问风险前检中',
           manualWaiting: '顾问手动审阅中',
           stuckWaiting: '顾问异常巡检中',
-          manualDone: '顾问手动审阅完成',
           progressSuffix: '字',
           thinking: '思考中',
           writing: '生成中',
@@ -185,7 +184,6 @@ window.__ModuleLoader__.load({
           riskWaiting: 'Advisor risk pre-check',
           manualWaiting: 'Advisor reviewing on request',
           stuckWaiting: 'Advisor stuck check',
-          manualDone: 'Advisor manual review done',
           progressSuffix: ' chars',
           thinking: 'thinking',
           writing: 'writing',
@@ -2094,7 +2092,7 @@ window.__ModuleLoader__.load({
                     detail: copy.cmdAdvancedDetail,
                   },
                   // FEAT-1: the dock's two actions are reachable from the command.
-                  ...(st.isBlank === true || cur === null || cur === undefined
+                  ...(st.isBlank === true || cur === null || cur === undefined || runningReview
                     ? []
                     : [{ id: '__review_now__', label: copy.reviewNow, detail: copy.reviewNowHint }]),
                   ...(runningReview ? [{ id: '__cancel_review__', label: copy.cancelAction, detail: copy.cancelRunningHint }] : []),

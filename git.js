@@ -263,13 +263,45 @@ function sha256(text) {
 }
 
 /**
- * Compile one dependency-free glob into an anchored RegExp.
+ * Match one path segment against one pattern segment (`*`, `?`, literals).
  *
- * Supports `*` (within a path segment), `**` (across segments), `?`, a leading
- * `!` for negation, a leading `/` for root-anchored patterns, a trailing `/`
- * for directory prefixes, and patterns without a slash matching the basename
- * OR the full path (so `*.pb.go` and `gen/**` both do what they look like).
- * Everything is linear: no nested quantifiers are produced.
+ * A rolling-row dynamic program, so a pattern such as `*a*a*a…` cannot
+ * backtrack: the cost is O(pattern × segment), never exponential.
+ */
+function matchSegment(pattern, text) {
+  let previous = new Array(text.length + 1).fill(false)
+  previous[0] = true
+  for (let index = 0; index < pattern.length; index += 1) {
+    const char = pattern[index]
+    const current = new Array(text.length + 1).fill(false)
+    if (char === '*') {
+      current[0] = previous[0]
+      for (let offset = 1; offset <= text.length; offset += 1) {
+        current[offset] = previous[offset] || current[offset - 1]
+      }
+    } else {
+      for (let offset = 1; offset <= text.length; offset += 1) {
+        current[offset] = previous[offset - 1]
+          && (char === '?' || char === text[offset - 1])
+      }
+    }
+    previous = current
+  }
+  return previous[text.length]
+}
+
+/**
+ * Compile one dependency-free glob into a linear-time matcher.
+ *
+ * Supports `*` (within a path segment), `**` (a whole segment, matching zero or
+ * more path segments), `?`, a leading `!` for negation, a leading `/` for a
+ * root-anchored pattern, a trailing `/` for a directory prefix, and patterns
+ * without a slash matching the basename OR any path suffix (so `*.pb.go` and
+ * `gen/**` both do what they look like).
+ *
+ * Matching is a dynamic program over path segments plus one over characters in a
+ * segment: adversarial wildcard patterns stay polynomial instead of causing the
+ * exponential backtracking a translated RegExp would.
  */
 export function compileGlob(pattern) {
   let negated = false
@@ -284,31 +316,37 @@ export function compileGlob(pattern) {
   const anchored = raw.startsWith('/')
   if (anchored) raw = raw.replace(/^\/+/, '')
   const hasSlash = raw.includes('/')
-  let source = ''
-  for (let index = 0; index < raw.length; index += 1) {
-    const char = raw[index]
-    if (char === '*') {
-      if (raw[index + 1] === '*') {
-        // `**/` matches zero or more directories; a bare `**` crosses anything.
-        if (raw[index + 2] === '/') {
-          source += '(?:.*/)?'
-          index += 2
-        } else {
-          source += '.*'
-          index += 1
+  const segments = raw.split('/').filter(segment => segment.length > 0)
+  const prefixAny = !anchored && !hasSlash
+
+  const test = (path) => {
+    if (segments.length === 0) return false
+    const parts = String(path ?? '').replace(/\\/g, '/').replace(/^\.\//, '').split('/')
+      .filter(part => part.length > 0)
+    // `dp[j]` = the pattern consumed so far can end after path segment j.
+    let dp = new Array(parts.length + 1).fill(false)
+    if (prefixAny) dp.fill(true)
+    else dp[0] = true
+    for (const segment of segments) {
+      const next = new Array(parts.length + 1).fill(false)
+      if (segment === '**') {
+        // Zero segments, or one more from an already-matched state.
+        for (let offset = 0; offset <= parts.length; offset += 1) {
+          next[offset] = dp[offset] || (offset > 0 && next[offset - 1])
         }
       } else {
-        source += '[^/]*'
+        for (let offset = 1; offset <= parts.length; offset += 1) {
+          if (dp[offset - 1] && matchSegment(segment, parts[offset - 1])) next[offset] = true
+        }
       }
-    } else if (char === '?') {
-      source += '[^/]'
-    } else {
-      source += char.replace(/[.+^${}()|[\]\\]/g, '\\$&')
+      dp = next
     }
+    if (directory) return dp.some(Boolean)
+    return dp[parts.length]
   }
-  const body = directory ? `${source}(?:/.*)?` : source
-  const prefix = anchored || hasSlash ? '' : '(?:.*/)?'
-  return { negated, re: new RegExp(`^${prefix}${body}$`) }
+
+  // `re.test` is kept as the familiar accessor; it delegates to the matcher.
+  return { negated, test, re: { test } }
 }
 
 /** Whether `path` matches any of the compiled ignore globs. */
@@ -317,7 +355,7 @@ export function isIgnoredPath(path, matchers) {
   const normalized = String(path ?? '').replace(/\\/g, '/').replace(/^\.\//, '')
   let ignored = false
   for (const matcher of matchers) {
-    if (matcher.re.test(normalized)) ignored = !matcher.negated
+    if (matcher.test(normalized)) ignored = !matcher.negated
   }
   return ignored
 }
@@ -466,6 +504,7 @@ export async function collectRepositoryEvidence(cwd, signal, options = {}) {
   // whole budget goes to the new/changed files (with changed files first).
   const shownFiles = new Map()
   const unchangedPaths = []
+  let incrementalIgnored = 0
   let diffInput = body
   let preferForBudget = preferPaths
   if (previousFiles !== undefined) {
@@ -484,6 +523,11 @@ export async function collectRepositoryEvidence(cwd, signal, options = {}) {
     }
     diffInput = changedChunks.join('')
     preferForBudget = new Set(changedChunks.map(chunk => diffHeaderPath(chunk)))
+    // Tracked chunks dropped by ignoreGlobs still count as filtered.
+    for (const chunk of body.split(/^(?=diff --git )/m)) {
+      if (chunk.length === 0) continue
+      if (isIgnoredPath(diffHeaderPath(chunk), ignoreMatchers)) incrementalIgnored += 1
+    }
   }
   const prioritized = prioritizeDiff(diffInput, budget, {
     ignoreGlobs,
@@ -500,7 +544,7 @@ export async function collectRepositoryEvidence(cwd, signal, options = {}) {
   for (const [key, hash] of untracked.shown) shownFiles.set(key, hash)
   for (const path of untracked.unchanged) unchangedPaths.push(path)
   const excerpts = untracked.excerpts
-  const ignoredCount = prioritized.ignored + untracked.ignored
+  const ignoredCount = prioritized.ignored + untracked.ignored + incrementalIgnored
 
   const sections = [
     '[repository evidence collected by the runtime, not written by the main model]',
@@ -528,7 +572,8 @@ export async function collectRepositoryEvidence(cwd, signal, options = {}) {
   if (ignoredCount > 0) {
     sections.push('', `(${ignoredCount} file(s) skipped by ignoreGlobs)`)
   }
-  if (diffText.trim().length === 0 && excerpts.length === 0 && unchangedPaths.length === 0) {
+  if (diffText.trim().length === 0 && excerpts.length === 0 && unchangedPaths.length === 0
+    && ignoredCount === 0) {
     sections.push('', '(no tracked diff; untracked files above are the change)')
   }
   const text = sections.join('\n')

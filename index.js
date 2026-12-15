@@ -80,7 +80,9 @@ export const inject = []
 
 /** Read one string argument out of an already-parsed tool execution. */
 function stringArgument(execution, names) {
-  const args = execution?.arguments
+  // DSH exposes parsed arguments as `arguments` on a ToolExecution; some hosts
+  // and the presentCall path use `args`, so accept either.
+  const args = execution?.arguments ?? execution?.args
   if (args === undefined || args === null) return undefined
   if (typeof args === 'string') {
     try {
@@ -444,6 +446,7 @@ function applyAdvisorPreset(ctx, config = {}) {
     effectiveFor,
     executeReview,
     gateConfig,
+    maxConsultations,
   })
 
   /** The live root Agent for a task, needed to run a review the user asked for. */
@@ -660,7 +663,8 @@ ${clip(reviewed.text, adviceMaxChars)}`,
       const state = stateOf(rootId)
       state.primaryFailures = 0
       state.useFallbackForTurn = false
-      state.budgetNoticed = false
+      // `budgetNoticed` is deliberately NOT reset: the token budget is a task
+      // cap, so its pause is announced once for the whole task.
       if (state.preExecGate !== undefined) {
         state.preExecGate.planHash = undefined
         state.preExecGate.planDenies = 0
@@ -699,6 +703,9 @@ ${clip(reviewed.text, adviceMaxChars)}`,
         const plan = planArgument(execution)
         if (plan === undefined) return decision
         const verdict = await gates.reviewPlan(agent, plan, execution.signal)
+        // The turn was cancelled while the plan was under review: cancel the
+        // call rather than letting it reach the user for approval.
+        if (execution.signal?.aborted) return { kind: 'cancel' }
         if (verdict.ok) return decision
         return { kind: 'deny', reason: verdict.reason }
       }
@@ -708,6 +715,7 @@ ${clip(reviewed.text, adviceMaxChars)}`,
       const categories = highRiskCategories(command, gateConfig.highRiskCommandPatterns)
       if (categories.length === 0) return decision
       const verdict = await gates.reviewRisk(agent, command, execution.signal)
+      if (execution.signal?.aborted) return { kind: 'cancel' }
       if (verdict.ok) return decision
       return { kind: 'deny', reason: verdict.reason }
     } catch {
@@ -892,7 +900,7 @@ ${clip(reviewed.text, adviceMaxChars)}`,
       const fallbackNote = reviewed.usedFallback === true ? ' — backup route' : ''
       const noticeText = `[Advisor periodic review — step ${payload.step} (${reviewedRoute}${fallbackNote})]\n\n${clip(reviewed.text, adviceMaxChars)}${truncNote}`
       const runtimeText = RUNTIME_TEXT[detectLanguage(agent.session.deriveMessages())]
-      const summary = runtimeText.periodicSummary(payload.step, reviewed.model ?? selection.model)
+      const summary = (stuck ? runtimeText.stuckSummary : runtimeText.periodicSummary)(payload.step, reviewed.model ?? selection.model)
       const notice = createNoticeMessage(noticeText, summary)
       return {
         ...decision,
@@ -925,11 +933,12 @@ ${clip(reviewed.text, adviceMaxChars)}`,
       // a fresh chance.
       state.primaryFailures = 0
       state.useFallbackForTurn = false
-      state.budgetNoticed = false
+      // The task token budget, once reached, is not re-announced every turn.
     }
 
     // FEAT-4: once the task token budget is reached, automatic pre-delivery
-    // reviews and finish nudges stop. Say so once instead of going silent.
+    // reviews and finish nudges stop, and the pause is announced once for the
+    // whole task (not once per turn).
     if (state.budgetPaused === true) {
       if (state.budgetNoticed !== true) {
         state.budgetNoticed = true

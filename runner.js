@@ -190,6 +190,21 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
     },
   })
 
+  // A review that was cancelled before dispatch must not reach the provider.
+  if (controller.signal.aborted) {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', abort)
+    untrack()
+    return {
+      text: '',
+      usage: undefined,
+      contextWindow: undefined,
+      interrupted: true,
+      cancelled: interruptReason === 'user_cancel',
+      truncated: false,
+    }
+  }
+
   let prepared
   try {
     prepared = await llm.prepareCall({
@@ -290,10 +305,40 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
     usage,
     failure,
     interrupted: interruptedByUser,
+    cancelled: interruptReason === 'user_cancel',
     truncated,
     contextWindow: prepared.context?.contextWindow,
   }
 }
+
+  /**
+   * Record an interruption that happened before the model was called.
+   *
+   * The review produced no verdict, so nothing is charged and nothing is
+   * settled; only the live banner changes, with the reason it changed.
+   */
+  function finishInterrupted(rootId, baseStatus, selection, round, omitted, reason) {
+    const cancelled = reason === 'user_cancel'
+    setLiveStatus(rootId, {
+      status: cancelled ? 'cancelled' : 'interrupted',
+      ...baseStatus,
+    })
+    return {
+      unavailable: false,
+      interrupted: true,
+      cancelled,
+      truncated: false,
+      noConcerns: false,
+      text: '',
+      round,
+      omitted,
+      usage: undefined,
+      provider: selection.provider,
+      model: selection.model,
+      ...(selection.reasoningEffort === undefined ? {} : { reasoningEffort: selection.reasoningEffort }),
+      usedFallback: false,
+    }
+  }
 
   /**
    * Build transcript + execute one advisor review while updating live Host status.
@@ -374,6 +419,14 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
         .map(part => part.text)
         .join('\n\n') || undefined
 
+      // A cancellation or a new user message may have arrived while the route
+      // metadata and the git probe were in flight. Stop here: calling the model
+      // now would spend a call for a review nobody is waiting for, and could even
+      // fail over to the backup route on behalf of a cancelled review.
+      if (reviewInterrupt !== undefined || reviewSignal.aborted) {
+        return finishInterrupted(rootId, baseStatus, selection, round, 0, reviewInterrupt)
+      }
+
       const messages = agent.session.deriveMessages()
       const { system, entries } = transcriptEntries(messages, { toolResultMaxChars })
 
@@ -431,7 +484,8 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
       }
 
       if (fallbackSelection !== undefined && state.useFallbackForTurn === true
-        && routeIdentity(fallbackSelection) !== routeIdentity(routeSelection)) {
+        && routeIdentity(selectionForKind(fallbackSelection, kind, reasoningEffortByKind, info))
+          !== routeIdentity(routeSelection)) {
         await switchToFallback()
         setLiveStatus(rootId, {
           status: 'running',
@@ -460,9 +514,13 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
       // Fallback (FEAT-3): a transport failure or timeout with no text on the
       // primary route is retried once on the configured backup route. Never on
       // a user interruption, never when the backup is the same route.
+      // Failover compares the effective routes (after the phase effort is
+      // applied), so a backup that would resolve to the same call is skipped.
+      const routesDiffer = fallbackSelection !== undefined
+        && routeIdentity(selectionForKind(fallbackSelection, kind, reasoningEffortByKind, info))
+          !== routeIdentity(routeSelection)
       if (result.failure !== undefined && result.text.length === 0 && !result.interrupted
-        && !usedFallback && fallbackSelection !== undefined
-        && routeIdentity(fallbackSelection) !== routeIdentity(routeSelection)) {
+        && !usedFallback && routesDiffer && reviewInterrupt === undefined && !reviewSignal.aborted) {
         state.primaryFailures = (state.primaryFailures ?? 0) + 1
         if (state.primaryFailures >= MAX_CONSECUTIVE_FAILURES) state.useFallbackForTurn = true
         recordAdvisorUsage(state.usage, {
@@ -521,25 +579,14 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
         }
       }
 
-      if (result.interrupted) {
-        const cancelled = reviewInterrupt === 'user_cancel'
+      if (result.interrupted || reviewInterrupt !== undefined || reviewSignal.aborted) {
         // The user sent a message or cancelled the consultation: nothing was
         // reviewed, so the workspace stays unreviewed and no counter is
         // settled. A Dock cancel says so explicitly instead of pretending the
         // turn was interrupted.
-        setLiveStatus(rootId, {
-          status: cancelled ? 'cancelled' : 'interrupted',
-          ...finalStatus,
-        })
         return {
-          unavailable: false,
-          interrupted: true,
-          cancelled,
-          truncated: false,
-          noConcerns: false,
-          text: '',
-          round,
-          omitted: request.omitted,
+          ...finishInterrupted(rootId, finalStatus, callSelection, round, request.omitted,
+            reviewInterrupt ?? (result.cancelled === true ? 'user_cancel' : 'user_message')),
           usage: result.usage,
           ...routeFields,
         }

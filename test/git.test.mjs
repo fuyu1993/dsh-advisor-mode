@@ -27,11 +27,14 @@ assert.equal(isIgnoredPath('src/app.ts', ignores), false)
 assert.equal(isIgnoredPath('anything', []), false)
 assert.equal(compileGlob('a?c.ts').re.test('abc.ts'), true)
 assert.equal(compileGlob('a?c.ts').re.test('a/c.ts'), false)
-// A pathological pattern must stay linear (no catastrophic backtracking).
-const hostile = compileGlob(`${'**a'.repeat(40)}`)
+// A pathological multi-wildcard pattern must stay linear on a NON-matching
+// input: a backtracking RegExp translation took seconds (and hung with more
+// repeats) on exactly this shape, while a matching input is easy for any engine.
+const hostile = compileGlob(`${'**a'.repeat(25)}b`)
 const started = Date.now()
-hostile.re.test('a'.repeat(4_000))
+assert.equal(hostile.test(`${'a'.repeat(200)}c`), false, 'the adversarial profile does not match')
 assert.ok(Date.now() - started < 500, 'glob matching stays linear on adversarial input')
+assert.equal(hostile.test(`${'a'.repeat(40)}b`), true)
 
 // ---------------------------------------------------------------------------
 // prioritizeDiff: ignore globs, preferPaths, honest `kept`

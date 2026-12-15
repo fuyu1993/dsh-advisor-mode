@@ -141,22 +141,27 @@ assert.deepEqual(highRiskCategories('deploy-to-prod.sh', ['deploy-to-prod']), ['
   assert.match(denied.reason, /exit_plan_mode again/)
   assert.equal(getLiveStatus('s-plan-clean').status, 'advice')
 
-  // Resubmitting the identical plan is refused without paying for another review.
-  const callsAfterDeny = h.calls
-  const repeated = await h.preExecute(planCall('# Plan\n\nChange the schema.', agent), allow)
-  assert.equal(repeated.kind, 'deny')
-  assert.equal(h.calls, callsAfterDeny, 'an unchanged resubmission costs no advisor call')
-  assert.match(repeated.reason, /submitted unchanged/)
-
-  // After the deny budget is spent the plan goes to the user anyway.
-  const escalated = await h.preExecute(planCall('# Plan\n\nChange the schema.', agent), allow)
-  assert.equal(escalated.kind, 'allow', 'the gate stops after maxPreExecuteDenies')
-
-  // A revised plan is reviewed again.
+  // A revised plan is reviewed on its own merits: the deny budget counts the
+  // refusals of the round, not the text of one plan.
   h.plan = 'NO_CONCERNS'
   const revised = await h.preExecute(planCall('# Plan\n\nChange the schema, with a rollback step.', agent), allow)
   assert.equal(revised.kind, 'allow')
   assert.match(h.lastBody, /rollback step/)
+
+  // A refused plan resubmitted unchanged is refused without paying again.
+  h.plan = '**Requirement check** — still no rollback.'
+  const deniedAgain = await h.preExecute(planCall('# Plan\n\nAnother schema change.', agent), allow)
+  assert.equal(deniedAgain.kind, 'deny')
+  const callsAfterDeny = h.calls
+  const repeated = await h.preExecute(planCall('# Plan\n\nAnother schema change.', agent), allow)
+  assert.equal(repeated.kind, 'deny')
+  assert.equal(h.calls, callsAfterDeny, 'an unchanged resubmission costs no advisor call')
+  assert.match(repeated.reason, /submitted unchanged/)
+
+  // Once the deny budget is spent (including across revised plans) the plan goes
+  // to the user anyway, so the gate can never loop forever.
+  const escalated = await h.preExecute(planCall('# Plan\n\nYet another schema change.', agent), allow)
+  assert.equal(escalated.kind, 'allow', 'the gate stops after maxPreExecuteDenies')
 }
 
 // Upstream deny/cancel/ask decisions are preserved untouched.
@@ -276,6 +281,66 @@ assert.deepEqual(highRiskCategories('deploy-to-prod.sh', ['deploy-to-prod']), ['
   h.script = 'Something is still wrong.'
   const afterMessage = await h.preExecute(planCall('# Plan A', agent), allow)
   assert.equal(afterMessage.kind, 'deny', 'the deny count resets, so the plan is reviewed again rather than escalated')
+}
+
+
+// ---------------------------------------------------------------------------
+// Review-round regressions
+// ---------------------------------------------------------------------------
+
+// A gate never spends a consultation past the task quota: the plan goes to the
+// user instead of triggering another review.
+{
+  const h = createHarness({ maxConsultations: 1 })
+  const agent = makeAgent('s-gate-quota')
+  h.plan = 'NO_CONCERNS'
+  await h.tool('consult_advisor').execute({ question: 'Check' }, { agent, callId: 'c', signal: new AbortController().signal })
+  assert.equal(getLiveStatus('s-gate-quota').status, 'advice', 'the one allowed consultation was used')
+  const callsBefore = h.calls
+  const verdict = await h.preExecute(planCall('# Plan\n\nAfter quota.', agent), allow)
+  assert.equal(verdict.kind, 'allow', 'no quota left: the plan is not blocked')
+  assert.equal(h.calls, callsBefore, 'no extra advisor call past the quota')
+}
+
+// A model that keeps revising the plan is still stopped by the deny budget:
+// each refusal counts, revised or not.
+{
+  const h = createHarness({ maxPreExecuteDenies: 2 })
+  const agent = makeAgent('s-gate-revise-loop')
+  h.plan = 'Missing tests.'
+  const first = await h.preExecute(planCall('# Plan\n\nVersion 1.', agent), allow)
+  assert.equal(first.kind, 'deny')
+  const second = await h.preExecute(planCall('# Plan\n\nVersion 2.', agent), allow)
+  assert.equal(second.kind, 'deny', 'a revised plan is still reviewed while under budget')
+  const callsBefore = h.calls
+  const third = await h.preExecute(planCall('# Plan\n\nVersion 3.', agent), allow)
+  assert.equal(third.kind, 'allow', 'after maxPreExecuteDenies every plan reaches the user')
+  assert.equal(h.calls, callsBefore, 'escalation spends no advisor call')
+}
+
+// The tool arguments are also read from `execution.args`.
+{
+  const h = createHarness()
+  const agent = makeAgent('s-gate-args-prop')
+  h.plan = 'Something to flag.'
+  const verdict = await h.preExecute({
+    name: 'exit_plan_mode',
+    args: { plan: '# Plan\n\nFrom args.' },
+    agent,
+    signal: new AbortController().signal,
+  }, allow)
+  assert.equal(verdict.kind, 'deny')
+  assert.match(h.lastBody, /From args\./)
+}
+
+// Aborting the signal while the gate is reviewing the plan cancels the call.
+{
+  const h = createHarness()
+  const agent = makeAgent('s-gate-abort-plan')
+  const controller = new AbortController()
+  controller.abort()
+  const verdict = await h.preExecute({ ...planCall('# Plan', agent), signal: controller.signal }, allow)
+  assert.equal(verdict.kind, 'cancel')
 }
 
 console.log('advisor-mode gate tests passed')

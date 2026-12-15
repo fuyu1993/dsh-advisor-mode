@@ -46,8 +46,8 @@ export const objectSchema = (properties, required = []) => ({
 })
 
 export function clip(value, limit) {
-const string = typeof value === 'string' ? value : String(value ?? '')
-return string.length > limit ? `${string.slice(0, limit)}\n…[truncated ${string.length - limit} chars]` : string
+  const string = typeof value === 'string' ? value : String(value ?? '')
+  return string.length > limit ? `${string.slice(0, limit)}\n…[truncated ${string.length - limit} chars]` : string
 }
 
 /**
@@ -96,14 +96,16 @@ return Object.freeze(value)
 }
 
 export function effortIds(info) {
-  return (info.reasoning?.efforts ?? []).map(effort => effort.id)
+  // A Host that could not describe the route yields undefined here, and a
+  // missing route must degrade, never throw inside a review.
+  return (info?.reasoning?.efforts ?? []).map(effort => effort.id)
 }
 
 /** Stable identity of the route an advisor call would actually use. */
 export function routeIdentity(selection) {
-if (selection === null) return 'none'
-if (selection === undefined) return 'unset'
-return `${selection.provider}\u0000${selection.model}\u0000${selection.reasoningEffort ?? ''}`
+  if (selection === null) return 'none'
+  if (selection === undefined) return 'unset'
+  return `${selection.provider}\u0000${selection.model}\u0000${selection.reasoningEffort ?? ''}`
 }
 
 
@@ -206,58 +208,40 @@ export async function readModelCatalogue(llm, options = {}) {
 /** The process-wide (per llm instance) catalogue cache. */
 const catalogueCache = new WeakMap()
 
-/** Resolve model metadata under a hard timeout (abort + timer always cleared). */
+/** Resolve model metadata under a hard timeout, reusing the shared helper. */
 async function resolveModelInfoWithin(llm, providerId, modelId, timeoutMs) {
   if (typeof llm.resolveModelInfo !== 'function') return undefined
   const controller = new AbortController()
-  let timer
   try {
-    return await Promise.race([
-      llm.resolveModelInfo(providerId, modelId, controller.signal),
-      new Promise((resolve) => {
-        timer = setTimeout(() => {
-          controller.abort()
-          resolve(undefined)
-        }, timeoutMs)
-        timer.unref?.()
-      }),
-    ])
+    return await withTimeout(
+      Promise.resolve().then(() => llm.resolveModelInfo(providerId, modelId, controller.signal)),
+      timeoutMs,
+      controller,
+    )
   } catch {
     return undefined
-  } finally {
-    clearTimeout(timer)
   }
 }
 
 /** Resolve model metadata with bounded concurrency and timeout so large providers stay fast. */
-async function enrichModels(llm, providerId, models, timeoutMs, concurrency) {
-  const out = new Array(models.length)
-  let cursor = 0
-  async function worker() {
-    while (cursor < models.length) {
-      const index = cursor
-      cursor += 1
-      const model = models[index]
-      const info = await resolveModelInfoWithin(llm, providerId, model.id, timeoutMs)
-      const efforts = (info?.reasoning?.efforts ?? []).map(effort => effort.id)
-      const defaultEffort = info?.reasoning?.defaultEffort
-      const contextWindow = info?.context?.contextWindow
-      const modalities = info?.inputModalities ?? model.inputModalities
-      const supportsImages = Array.isArray(modalities) && modalities.includes('image')
-      out[index] = {
-        model: model.id,
-        name: model.name ?? model.id,
-        ...(model.description === undefined ? {} : { description: model.description }),
-        ...(efforts.length === 0 ? {} : { efforts }),
-        ...(defaultEffort === undefined ? {} : { defaultEffort }),
-        ...(contextWindow === undefined ? {} : { contextWindow }),
-        ...(supportsImages ? { supportsImages: true } : {}),
-      }
+function enrichModels(llm, providerId, models, timeoutMs, concurrency) {
+  return mapLimit(models, concurrency, async (model) => {
+    const info = await resolveModelInfoWithin(llm, providerId, model.id, timeoutMs)
+    const efforts = (info?.reasoning?.efforts ?? []).map(effort => effort.id)
+    const defaultEffort = info?.reasoning?.defaultEffort
+    const contextWindow = info?.context?.contextWindow
+    const modalities = info?.inputModalities ?? model.inputModalities
+    const supportsImages = Array.isArray(modalities) && modalities.includes('image')
+    return {
+      model: model.id,
+      name: model.name ?? model.id,
+      ...(model.description === undefined ? {} : { description: model.description }),
+      ...(efforts.length === 0 ? {} : { efforts }),
+      ...(defaultEffort === undefined ? {} : { defaultEffort }),
+      ...(contextWindow === undefined ? {} : { contextWindow }),
+      ...(supportsImages ? { supportsImages: true } : {}),
     }
-  }
-  const workers = Array.from({ length: Math.min(concurrency, models.length) }, () => worker())
-  await Promise.all(workers)
-  return out
+  })
 }
 
 /** Review kinds that may carry their own reasoning-effort override. */

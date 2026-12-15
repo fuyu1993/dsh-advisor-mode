@@ -19,9 +19,6 @@ import { createHash } from 'node:crypto'
 import { MAX_CONSECUTIVE_FAILURES, clip, rootIdOfAgent } from './shared.js'
 import { ADVISOR_SYSTEM_PROMPT, PLAN_CHECK_REQUEST, RISK_CHECK_REQUEST } from './prompts.js'
 
-/** Tools whose effect is a shell command with real-world consequences. */
-const SHELL_TOOLS = new Set(['bash', 'pwsh', 'terminal_send'])
-
 /**
  * Built-in high-risk command shapes.
  *
@@ -100,7 +97,7 @@ export function highRiskCategories(command, extraPatterns = []) {
  * @returns `{ isHighRisk, reviewPlan, reviewRisk, resetForAgent }`.
  */
 export function createAdvisorGates(deps) {
-  const { ctx, stateOf, effectiveFor, executeReview, gateConfig } = deps
+  const { ctx, stateOf, effectiveFor, executeReview, gateConfig, maxConsultations } = deps
 
   /** A fresh gate state, created lazily on the task record. */
   function gateState(state) {
@@ -122,6 +119,9 @@ export function createAdvisorGates(deps) {
     if (state.declined) return false
     if (state.budgetPaused === true) return false
     if (state.consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) return false
+    // A gate must not spend the task's consultation quota: once it is used up
+    // the plan or the command goes straight to the user for a decision.
+    if (typeof maxConsultations === 'number' && state.consultations >= maxConsultations) return false
     return true
   }
 
@@ -136,10 +136,12 @@ export function createAdvisorGates(deps) {
     if (!advisorAvailable(effective, state)) return { ok: true }
     const gate = gateState(state)
     const hash = digest(plan.trim())
-    // A plan the advisor already cleared, or one refused often enough, goes
-    // straight to the user for approval.
+    // A plan the advisor already cleared goes straight to the user for approval.
     if (gate.planApprovedHash === hash) return { ok: true }
-    if (gate.planHash === hash && gate.planDenies >= gateConfig.maxPreExecuteDenies) return { ok: true }
+    // The deny budget is per review round, not per plan text: a model that keeps
+    // submitting slightly revised plans must also stop being refused, or the
+    // gate would loop forever.
+    if (gate.planDenies >= gateConfig.maxPreExecuteDenies) return { ok: true }
 
     // An identical resubmission is refused without paying for a second review.
     if (gate.planHash === hash && gate.planDenies > 0) {
@@ -152,7 +154,7 @@ export function createAdvisorGates(deps) {
 
     const request = [
       '[plan review before the plan is submitted to the user]',
-      ...[agent.session?.header?.cwd === undefined ? [] : [`Working directory: ${agent.session.header.cwd}`]],
+      ...(agent.session?.header?.cwd === undefined ? [] : [`Working directory: ${agent.session.header.cwd}`]),
       '',
       '<plan>',
       clip(plan, 16_000),
@@ -180,9 +182,9 @@ export function createAdvisorGates(deps) {
       return { ok: true }
     }
     gate.planHash = hash
-    // The first refusal was paid for by the review above; later identical
-    // resubmissions are refused again by the branch at the top.
-    gate.planDenies = Math.max(1, gate.planDenies)
+    // This refusal was paid for by the review above; a repeat of the same text
+    // is refused again by the branch at the top without another call.
+    gate.planDenies += 1
     const route = `${reviewed.provider ?? effective.activeSelection.provider} / ${reviewed.model ?? effective.activeSelection.model}`
     return {
       ok: false,
@@ -210,7 +212,7 @@ export function createAdvisorGates(deps) {
     const categories = highRiskCategories(command, gateConfig.highRiskCommandPatterns)
     const request = [
       '[pre-check of a high-risk command the main model is about to run]',
-      ...[agent.session?.header?.cwd === undefined ? [] : [`Working directory: ${agent.session.header.cwd}`]],
+      ...(agent.session?.header?.cwd === undefined ? [] : [`Working directory: ${agent.session.header.cwd}`]),
       `Risk categories detected: ${categories.length === 0 ? 'custom pattern' : categories.join(', ')}`,
       '',
       '```sh',
