@@ -545,14 +545,14 @@ void getTaskRequirements
 setTaskUsage('session-persisted', { calls: 4, input: 2000, output: 500, cached: 100, thinking: 0, durationMs: 3000, unavailable: 0, truncated: 0 })
 setTaskReviews('session-persisted', {
   reviews: 4, noConcerns: 2, advised: 2, blockers: 1, majors: 1, minors: 0,
-  adoption: { total: 3, executed: 2, pending: 1, pendingBlockers: 1, rate: 0.67 },
+  adoption: { total: 3, executed: 2, pending: 1, pendingBlockers: 1, rate: 67 },
   recent: [{ round: 3, kind: 'consult', summary: 'Check it', body: 'the full body', severity: 'major', at: 5 }],
 })
 const { saveSessionHistory } = await import('../history.js')
 saveSessionHistory('session-persisted', {
   usage: { calls: 4, input: 2000, output: 500, cached: 100, thinking: 0, durationMs: 3000, unavailable: 0, truncated: 0 },
   reviewStats: { reviews: 4, noConcerns: 2, advised: 2, blockers: 1, majors: 1, minors: 0 },
-  adoption: { total: 3, executed: 2, pending: 1, pendingBlockers: 1, rate: 0.67 },
+  adoption: { total: 3, executed: 2, pending: 1, pendingBlockers: 1, rate: 67 },
   recent: [{ round: 3, kind: 'consult', summary: 'Check it', body: 'the full body', severity: 'major', at: 5 }],
   requirements: { items: [{ id: 'R1', text: 'Persisted requirement', status: 'open', source: 'advisor', updatedAt: 1 }], stale: true },
 })

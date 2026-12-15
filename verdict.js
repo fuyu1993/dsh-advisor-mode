@@ -152,11 +152,17 @@ export function parseAdvisorReply(rawText, round = 0) {
     cleanText = cleanText.replace(/<verdict>[\s\S]*?<\/verdict>/g, '').trim()
   }
 
+  // Like <verdict>, only a trailing <requirements> block is metadata: a block
+  // quoted earlier in the reply (or echoed from an untrusted source) followed
+  // by more prose is data, not the advisor's list.
   const requirementMatches = [...cleanText.matchAll(/<requirements>([\s\S]*?)<\/requirements>/g)]
   const lastRequirements = requirementMatches[requirementMatches.length - 1]
   if (lastRequirements !== undefined) {
-    requirements = lastRequirements[1].trim()
-    cleanText = `${cleanText.slice(0, lastRequirements.index)}${cleanText.slice(lastRequirements.index + lastRequirements[0].length)}`.trim()
+    const trailingAfter = cleanText.slice(lastRequirements.index + lastRequirements[0].length).trim()
+    if (trailingAfter.length === 0) {
+      requirements = lastRequirements[1].trim()
+      cleanText = cleanText.slice(0, lastRequirements.index).trim()
+    }
   }
 
   // A reply that was only a block has no prose; keep something readable.
@@ -249,23 +255,26 @@ export function observeToolCall(adoption, observation) {
     if (check.status !== 'pending') continue
     let hit = false
     if (check.type === 'command') {
-      const command = typeof args.command === 'string' ? args.command : undefined
+      // Host shells name the command differently: bash/pwsh use `command`,
+      // some hosts use `cmd`, and terminal_send carries the typed line in `text`.
+      const command = [args.command, args.cmd, args.input, args.text].find(value => typeof value === 'string' && value.trim().length > 0)
       if (command === undefined) continue
       const suggested = commandSegments(check.target)
       const segments = commandSegments(command)
       hit = suggested.length > 0 && suggested.every(part => segments.some(segment => segment === part || segment.startsWith(`${part} `)))
     } else if (check.type === 'file') {
       // Reading a file is the read/read_image tool, or editing the suggested file.
-      const path = args.path ?? args.file_path ?? args.file
+      const path = args.path ?? args.file_path ?? args.file ?? args.filePath
       if (typeof path === 'string') hit = pathMatches(path, check.target)
-      else if (typeof args.names === 'string' && name === 'grep') hit = pathMatches(args.path ?? '', check.target)
     } else if (check.type === 'grep') {
       if (name !== 'grep' && name !== 'bash' && name !== 'pwsh') continue
       const needle = check.target.replace(/^["']|["']$/g, '')
+      const calledPath = name === 'grep' ? (args.path ?? args.file_path ?? args.file ?? '') : ''
+      const pathOk = check.path === undefined || typeof calledPath !== 'string' || calledPath.length === 0 || pathMatches(calledPath, check.path)
       const haystack = name === 'grep'
         ? `${args.pattern ?? ''} ${args.query ?? ''} ${args.path ?? ''}`
-        : String(args.command ?? '')
-      hit = needle.length > 0 && haystack.includes(needle)
+        : String(args.command ?? args.cmd ?? '')
+      hit = needle.length > 0 && haystack.includes(needle) && pathOk
     }
     if (hit) {
       check.status = 'executed'

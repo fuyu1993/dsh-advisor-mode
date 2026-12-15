@@ -43,6 +43,20 @@ const {
 }
 
 {
+  // <requirements> is metadata only at the very end (after <verdict> is
+  // stripped); a block quoted mid-reply is data and never parsed.
+  const quoted = parseAdvisorReply('The prompt example says <requirements>[{"id":"R1","text":"quoted"}]</requirements> but this is prose.\n<verdict>{"severity":"major"}</verdict>', 1)
+  assert.equal(quoted.requirements, undefined, 'a mid-reply requirements block is ignored')
+  assert.match(quoted.cleanText, /<requirements>.*<\/requirements> but this is prose/, 'and it stays in the prose')
+  const trailing = parseAdvisorReply('Looks on track.\n<requirements>[{"id":"R1","text":"Add a retry","status":"open"}]</requirements>\n<verdict>{"severity":"minor"}</verdict>', 1)
+  assert.equal(trailing.verdict.severity, 'minor')
+  assert.match(trailing.requirements, /Add a retry/)
+  assert.equal(trailing.cleanText, 'Looks on track.')
+  const echoed = parseAdvisorReply('<requirements>[{"text":"not mine"}]</requirements>\nSome real advice.', 1)
+  assert.equal(echoed.requirements, undefined, 'a leading block followed by prose is not the advisor list')
+}
+
+{
   // "ok" is accepted as "none"; no checks survive on a clean verdict.
   const parsed = parseAdvisorReply('All good.\n<verdict>{"severity":"ok","checks":["npm test"]}</verdict>', 1)
   assert.equal(parsed.verdict.parsed, true)
@@ -137,6 +151,19 @@ const {
 
   // grep matches the grep tool's pattern or a bash grep command.
   assert.equal(observeToolCall(adoption, { name: 'grep', arguments: { pattern: 'retry', path: 'src' }, isError: false, at: 4000 }), 1)
+
+  // Host argument shapes: `cmd` instead of `command`, terminal_send `text`,
+  // and grep checks carrying a path only match that path.
+  const alt = { checks: [] }
+  recordSuggestedChecks(alt, [
+    { id: 'c1', type: 'command', target: 'npm run lint' },
+    { id: 'g1', type: 'grep', target: 'TODO', path: 'src/api' },
+    { id: 'f1', type: 'file', target: 'src/app.ts' },
+  ], 1, 'major', 1)
+  assert.equal(observeToolCall(alt, { name: 'pwsh', arguments: { cmd: 'npm run lint -- --fix' }, isError: false, at: 5000 }), 1)
+  assert.equal(observeToolCall(alt, { name: 'grep', arguments: { pattern: 'TODO', path: 'docs/api' }, isError: false, at: 5000 }), 0, 'a grep check with a path only matches that path')
+  assert.equal(observeToolCall(alt, { name: 'grep', arguments: { pattern: 'TODO', path: 'repo/src/api' }, isError: false, at: 5000 }), 1)
+  assert.equal(observeToolCall(alt, { name: 'read', arguments: { filePath: 'src/app.ts' }, isError: false, at: 5000 }), 1)
   const summary = adoptionSummary(adoption)
   assert.deepEqual([summary.total, summary.executed, summary.pending, summary.pendingBlockers, summary.rate], [3, 3, 0, 0, 100])
   assert.deepEqual(pendingBlockerChecks({ checks: [] }), [])
@@ -312,6 +339,49 @@ const baseDecision = { kind: 'enter', startsRequestSeries: true, messages: [] }
   const afterSecond = getTaskReviews('s-verdict-consult')
   assert.equal(afterSecond.recent.length, 2)
   assert.equal(afterSecond.minors, 1)
+}
+
+// A BLOCKER returned by an on_demand consult_advisor is not bypassed at turn
+// end: closing the turn forces a pre-delivery re-check bounded by the per-turn
+// budget, and only a later non-blocker verdict lets the turn finish.
+{
+  const h = createHarness({ intervention: 'on_demand', reviewEverySteps: 5, maxProactiveEndReviews: 2 })
+  const agent = makeAgent('s-verdict-ondemand-blocker')
+  h.answer = '**Requirement check** — retry loop unguarded.\n<verdict>{"severity":"blocker","checks":[{"type":"command","target":"npm test"}]}</verdict>'
+  const first = await h.tool('consult_advisor').execute({ question: 'Check' }, execFor(agent))
+  assert.equal(first.severity, 'blocker')
+  const callsAfterConsult = h.calls
+
+  // Closing the turn must not deliver: a forced re-check runs and its blocker
+  // steers a do-NOT-deliver-yet notice.
+  h.answer = 'Still a blocker: retry loop unguarded.\n<verdict>{"severity":"blocker"}</verdict>'
+  await h.on('agent/turn-stopping')({ agent, turn: 1, signal: execFor(agent).signal })
+  assert.equal(h.calls, callsAfterConsult + 1, 'a blocker forces a re-check before delivery')
+  assert.match(h.bodies.at(-1), /pre-delivery re-check: review round .* returned a BLOCKER/)
+  assert.equal(agent.steered.length, 1)
+  assert.match(agent.steered[0].content[0].text, /\[BLOCKER — advisor pre-delivery review/)
+  assert.match(agent.steered[0].content[0].text, /do NOT deliver yet/)
+
+  // Same turn, after the per-turn budget is exhausted: no further paid check,
+  // so the turn may finish (the bounded retry must not loop forever).
+  await h.on('agent/turn-stopping')({ agent, turn: 1, signal: execFor(agent).signal })
+  assert.equal(h.calls, callsAfterConsult + 2)
+  await h.on('agent/turn-stopping')({ agent, turn: 1, signal: execFor(agent).signal })
+  assert.equal(h.calls, callsAfterConsult + 2, 'the per-turn budget bounds the follow-up')
+
+  // A fresh turn gets a new budget; a clean verdict resolves the blocker and a
+  // following turn without a new blocker runs no review and steers nothing.
+  const h2 = createHarness({ intervention: 'on_demand', reviewEverySteps: 5 })
+  const agent2 = makeAgent('s-verdict-ondemand-resolved')
+  h2.answer = 'Missing test.\n<verdict>{"severity":"blocker"}</verdict>'
+  await h2.tool('consult_advisor').execute({ question: 'Check' }, execFor(agent2))
+  h2.answer = 'Fixed now.\n<verdict>{"severity":"minor"}</verdict>'
+  await h2.on('agent/turn-stopping')({ agent: agent2, turn: 1, signal: execFor(agent2).signal })
+  assert.equal(agent2.steered.length, 0, 'a re-check that only raises a minor note does not block delivery')
+  const calls = h2.calls
+  h2.answer = 'Fine.'
+  await h2.on('agent/turn-stopping')({ agent: agent2, turn: 2, signal: execFor(agent2).signal })
+  assert.equal(h2.calls, calls, 'the resolved blocker no longer forces reviews')
 }
 
 // structuredVerdict: false keeps the old request: no format block appended.

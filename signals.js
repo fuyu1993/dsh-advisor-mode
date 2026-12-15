@@ -55,8 +55,13 @@ const VERIFICATION_PATTERNS = [
 export function verificationCategory(command) {
   if (typeof command !== 'string' || command.trim().length === 0) return undefined
   const text = command.trim()
-  // A long-running or interactive command is not a verification pass.
-  if (/\b(?:--watch|-w\b|--inspect|--ui\b|dev\b|serve\b|start\b)\b/.test(text) && !/\btest\b/.test(text)) return undefined
+  // A long-running or interactive command is not a verification pass. Explicit
+  // off-switches (`--watch=false`, `--watchAll=false`) are removed first so
+  // `npm test -- --watch=false` still counts; any other watch flag or a dev /
+  // serve / start word disqualifies the run.
+  const withoutOffSwitches = text.replace(/--watch(?:All)?=false\b/g, '')
+  if (/(?:^|\s)(?:--watch(?:All)?|--inspect|--ui|-w)(?=\s|=|$)/i.test(withoutOffSwitches)
+    || /\b(?:dev|serve|start)\b/i.test(withoutOffSwitches)) return undefined
   for (const pattern of VERIFICATION_PATTERNS) {
     if (pattern.re.test(text)) return pattern.category
   }
@@ -113,7 +118,6 @@ export function extractVerificationCard(messages) {
   const runs = []
   let lastChangeIndex = -1
   let lastVerificationIndex = -1
-  let imageIndex = -1
 
   for (let index = 0; index < (messages?.length ?? 0); index += 1) {
     const message = messages[index]
@@ -126,10 +130,6 @@ export function extractVerificationCard(messages) {
         const command = typeof args.command === 'string' ? args.command : (typeof args.cmd === 'string' ? args.cmd : undefined)
         calls.set(block.id, { name, command })
         if (MUTATING_TOOL_NAMES.has(name)) lastChangeIndex = index
-        if (name === 'write' || name === 'edit' || name === 'apply_patch') {
-          const path = args.path ?? args.file_path ?? args.file
-          if (typeof path === 'string' && /\.(?:png|jpe?g|webp|gif)$/i.test(path)) imageIndex = index
-        }
       }
     } else if (message.role === 'tool') {
       const callId = message.source?.callId
@@ -166,7 +166,6 @@ export function extractVerificationCard(messages) {
     latest,
     lastChangeIndex,
     ranAfterLastChange: latest.length > 0 && lastVerificationIndex > lastChangeIndex,
-    ...(imageIndex > lastVerificationIndex && imageIndex > lastChangeIndex ? { pendingImageReview: true } : {}),
   }
 }
 

@@ -371,6 +371,21 @@ function applyAdvisorPreset(ctx, config = {}) {
     }
   }
 
+  /** Arguments of an observed tool execution: object or JSON string, `arguments` or `args`. */
+  function parseObservedArguments(execution) {
+    const raw = execution?.arguments ?? execution?.args
+    if (raw !== null && typeof raw === 'object') return raw
+    if (typeof raw === 'string') {
+      try {
+        const parsed = JSON.parse(raw)
+        return parsed !== null && typeof parsed === 'object' ? parsed : {}
+      } catch {
+        return {}
+      }
+    }
+    return {}
+  }
+
   const stateOf = (rootId) => {
     let state = tasks.get(rootId)
     if (state === undefined) {
@@ -396,6 +411,9 @@ function applyAdvisorPreset(ctx, config = {}) {
         unresolvedBlockerRound: undefined,
         // NEXT-8: early risk-signal history and pending triggers for the stuck channel.
         riskSignals: createRiskSignalState(),
+        // FEAT-7: adoption totals restored from disk until the next review
+        // rebuilds the checks list (persisted entries carry no check bodies).
+        hydratedAdoption: undefined,
         // NEXT-3: anchored user requirements derived by the advisor (user-editable).
         requirements: createRequirementsState(),
         // NEXT-9: between compaction/summary and compaction/end, the pending summary.
@@ -441,6 +459,7 @@ function applyAdvisorPreset(ctx, config = {}) {
             state.reviewStats = { reviews: 0, noConcerns: 0, advised: 0, blockers: 0, majors: 0, minors: 0, ...saved.reviewStats }
           }
           if (Array.isArray(saved.recent)) state.reviewRecent = saved.recent.map(entry => ({ ...entry }))
+          if (saved.adoption !== null && typeof saved.adoption === 'object') state.hydratedAdoption = { ...saved.adoption }
           if (saved.requirements !== undefined) {
             state.requirements = {
               items: (saved.requirements.items ?? []).map(item => ({ ...item })),
@@ -470,8 +489,8 @@ function applyAdvisorPreset(ctx, config = {}) {
       if (hydrated) {
         try {
           if (state.usage.calls > 0) setTaskUsage(rootId, state.usage)
-          state.adoption.summary = adoptionSummary(state.adoption)
-          setTaskReviews(rootId, { ...state.reviewStats, recent: state.reviewRecent })
+          const adoption = state.adoption.checks.length > 0 ? adoptionSummary(state.adoption) : state.hydratedAdoption
+          setTaskReviews(rootId, { ...state.reviewStats, ...(adoption === undefined ? {} : { adoption }), recent: state.reviewRecent })
           if (state.requirements.items.length > 0) setTaskRequirements(rootId, requirementsSnapshot(state.requirements))
           if (state.budgetPaused === true && typeof maxTaskTokens === 'number') {
             setTaskBudget(rootId, { paused: true, spent: (state.usage.input ?? 0) + (state.usage.output ?? 0), limit: maxTaskTokens })
@@ -955,24 +974,30 @@ function applyAdvisorPreset(ctx, config = {}) {
 
     const result = await next()
 
+    // NEXT-2/NEXT-8: both trackers expect a parsed argument object; the host
+    // may hand us `args`, or `arguments` as a JSON string.
+    const observedArguments = parseObservedArguments(execution)
     // NEXT-2: adopt the observed call against the checks earlier advice asked
     // for. Both passing and failing runs count: running the suggested check and
     // seeing it fail is acting on the advice.
     observeToolCall(state.adoption, {
       name: execution.name,
-      arguments: execution.arguments,
+      arguments: observedArguments,
       isError: result?.isError === true,
       at: Date.now(),
     })
     if (state.adoption !== undefined) {
       const summary = adoptionSummary(state.adoption)
-      if (summary.total > 0) setTaskReviews(rootId, { ...state.reviewStats, adoption: summary, recent: state.reviewRecent })
+      if (summary.total > 0) {
+        state.hydratedAdoption = undefined
+        setTaskReviews(rootId, { ...state.reviewStats, adoption: summary, recent: state.reviewRecent })
+      }
     }
     // NEXT-8: record risk signals on the same completed call (thrash, repeated
     // commands, a large deletion, or a critical-path modification).
     observeRiskSignal(state.riskSignals, riskSignals, {
       name: execution.name,
-      arguments: execution.arguments,
+      arguments: observedArguments,
       isError: result?.isError === true,
       at: Date.now(),
     })
@@ -1169,6 +1194,65 @@ function applyAdvisorPreset(ctx, config = {}) {
         state.budgetNoticed = true
         const runtimeText = RUNTIME_TEXT[detectLanguage(agent.session.deriveMessages())]
         agent.steer(createNoticeMessage(runtimeText.budgetNotice, runtimeText.budgetNoticeSummary))
+      }
+      return
+    }
+
+    // NEXT-1: a BLOCKER verdict returned by an earlier review (an on_demand
+    // `consult_advisor` call, a periodic check, or a previous final review)
+    // must not be bypassed by simply closing the turn. That verdict cleared
+    // `dirty`, so the normal pre-delivery trigger would stay silent; here a
+    // resolution check is forced instead, bounded by the per-turn review budget
+    // and the failure circuit breaker. It applies to every intervention mode.
+    if (state.unresolvedBlockerRound !== undefined) {
+      if (state.proactiveEndReviewsInTurn >= maxProactiveEndReviews) return
+      if (state.consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) return
+      try {
+        const cwd = agent.session.header.cwd
+        const request = [
+          `[pre-delivery re-check: review round ${state.unresolvedBlockerRound} returned a BLOCKER verdict that has not been resolved]`,
+          ...cwd === undefined ? [] : [`Working directory: ${cwd}`],
+          ...state.advice.length === 0 ? [] : [
+            '',
+            'Earlier advice in this task (check each point: adopted, reasonably rejected, or ignored):',
+            ...state.advice.slice(-3).map(item => `[round ${item.round}] ${item.text}`),
+          ],
+          '',
+          FINAL_CHECK_REQUEST,
+        ].join('\n')
+
+        const reviewed = await executeReview({
+          agent,
+          selection,
+          systemPrompt: ADVISOR_SYSTEM_PROMPT,
+          requestText: request,
+          kind: 'final',
+          signal,
+          withEvidence: true,
+          trigger: `unresolved blocker from round ${state.unresolvedBlockerRound}`,
+        })
+        if (!reviewed.interrupted && !reviewed.unavailable) state.proactiveEndReviewsInTurn += 1
+
+        if (reviewed.interrupted || reviewed.unavailable || reviewed.noConcerns || reviewed.text.length === 0) {
+          return
+        }
+        // A minor verdict is recorded only and never blocks delivery.
+        if (reviewed.severity === 'minor') return
+        const truncNote = reviewed.truncated ? '\n\n[Note: advisor output reached token limit and was truncated.]' : ''
+        const reviewedRoute = routeLabel(reviewed.provider ?? selection.provider, reviewed.model ?? selection.model)
+        const fallbackNote = reviewed.usedFallback === true ? ' — backup route' : ''
+        const isBlocker = reviewed.severity === 'blocker'
+        const heading = isBlocker
+          ? `[BLOCKER — advisor pre-delivery review (${reviewedRoute}${fallbackNote})]`
+          : `[Advisor pre-delivery review (${reviewedRoute}${fallbackNote})]`
+        const closing = isBlocker
+          ? 'This is a BLOCKER verdict: do NOT deliver yet. Fix or verify the issue above first, then consult the advisor again before reporting completion.'
+          : 'The earlier BLOCKER was not confirmed unresolved; address any missing requirement or unverified check above before delivering your final answer.'
+        const noticeText = `${heading}\n\n${clip(reviewed.text, adviceMaxChars)}${truncNote}\n\n${closing}`
+        const runtimeText = RUNTIME_TEXT[detectLanguage(agent.session.deriveMessages())]
+        agent.steer(createNoticeMessage(noticeText, runtimeText.finalSummary(reviewed.model ?? selection.model)))
+      } catch {
+        // Never block turn completion on an unexpected advisor error.
       }
       return
     }

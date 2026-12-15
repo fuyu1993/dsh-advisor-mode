@@ -225,6 +225,10 @@ const execFor = (agent) => ({ agent, callId: 'c', signal: new AbortController().
   assert.equal(reviews.recent.length, 1)
   assert.equal(reviews.recent[0].kind, 'consult')
   assert.equal(reviews.recent[0].body, undefined, 'persisted entries carry no body until reviewed again')
+  assert.equal(reviews.adoption?.total, 1, 'the persisted adoption totals survive hydration')
+  assert.equal(reviews.adoption?.executed, 0)
+  assert.equal(reviews.adoption?.pendingBlockers, 1)
+  assert.equal(reviews.adoption?.rate, 0)
   const requirements = getTaskRequirements('s-history')
   assert.equal(requirements.items.length, 1)
   assert.equal(requirements.items[0].text, 'Add a retry to the upload call')
@@ -232,7 +236,9 @@ const execFor = (agent) => ({ agent, callId: 'c', signal: new AbortController().
   // the restart: 100 tokens already exceed the 50-token cap.
   const budget = (await import('../state.js')).getTaskBudget('s-history')
   assert.equal(budget?.paused, true, 'the budget pause is re-derived from the hydrated ledger')
-  void restarted
+  // Persisted adoption totals have no check bodies to match against, so they
+  // stay visible until the next review rebuilds the checks list.
+  assert.equal(getTaskReviews('s-history').adoption.total, 1)
 }
 
 {

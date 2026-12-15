@@ -37,6 +37,13 @@ assert.equal(verificationCategory('npm run build'), 'build')
 assert.equal(verificationCategory('ls -la'), undefined)
 assert.equal(verificationCategory('git status'), undefined)
 assert.equal(verificationCategory('npm run dev'), undefined, 'a dev server is not a verification run')
+// Watch / interactive flags are never a verification pass, even when the
+// command contains 'test'; only an explicit off-switch keeps it counted.
+for (const command of ['tsc --watch', 'tsc -w', 'vitest --watch', 'npm test -- --watch', 'npm test -- --watchAll', 'npx jest --watch', 'pytest --ui']) {
+  assert.equal(verificationCategory(command), undefined, `${command} is a watch/interactive run`)
+}
+assert.equal(verificationCategory('npm test -- --watch=false'), 'test', 'an explicit off-switch still counts')
+assert.equal(verificationCategory('npm test -- --watchAll=false'), 'test')
 assert.equal(parseExitCode('Exit code: 2\n1 failing'), 2)
 assert.equal(parseExitCode('all good'), 0)
 assert.equal(parseExitCode('boom', true), 1)

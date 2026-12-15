@@ -582,7 +582,8 @@ export async function collectRepositoryEvidence(cwd, signal, options = {}) {
   const changedPaths = [...new Set([
     ...body.split(/^(?=diff --git )/m)
       .filter(chunk => chunk.startsWith('diff --git '))
-      .map(diffHeaderPath),
+      .map(diffHeaderPath)
+      .filter(path => !isIgnoredPath(path, ignoreMatchers)),
     ...statusEntries
       .map(entry => entry.path.replace(/\/$/, ''))
       .filter(path => !UNTRACKED_NOISE_RE.test(path) && !isIgnoredPath(path, ignoreMatchers)),

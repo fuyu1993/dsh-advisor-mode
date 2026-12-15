@@ -7,15 +7,6 @@
       name: '@fuyu1993/dsh-advisor-mode'
       config:
         hostUi: true
-        # v0.9.0 review-quality kernel (all on by default; set a key to false to
-        # restore the previous behaviour):
-        structuredVerdict: true      # append the <verdict> structured-output request
-        autoVerificationCard: true   # attach the verification evidence card
-        autoFocusByChangeType: true  # append focus points inferred from changed paths
-        riskSignals: true            # early stuck triggers: thrash / repeatedCommand / largeDeletion / criticalPath
-        anchorRequirements: true     # derive and carry the anchored user requirements list
-        checkAfterCompaction: true   # audit a compaction summary against that list
-        persistHistory: true         # keep the lightweight history in $DSH_HOME/advisor-history.json
     - id: preset-advisor
       name: '@deepseek-ai/dsh-agent-preset'
       config:
@@ -178,3 +169,12 @@
               # Repository rules stay off by default (prompt-injection surface);
               # turn on and point repoRulesPath at a file you trust.
               loadRepoRules: false
+              # v0.9.0 review-quality kernel (all on by default; set a key to
+              # false to restore the previous behaviour):
+              structuredVerdict: true      # append the <verdict> structured-output request
+              autoVerificationCard: true   # attach the verification evidence card
+              autoFocusByChangeType: true  # append focus points inferred from changed paths
+              riskSignals: true            # early stuck triggers: thrash / repeatedCommand / largeDeletion / criticalPath
+              anchorRequirements: true     # derive and carry the anchored user requirements list
+              checkAfterCompaction: true   # audit a compaction summary against that list
+              persistHistory: true         # keep the lightweight history in $DSH_HOME/advisor-history.json

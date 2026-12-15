@@ -107,6 +107,7 @@ window.__ModuleLoader__.load({
           requirementsStale: '可能过期',
           requirementsPlaceholder: '每行一条需求（可手动修正顾问归纳的清单）…',
           requirementsSave: '保存需求',
+          requirementsEdit: '编辑',
           requirementsHint: '从你的消息中归纳的需求，每次审阅都会附带核对；你手动修改的条目会被固定，不会被顾问覆盖。',
           compactionWaiting: '顾问核对压缩摘要中',
           compactionNoConcerns: '顾问压缩后核对：需求未丢失',
@@ -220,6 +221,7 @@ window.__ModuleLoader__.load({
           requirementsStale: 'possibly stale',
           requirementsPlaceholder: 'One requirement per line (correct the advisor\'s list if needed)…',
           requirementsSave: 'Save requirements',
+          requirementsEdit: 'Edit',
           requirementsHint: 'Requirements derived from your messages; every review checks against them. Items you edit are pinned and never overwritten by the advisor.',
           compactionWaiting: 'Advisor auditing the compaction',
           compactionNoConcerns: 'Post-compaction audit: requirements preserved',
@@ -1052,6 +1054,11 @@ window.__ModuleLoader__.load({
       }
 
       return {
+        // Test seam: deliver a live status without an EventSource.
+        injectLive(sessionId, live) {
+          bySession.set(sessionId, { ...(bySession.get(sessionId) ?? {}), live })
+          emit()
+        },
         subscribe(fn) {
           listeners.add(fn)
           return () => listeners.delete(fn)
@@ -1506,10 +1513,13 @@ window.__ModuleLoader__.load({
             state.reviews === undefined || state.reviews.reviews === 0
               ? null
               : h('div', { className: 'dsh-adv-spend', key: 'reviews' },
-                  `${copy.statsLabel}: ${state.reviews.reviews} ${copy.statsReviews} · ${state.reviews.noConcerns ?? 0} ${copy.statsConcerns} · ${state.reviews.advised} ${copy.statsAdvised}`),
+                  `${copy.statsLabel}: ${state.reviews.reviews} ${copy.statsReviews} · ${state.reviews.noConcerns ?? 0} ${copy.statsConcerns} · ${state.reviews.advised} ${copy.statsAdvised}` +
+                    (state.reviews.blockers > 0 ? ` · ${state.reviews.blockers} ${copy.severityBlocker}` : '') +
+                    (state.reviews.majors > 0 ? ` · ${state.reviews.majors} ${copy.severityMajor}` : '') +
+                    (state.reviews.minors > 0 ? ` · ${state.reviews.minors} ${copy.severityMinor}` : '')),
             state.reviews?.adoption?.total > 0
               ? h('div', { className: 'dsh-adv-spend', key: 'adoption' },
-                  `${copy.adoptionLabel}: ${state.reviews.adoption.executed}/${state.reviews.adoption.total} (${Math.round((state.reviews.adoption.rate ?? 0) * 100)}%)` +
+                  `${copy.adoptionLabel}: ${state.reviews.adoption.executed}/${state.reviews.adoption.total} (${Math.round(state.reviews.adoption.rate ?? 0)}%)` +
                   (state.reviews.adoption.pendingBlockers > 0 ? ` · ${state.reviews.adoption.pendingBlockers} !` : ''))
               : null,
             state.reviews?.recent?.length > 0
@@ -1569,7 +1579,7 @@ window.__ModuleLoader__.load({
                             setRequirementsDraft(requirementItems.map(item => item.text).join('\n'))
                             setRequirementsEditing(true)
                           },
-                        }, copy.guidelinesSave)),
+                        }, copy.requirementsEdit)),
                 ])
               : null,
             h('div', { className: 'dsh-adv-guidelines', key: 'guidelines' }, [
@@ -2126,6 +2136,9 @@ window.__ModuleLoader__.load({
       inject: ['slots'],
       apply(ctx) {
         const store = createStore(ctx)
+        // A small inspection seam for the Host plugin test harness; the browser
+        // does not read it, and nothing in the UI depends on it.
+        window.__dshAdvisorStore = store
         ctx.effect(() => store.ensureStyle(), 'advisor-mode: styles')
         // Timers, streams and the session-list subscription all live on the
         // store now, so one cleanup owns them.

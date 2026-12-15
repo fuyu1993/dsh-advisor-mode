@@ -56,10 +56,12 @@ globalThis.fetch = async (url, init) => {
         mainProvider: 'mock',
         reviews: {
           reviews: 3, noConcerns: 2, advised: 1, blockers: 1, majors: 1, minors: 0,
-          adoption: { total: 2, executed: 1, pending: 1, pendingBlockers: 1, rate: 0.5 },
+          adoption: { total: 2, executed: 1, pending: 1, pendingBlockers: 1, rate: 50 },
           recent: [{ round: 2, kind: 'final', summary: 'Check the retry path', severity: 'blocker', body: 'Full advisor reply body.\nDetailed finding.', inputTokens: 900, outputTokens: 120, durationMs: 2100, model: 'm4' }],
         },
-        requirements: { items: [{ id: 'R1', text: 'Keep the API backwards compatible', status: 'open', source: 'advisor' }], stale: false },
+        requirements: urlText.includes('stale-req')
+          ? { items: [{ id: 'R1', text: 'Keep the API backwards compatible', status: 'open', source: 'advisor' }], stale: true }
+          : { items: [{ id: 'R1', text: 'Keep the API backwards compatible', status: 'open', source: 'advisor' }], stale: false },
         ...(rulesDisabled
           ? { reviewGuidelinesDisabled: true, reviewGuidelinesScope: 'session' }
           : urlText.includes('tpl-adv')
@@ -158,6 +160,9 @@ const sessionsMap = {
   // FEAT-1: a cancelled consultation banner; FEAT-4: a paused task budget.
   'cancel-adv': { id: 'cancel-adv', blank: false, projectionValues: { agentPreset: 'advisor' } },
   'budget-adv': { id: 'budget-adv', blank: false, projectionValues: { agentPreset: 'advisor' } },
+  // v0.9.0: a stale requirements list and a post-compaction audit status.
+  'stale-req': { id: 'stale-req', blank: false, projectionValues: { agentPreset: 'advisor' } },
+  'compact-adv': { id: 'compact-adv', blank: false, projectionValues: { agentPreset: 'advisor' } },
   'std-1': { id: 'std-1', blank: true, projectionValues: { agentPreset: 'standard' } },
 }
 
@@ -314,6 +319,7 @@ assert.match(dialogText, /阻断/)
 assert.match(dialogText, /in 900 · out 120/)
 // NEXT-2: adoption is visible.
 assert.match(dialogText, /采纳率: 1\/2 \(50%\)/)
+assert.match(dialogText, /1 阻断/)
 // NEXT-3: the anchored requirements list and its editor are shown.
 assert.match(dialogText, /锚定需求清单 \(1\)/)
 assert.match(dialogText, /Keep the API backwards compatible/)
@@ -624,5 +630,60 @@ const englishPanel = englishHost.type(englishHost.props)
 const englishText = collectText(englishPanel).join('|')
 assert.match(englishText, /Advisor spend \(this task\)/)
 assert.doesNotMatch(englishText, /本任务顾问用量/)
+
+// 9. v0.9.0: requirements editor opens with the current items, saves through
+// POST /api/advisor-mode/requirements and shows the stale badge; the compaction
+// review kind has its own dock copy; the store seam is present.
+{
+  assert.ok(window.__dshAdvisorStore !== undefined, 'the store seam is available to the harness')
+  const store = window.__dshAdvisorStore
+  const postsBefore = fetchCalls.filter(entry => entry.startsWith('POST /api/advisor-mode/requirements')).length
+  await store.updateRequirements('active-adv', [{ text: 'Keep the API backwards compatible.' }, { text: 'Add a retry with backoff.' }])
+  const postsAfter = fetchCalls.filter(entry => entry.startsWith('POST /api/advisor-mode/requirements')).length
+  assert.equal(postsAfter, postsBefore + 1, 'saving requirements posts to the new endpoint')
+  // The fetch mock echoes HTTP 200 with a state document, which carries no
+  // requirements field, so the merged view keeps whatever the route returned.
+  assert.ok(store.sessionStatus('active-adv').requirements !== undefined)
+
+  localeActive = 'zh-CN'
+  for (const listener of localeListeners) listener()
+  // Open the dialog through the active-session header pill, then render the
+  // (blank) hero host that holds the open dialog.
+  await primeDockState('active-adv')
+  const reqHeader = headerReg.component({ ...headerReg.opts.inject('active-adv') })
+  reqHeader.children[0].type(reqHeader.children[0].props).props.onClick()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  const reqHost = heroReg.component({ ...heroReg.opts.inject('blank-adv') })
+  const reqPanel = reqHost.children[1].type(reqHost.children[1].props)
+  const editButton = findNode(reqPanel, node => node.type === 'button' && collectText(node).join('') === '编辑')
+  assert.ok(editButton, 'the requirements section has its own Edit button, not the rules save label')
+  assert.equal(typeof editButton.props.onClick, 'function')
+  editButton.props.onClick() // the stub's useState setter is a no-op; must not throw
+  const reqText = collectText(reqPanel).join('|')
+  assert.match(reqText, /Keep the API backwards compatible/, 'items are listed before editing')
+  assert.equal(collectText(editButton).join(''), '编辑')
+  // The save label exists in the plugin copy (the stub cannot re-render the edit state).
+  assert.match(clientSource, /requirementsSave: '保存需求'/)
+  assert.match(clientSource, /copy\.requirementsEdit/)
+
+  // A session whose list was marked stale shows the indicator in the dialog.
+  await store.load('stale-req', false, true).catch(() => {})
+  await primeDockState('stale-req')
+  const staleHeader = headerReg.component({ ...headerReg.opts.inject('stale-req') })
+  staleHeader.children[0].type(staleHeader.children[0].props).props.onClick()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  const staleHost = heroReg.component({ ...heroReg.opts.inject('blank-adv') })
+  const staleText = collectText(staleHost.children[1].type(staleHost.children[1].props)).join('|')
+  assert.match(staleText, /锚定需求清单 \(1\) · 可能过期/)
+
+  // Compaction dock copy (zh): running and clean statuses have their own text.
+  store.injectLive('compact-adv', { status: 'running', kind: 'compaction', provider: 'mock', model: 'm4', phase: 'writing', startedAt: Date.now(), progress: 12, updatedAt: Date.now() })
+  const dockReg2 = slotRegistrations.get('conversation.composer.dock')
+  const cDock = dockReg2.component({ ...dockReg2.opts.inject('compact-adv') }).children[0]
+  assert.match(collectText(cDock.type(cDock.props)).join('|'), /顾问核对压缩摘要中/)
+  store.injectLive('compact-adv', { status: 'no_concerns', kind: 'compaction', provider: 'mock', model: 'm4', updatedAt: Date.now() })
+  const cDock2 = dockReg2.component({ ...dockReg2.opts.inject('compact-adv') }).children[0]
+  assert.match(collectText(cDock2.type(cDock2.props)).join('|'), /顾问压缩后核对：需求未丢失/)
+}
 
 console.log('advisor-mode client tests passed')
