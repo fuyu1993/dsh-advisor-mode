@@ -19,6 +19,7 @@ import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'no
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { formatCostUsd, hasCost, roundMicro } from './pricing.js'
 
 export const VALID_INTERVENTIONS = new Set(['on_demand', 'proactive', 'hybrid'])
 export const DEFAULT_INTERVENTION = 'on_demand'
@@ -471,6 +472,30 @@ export function getTaskRequirements(sessionId) {
   return globalThis[REQUIREMENTS_KEY]?.get(sessionId)
 }
 
+/**
+ * Session-level adaptive review interval state (NEXT-7), shared with the Host
+ * UI so the panel can show the effective interval next to the base setting.
+ */
+const INTERVAL_KEY = Symbol.for('dsh-advisor-mode.task-interval')
+
+export function setTaskInterval(sessionId, info) {
+  if (typeof sessionId !== 'string' || sessionId.length === 0 || info === undefined) return
+  if (globalThis[INTERVAL_KEY] === undefined) globalThis[INTERVAL_KEY] = new Map()
+  const map = globalThis[INTERVAL_KEY]
+  const snapshot = { ...info }
+  map.set(sessionId, snapshot)
+  if (map.size > 200) {
+    const oldest = map.keys().next().value
+    if (oldest !== undefined) map.delete(oldest)
+  }
+  publishSessionEvent({ sessionId, interval: snapshot })
+}
+
+export function getTaskInterval(sessionId) {
+  if (typeof sessionId !== 'string' || sessionId.length === 0) return undefined
+  return globalThis[INTERVAL_KEY]?.get(sessionId)
+}
+
 /** Task-level token budget state shared with the Host UI (numbers only). */
 export function setTaskBudget(sessionId, budget) {
   if (typeof sessionId !== 'string' || sessionId.length === 0 || budget === undefined) return
@@ -601,6 +626,9 @@ export function recordAdvisorUsage(usage, call) {
   if (usage === undefined || call === undefined) return usage
   const number = value => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.round(value) : 0)
   const tokens = call.usage ?? {}
+  // NEXT-11: a superseded background call is discarded from the task ledger
+  // (it produced no verdict), so it neither counts as a call nor spends budget.
+  if (call.discarded === true) return usage
   usage.calls = (usage.calls ?? 0) + 1
   usage.input += number(tokens.inputTokens)
   usage.output += number(tokens.outputTokens)
@@ -609,6 +637,17 @@ export function recordAdvisorUsage(usage, call) {
   usage.durationMs += number(call.durationMs)
   if (call.unavailable === true) usage.unavailable = (usage.unavailable ?? 0) + 1
   if (call.truncated === true) usage.truncated = (usage.truncated ?? 0) + 1
+  // NEXT-14: accumulate the estimated dollar cost only for calls whose route
+  // had a configured price. Calls with reported tokens but no price are counted
+  // separately so the displayed total can be marked as partial.
+  const reportedTokens = tokens.inputTokens !== undefined || tokens.outputTokens !== undefined
+    || tokens.cacheReadTokens !== undefined || tokens.cacheWriteTokens !== undefined
+  if (typeof call.costUsd === 'number' && Number.isFinite(call.costUsd) && call.costUsd >= 0) {
+    usage.costUsd = roundMicro((usage.costUsd ?? 0) + call.costUsd)
+    usage.pricedCalls = (usage.pricedCalls ?? 0) + 1
+  } else if (reportedTokens) {
+    usage.unpricedCalls = (usage.unpricedCalls ?? 0) + 1
+  }
   usage.lastAt = Date.now()
   return usage
 }
@@ -623,7 +662,12 @@ export function usageLine(usage) {
   const elapsed = typeof usage.durationMs === 'number' && usage.durationMs > 0
     ? `, ${(usage.durationMs / 1000).toFixed(1)}s`
     : ''
-  return `advisor so far: ${usage.calls} call(s), ${scaled(usage.input)} in${cached}, ${scaled(usage.output)} out${thinking}${elapsed}`
+  // NEXT-14: append the estimated cost only when at least one call was priced;
+  // an asterisk warns that some calls had no configured price.
+  const cost = hasCost(usage)
+    ? `, ~${formatCostUsd(usage.costUsd)}${(usage.unpricedCalls ?? 0) > 0 ? '*' : ''}`
+    : ''
+  return `advisor so far: ${usage.calls} call(s), ${scaled(usage.input)} in${cached}, ${scaled(usage.output)} out${thinking}${elapsed}${cost}`
 }
 
 /** Empty per-task usage aggregate. */

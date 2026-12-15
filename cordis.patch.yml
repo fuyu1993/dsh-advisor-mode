@@ -178,3 +178,14 @@
               anchorRequirements: true     # derive and carry the anchored user requirements list
               checkAfterCompaction: true   # audit a compaction summary against that list
               persistHistory: true         # keep the lightweight history in $DSH_HOME/advisor-history.json
+              # v0.10.0 speed, cost and interaction (all on by default; map/list
+              # values below are examples or defaults explained in README):
+              asyncPeriodicReview: true    # routine periodic checks run in the background and deliver advice at the next step
+              earlyStopOnNoConcerns: true  # stop a periodic stream once it is only the NO_CONCERNS token
+              periodicMaxOutputTokens: 600 # output cap for routine periodic check-ins
+              adaptiveInterval: true       # stretch the interval after clean reviews, tighten after findings
+              adaptiveIntervalExpandAfter: 2
+              # Optional cost controls (uncomment and adjust):
+              # modelPricing:
+              #   'provider/model-id': { input: 2, output: 8, cachedInput: 0.2 }   # USD per 1M tokens
+              # maxTaskCostUsd: 1.5

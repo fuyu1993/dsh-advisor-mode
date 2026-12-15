@@ -596,6 +596,48 @@ export async function collectRepositoryEvidence(cwd, signal, options = {}) {
   }
 }
 
+/**
+ * NEXT-18: a read-only `diff --stat` snapshot for the review report.
+ *
+ * Bounded by a short timeout and clipped; noise directories and ignoreGlobs
+ * are filtered from the untracked file list. Returns undefined outside git.
+ */
+export async function collectDiffStat(cwd, signal, options = {}) {
+  if (typeof cwd !== 'string' || cwd.length === 0) return undefined
+  const ignoreMatchers = compileIgnoreGlobs(options.ignoreGlobs)
+  const controller = new AbortController()
+  let timer
+  const abort = () => controller.abort()
+  if (signal?.aborted) controller.abort()
+  signal?.addEventListener('abort', abort, { once: true })
+  const timeoutMs = Number.isFinite(options.timeoutMs) && options.timeoutMs > 0 ? options.timeoutMs : 5_000
+  timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    const [head, status] = await Promise.all([
+      runGit(['rev-parse', '--verify', 'HEAD'], cwd, controller.signal),
+      runGit(['-c', 'core.quotepath=false', 'status', '--porcelain', '-uall', '-z'], cwd, controller.signal),
+    ])
+    if (status === undefined) return undefined
+    const targets = head === undefined ? [[], ['--cached']] : [['HEAD']]
+    const stats = await Promise.all(targets.map(args =>
+      runGit(['-c', 'core.quotepath=false', '--no-pager', 'diff', '--stat', ...args], cwd, controller.signal)))
+    const statText = stats.filter(text => typeof text === 'string' && text.trim().length > 0).map(text => text.trim()).join('\n')
+    const untracked = parseStatusEntries(status)
+      .filter(entry => entry.code === '??')
+      .map(entry => entry.path)
+      .filter(path => !UNTRACKED_NOISE_RE.test(path) && !isIgnoredPath(path, ignoreMatchers))
+    if (statText.length === 0 && untracked.length === 0) return undefined
+    const parts = [statText]
+    if (untracked.length > 0) parts.push(`Untracked files:\n${untracked.slice(0, 50).map(path => `  ${path}`).join('\n')}`)
+    return clip(parts.filter(item => item.length > 0).join('\n'), Number.isFinite(options.maxChars) && options.maxChars > 0 ? options.maxChars : 6_000)
+  } catch {
+    return undefined
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', abort)
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Change detection: a shell call is judged by what it did, not by its name
 // ---------------------------------------------------------------------------

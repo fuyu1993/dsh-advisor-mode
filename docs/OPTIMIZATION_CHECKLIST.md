@@ -1,8 +1,8 @@
 # @fuyu1993/dsh-advisor-mode 优化清单
 
-> 基线版本：`v0.9.0`（本次迭代，历史基线 `v0.8.0` / `91ed963`、`v0.7.3` / `d563cb3`、`v0.7.2` / `f31e6e1`、`v0.7.0` / `bfeaabc`、`v0.5.0` / `161b1de`）  
+> 基线版本：`v0.10.0`（历史基线 `v0.9.0` / `e398953`、`v0.8.0` / `91ed963`、`v0.7.3` / `d563cb3`、`v0.7.2` / `f31e6e1`、`v0.7.0` / `bfeaabc`、`v0.5.0` / `161b1de`）  
 > 最近更新：2026-12-15  
-> 进度：**已完成 `P0-1 ~ P0-5`（v0.5.1）、`P1-1 ~ P1-4`（v0.6.0）、`P2-1 ~ P2-4`（v0.7.0）、`FIX-1 ~ FIX-7`（v0.7.1）、`ADAPT-1 ~ ADAPT-4`（v0.7.2）、`OPT-1 ~ OPT-8` + `P3-1` + `P3-3` + `NEXT-19`（v0.7.3）、`P3-2` + `FEAT-1 ~ FEAT-6` + `FEAT-8`（v0.8.0）、`NEXT-1 ~ NEXT-5` + `NEXT-8` + `NEXT-9` + `FEAT-7`（v0.9.0）；待办 `NEXT-6 ~ NEXT-7` + `NEXT-10 ~ NEXT-18` + `NEXT-20 ~ NEXT-24`**
+> 进度：**已完成 `P0-1 ~ P0-5`（v0.5.1）、`P1-1 ~ P1-4`（v0.6.0）、`P2-1 ~ P2-4`（v0.7.0）、`FIX-1 ~ FIX-7`（v0.7.1）、`ADAPT-1 ~ ADAPT-4`（v0.7.2）、`OPT-1 ~ OPT-8` + `P3-1` + `P3-3` + `NEXT-19`（v0.7.3）、`P3-2` + `FEAT-1 ~ FEAT-6` + `FEAT-8`（v0.8.0）、`NEXT-1 ~ NEXT-5` + `NEXT-8` + `NEXT-9` + `FEAT-7`（v0.9.0）、`NEXT-7` + `NEXT-11` + `NEXT-12` + `NEXT-14 ~ NEXT-18`（v0.10.0）；待办 `NEXT-6` + `NEXT-10` + `NEXT-13` + `NEXT-20 ~ NEXT-24`**
 
 ---
 
@@ -327,9 +327,48 @@
   - **位置**：[`history.js`](../history.js)、[`runner.js`](../runner.js)、[`index.js`](../index.js)、[`ui.js`](../ui.js)、[`client.js`](../client.js)、[`state.js`](../state.js)
   - **实现补充**：内存中的审阅历史条目保留触发类型（`consult/periodic/stuck/final/plan/risk/manual/compaction`）、结论级别、checks、provider/model、输入/输出 token、耗时与最长 4000 字正文（最多 20 条）；面板每条可展开全文并显示元数据，统计新增 blocker/major/minor 与采纳率。`$DSH_HOME/advisor-history.json` 原子写入（临时文件 + rename）每任务轻量记录：usage 台账、reviewStats、adoption 总数、历史条目元数据（kind / trigger / severity / 单行 summary / token / 耗时，**绝不写回复正文**，每任务最多 10 条，`redactSecrets` 脱敏）与需求清单；总任务数上限 100（按更新时间保留最新），读取带 `mtime:size` 校验的缓存，文件损坏时退化为空。`stateOf` 首次触达任务时从磁盘水合用量 / 统计 / 历史 / 需求清单并重算预算暂停；`/state` 在内存注册表为空时回退读盘并下发。`persistHistory: false` 可关闭。新增 `test/history.test.mjs`，并在 `test/ui.test.mjs`、`test/client.test.mjs` 补测。
 
+## v0.10.0 · 体验提速与人机交互
+
+目标：降低长任务等待体感，补全用户对顾问建议的直接交互和费用可视化。新增三个零依赖叶子模块 `pricing.js` / `sidechat.js` / `report.js`，其余改动分布在 `runner.js` / `index.js` / `state.js` / `ui.js` / `client.js` / `git.js` / `verdict.js` / `history.js` / `prompts.js` / `tools.js`。
+
+- [x] **NEXT-11 中途巡检不阻塞主模型**（v0.10.0）
+  - **位置**：[`index.js`](../index.js)（`stateOf`、`startBackgroundPeriodic`、`agent/pre-step`、`agent/turn-stopping`、`agent/inbox/inserted`）、[`runner.js`](../runner.js)（`executeReview` 快照结算、`interruptBackgroundCalls`、`finishInterrupted`）、[`state.js`](../state.js)（`recordAdvisorUsage` 丢弃 `discarded` 调用）
+  - **实现补充**：常规 `periodic` 巡检在后台脱离执行，主模型继续推进；完成的 `major`/`blocker` 结论进入 `pendingPeriodicNotices`（上限 2 条），在下一个 `pre-step` 以 `plugin:advisor-mode` notice 注入并注明 `based on step N … delivered at step M`，`NO_CONCERNS` / `minor` / 被取代的结果保持静默。`stuck`（连续失败、风险信号）与 `final` 交付复核仍同步阻塞，并会以 `superseded` 静默中止仍在跑的后台巡检；手动审阅与显式咨询同样抢占它，`triggerManualReview` 只把前台调用视为冲突。新用户消息或回合结束递增 `turnGeneration`、清空待投递队列并中止后台调用（回合结束时若没有阻塞性交付复核，队列中的建议会用 `steer` 补发一次，不丢失）。`executeReview` 在开始时记录 `mutationRevision` / `errorRevision` / 两个步数计数的快照，成功时只结算审阅实际看到的那部分状态：后台运行期间的新写入、失败的工具调用、新增步数仍保持计数，并只移除在本轮审阅开始前已被覆盖的工作树。被取代或被丢弃的后台调用不计入账本、不扣配额、不显示 cancelled/interrupted 横幅。`asyncPeriodicReview: false` 可退回同步路径。
+  - **测试**：`test/v010.test.mjs` 覆盖不阻塞返回、下一步注入与基准步数文案、审阅期间写入仍标脏并触发交付复核、步数保留、抢占静默、新消息丢弃旧建议、回合结束中止、队列建议补发；`test/advisor.test.mjs`、`test/v080.test.mjs`、`test/verdict.test.mjs`、`test/controls.test.mjs` 中原先依赖同步阻断的断言已更新为等待后台完成并在下一次 `pre-step` 验证注入。
+
+- [x] **NEXT-12 一确定无问题就停止生成**（v0.10.0）
+  - **位置**：[`runner.js`](../runner.js)（`shouldEarlyStopNoConcerns`、`runAdvisor` 流式处理、`executeReview` 的 `callOptions`）
+  - **实现补充**：新增 `shouldEarlyStopNoConcerns(answer)` 纯函数：仅当累计正文恰为完整 `NO_CONCERNS`（可带句号/感叹号）后跟换行或至少两个空格时提前中止流；单个尾随空格（可能接着 `but …`）、`NO_CONC`、`NO_CONCERNS_FOUND`、后续有正文等一律不早停。早停独立标记 `earlyStopped`，返回干净的 `NO_CONCERNS` 结论，不计为超时、失败、截断或用户取消。仅对 `periodic` 启用，且在锚定需求清单为空/过期需要顾问附加 `<requirements>` 时关闭以保证抽取块不被截断。常规巡检向 `llm.prepareCall` 传入 `maxTokens`（`periodicMaxOutputTokens`，默认 600，范围 128~4096，`false`/`0` 关闭），使上限属于已准备配置，不触发 DSH 0.3 `prepared.stream` 的配置一致性断言。因输出上限被截断且完全没有正文（例如思考耗尽了全部预算）时仍计入历史与用量，但不注入伪「空回答」建议、不结清脏状态；有正文的截断回答仍按 `major` 处理并附截断提示。
+
+- [x] **NEXT-7 自适应巡检间隔**（v0.10.0）
+  - **位置**：[`index.js`](../index.js)（`effectiveReviewInterval`、`recordAdaptiveVerdict`、`publishInterval`、`agent/pre-step`、后台回调）、[`state.js`](../state.js)（`setTaskInterval` / `getTaskInterval`）、[`ui.js`](../ui.js)（`/state` 下发 `interval` 与 SSE `interval` 事件）、[`client.js`](../client.js)（面板显示当前自适应间隔）
+  - **实现补充**：`reviewEverySteps` 保持基准；连续 `adaptiveIntervalExpandAfter`（默认 2）次无问题后倍率 ×1.5、上限 3× 基准，出现 `major`/`blocker` 收紧到 0.5× 基准（至少 1 步），收紧后一次无问题回到 1×；`stuck` 与计划模式优先级不变。手动修改基准间隔、切换顾问路由会重置倍率与连续计数；新用户消息取消已拉长的倍率但保留收紧态。`adaptiveInterval: false` 关闭自适应。
+
+- [x] **NEXT-14 按价格换算金额并告警**（v0.10.0）
+  - **位置**：[`pricing.js`](../pricing.js)（`normalizeModelPricing`、`lookupModelPrice`、`estimateCallCostUsd`、`formatCostUsd`）、[`state.js`](../state.js)（`recordAdvisorUsage` / `usageLine`）、[`runner.js`](../runner.js)（`refreshTaskBudget`）、[`index.js`](../index.js)、[`tools.js`](../tools.js)、[`ui.js`](../ui.js)、[`client.js`](../client.js)、[`prompts.js`](../prompts.js)
+  - **实现补充**：预设新增 `modelPricing`（美元 / 每百万 token，`input` / `output` / 可选 `cachedInput`，兼容 `cacheRead` 别名）与 `maxTaskCostUsd`（兼容 `maxTaskCost`）。路由匹配按 `provider/model` → `model` → `provider/*` → `*` 的大小写不敏感优先级；估算遵循 DSH `TokenUsage` 契约（`inputTokens` 为未缓存输入，`cacheReadTokens` 单独计费；未配置缓存价时按输入价计；缓存写入按输入价计）。未配置价格的调用不估算，`recordAdvisorUsage` 记录 `pricedCalls` / `unpricedCalls` / `costUsd`，`usageLine` 仅在至少一个调用计价时追加 `, ~$X`（部分未计价带 `*`），未定价行为与 v0.9.0 输出逐字节一致。达到 `maxTaskCostUsd` 时与 `maxTaskTokens` 一样暂停自动审阅、拒绝 `consult_advisor`、各提醒一次，提示文案区分费用上限（中英文），`/state` 下发 `maxTaskCostUsd` 与预算 `reason`/金额字段；Hydration 同时按两个上限重算暂停状态。预算提示从 `state.budgetReason` 或 `budgetSignature` 读取原因，修复仅 runner 更新签名导致 hydration 后提示退化为 token 文案的问题。
+
+- [x] **NEXT-16 用户直接问顾问（侧边对话）**（v0.10.0）
+  - **位置**：[`sidechat.js`](../sidechat.js)、[`index.js`](../index.js)（`createSideChat` 接线与运行时控制）、[`ui.js`](../ui.js)（`GET/POST /api/advisor-mode/chat`）、[`client.js`](../client.js)（弹窗设置/追问顾问双标签页）
+  - **实现补充**：独立系统提示词禁止输出 `<verdict>` / `<requirements>` 或只回 `NO_CONCERNS`；请求带主对话最新转录稿、锚定需求、按 `round` 引用的历史建议正文、工作区脏时附带的只读 diff、以及上限 20 条的侧边对话历史（提问 ≤ 2000 字）。复用 `runAdvisor` 与 `redactSecrets`，支持 `fallback` 备用路由。不写主对话、不触碰 `dirty` / 步数 / 错误连击 / 配额 / 审阅统计 / 建议历史 / 需求 / live 状态；只把用量（含费用估算）计入任务账本并更新轻量持久化（不落盘侧边对话正文）。同一任务同一时刻仅一个侧边提问；`clear: true` 清空、`cancel: true` 或连接关闭中止。HTTP 路由与其它写接口一致的 loopback + same-origin + JSON 校验。前端草稿从 store 的预填状态派生，用户编辑时消费预填；本地对话状态在状态轮询/完整加载间保留，并用序列号防止较旧的 GET 覆盖较新的问答。
+
+- [x] **NEXT-15 对建议表态：采纳 / 忽略 / 追问**（v0.10.0）
+  - **位置**：[`index.js`](../index.js)（`decideFeedback`）、[`verdict.js`](../verdict.js)（`dismissChecksForRound`、`adoptionSummary.dismissed`）、[`history.js`](../history.js)（持久化 `userAction` / `userActionAt` 元数据）、[`prompts.js`](../prompts.js)（`createFeedbackUserMessage`）、[`ui.js`](../ui.js)（`POST /api/advisor-mode/feedback`）、[`client.js`](../client.js)（已结算 `consult_advisor` 卡片、审阅历史条目与 Dock 建议横幅）
+  - **实现补充**：Host 侧用 `agent.followup`（不可用时降级 `agent.steer`）写入真正由用户发出的消息（`source.kind === 'user'`）：采纳请求主模型按该轮建议处理（嵌入脱敏后的摘要），忽略告知主模型无需修改并继续。忽略会解除该轮 `unresolvedBlockerRound` 的强制交付复检、将该轮待处理检查标为 `dismissed`（不再计为待处理/未处理阻断，也不进入采纳率分母）；两种表态都会把需求清单标为可能过期。用户消息先通过队列写入并确认成功，之后才修改表态、解除门禁与持久化——投递失败时状态保持不变。表态写回审阅条目并通过 SSE `reviews` 与持久化元数据保存；客户端在本地表态后防止并发轮询把旧状态写回。`advisor_select` 等既有工具不变。
+
+- [x] **NEXT-17 窗口在后台时发系统通知**（v0.10.0）
+  - **位置**：[`client.js`](../client.js)（`maybeNotify`、`setNotificationsEnabled`、设置面板开关与 `localStorage`）、[`runner.js`](../runner.js)（live 状态附 `breakerTripped` / `timedOut`，摘要脱敏）
+  - **实现补充**：仅在开关开启、`document.hidden`、浏览器已授予权限、事件新鲜（30 秒内）且命中 `blocker` 建议 / 熔断（`breakerTripped`）/ 超时（`timedOut`）时通知；按 `kind + updatedAt + round + severity` 去重（每会话上限 200 个键），重复的 live 事件或 SSE 初连的旧状态不会重复弹窗。权限只在用户点击开关时申请，开关持久化在 `localStorage['dsh-advisor-mode:notifications']`，对不支持/被拒绝的环境给出状态文案；通知文案跟随 DSH 界面语言。
+
+- [x] **NEXT-18 导出审阅报告**（v0.10.0）
+  - **位置**：[`report.js`](../report.js)（`buildReviewReport`、`buildReportData`、`safeReportFilename`）、[`git.js`](../git.js)（`collectDiffStat`）、[`ui.js`](../ui.js)（`GET /api/advisor-mode/report`）、[`index.js`](../index.js)（`exportReport`）、[`tools.js`](../tools.js)（`advisor_models({ includeReport: true })`）、[`client.js`](../client.js)（弹窗底部「导出报告」）
+  - **实现补充**：报告含基本信息、锚定需求清单（复选框、状态、用户固定标记）、审阅记录表（轮次、触发/类型、级别、用户表态、Token、耗时、摘要）、采纳统计与检查明细、工作区 `diff --stat`（未跟踪文件清单）。全部内容经 `redactSecrets` 并按 64 KB 截断；采纳率直接由实时 `checks[]` 计算（忽略项不进入分母），并列出每条检查的处理状态；代码围栏会按 diff 中出现的反引号长度自动加长。站点侧文件名清洗，防目录穿越。运行时加载时实时采集各改动工作树的 `diff --stat`（5 秒超时），未加载时回退到持久化轻量历史；输出 `text/markdown` 或 `format=json`，`download=1` 时附 `content-disposition`。前端按当前界面语言请求报告并在浏览器支持时触发 `.md` 下载；`advisor_models` 未传 `includeReport` 时输出保持不变。
+
+---
+
 ## 版本排期路线（v0.7.3 ~ v1.0.0）
 
-> `v0.7.3` 已完成（`OPT-1 ~ OPT-8`、`P3-1`、`P3-3`、`NEXT-19`），`v0.8.0` 已完成（`P3-2`、`FEAT-1 ~ FEAT-6`、`FEAT-8`），`v0.9.0` 已完成（`NEXT-1 ~ NEXT-5`、`NEXT-8`、`NEXT-9`、`FEAT-7`），下列路线从 `v0.10.0` 起继续。剩余待办：`NEXT-6 ~ NEXT-7`、`NEXT-10 ~ NEXT-18`、`NEXT-20 ~ NEXT-24`。原则：**风险先清、先拆模块再堆功能、先质量内核再做交互**。
+> `v0.7.3` 已完成（`OPT-1 ~ OPT-8`、`P3-1`、`P3-3`、`NEXT-19`），`v0.8.0` 已完成（`P3-2`、`FEAT-1 ~ FEAT-6`、`FEAT-8`），`v0.9.0` 已完成（`NEXT-1 ~ NEXT-5`、`NEXT-8`、`NEXT-9`、`FEAT-7`），`v0.10.0` 已完成（`NEXT-7`、`NEXT-11`、`NEXT-12`、`NEXT-14 ~ NEXT-18`），下列路线从 `v1.0.0` 起继续。剩余待办：`NEXT-6`、`NEXT-10`、`NEXT-13`、`NEXT-20 ~ NEXT-24`。原则：**风险先清、先拆模块再堆功能、先质量内核再做交互**。
 
 ```text
 v0.7.3 收口与安全底线 (OPT-1~8, P3-1/3, NEXT-19)  ✅ 已完成
@@ -341,7 +380,7 @@ v0.8.0 拆分底座 + 控制力 (P3-2, FEAT-1~6, FEAT-8)  ✅ 已完成
 v0.9.0 审阅质量内核 (NEXT-1~5, NEXT-8, NEXT-9, FEAT-7)  ✅ 已完成
   │
   ▼
-v0.10.0 提速降本 + 人机交互 (NEXT-11/12/7/14, NEXT-16→15, NEXT-17/18)
+v0.10.0 提速降本 + 人机交互 (NEXT-11/12/7/14, NEXT-16→15, NEXT-17/18)  ✅ 已完成
   │
   ▼
 v1.0.0 解耦开放 + 评测基建 (NEXT-21/22/20/24/23/13)
@@ -379,15 +418,15 @@ v1.0.0 解耦开放 + 评测基建 (NEXT-21/22/20/24/23/13)
 | 3.3 需求防丢 | `NEXT-3` ✅ → `NEXT-9` ✅ | 先实现需求清单锚定，再做压缩后检查。`NEXT-9` 开工前需先确认 DSH `0.3.0-rc.1` 压缩插件触发的 hook 名称（已确认：`compaction/summary`、`compaction/end`）。 |
 | 3.4 历史底座 | `FEAT-7` ✅ | 审阅历史全文展开与轻量持久化，为下一阶段交互卡片和报告导出打底（`v0.8.0` 顺延至此）。 |
 
-### Phase 4 · `v0.10.0`：体验提速与人机交互（建议 5~7 人天）
+### Phase 4 · `v0.10.0`：体验提速与人机交互 ✅ 已完成
 
-目标：降低长任务等待体感，补全用户对顾问建议的直接交互和费用可视化。
+目标：降低长任务等待体感，补全用户对顾问建议的直接交互和费用可视化。实现与验证记录见上文 [v0.10.0 一节](#v0100--体验提速与人机交互)。
 
 | 顺序 | 条目 | 关键依赖 / 说明 |
 |---|---|---|
-| 4.1 速度与成本 | `NEXT-11` `NEXT-12` `NEXT-7` `NEXT-14` | 中途巡检异步化不阻塞、`NO_CONCERNS` 早停；基于 `NEXT-1` 结论做自适应步数间隔；基于 `FEAT-4` 账本做单价换算与金额告警。 |
-| 4.2 交互闭环 | `NEXT-16` → `NEXT-15` | 先做侧边对话（用户直接问顾问），再给建议卡片加上「采纳 / 忽略 / 追问」按钮。 |
-| 4.3 通知与导出 | `NEXT-17` `NEXT-18` | 后台 blocker/熔断系统通知；结合 `NEXT-3` 清单和 `FEAT-7` 历史导出 Markdown 审阅报告。 |
+| 4.1 速度与成本 | `NEXT-11` ✅ `NEXT-12` ✅ `NEXT-7` ✅ `NEXT-14` ✅ | 已实现：后台 `periodic` 巡检 + 快照结算、`NO_CONCERNS` 早停与 600 token 输出上限、自适应步数间隔、模型单价估算与 `maxTaskCostUsd` 费用告警。 |
+| 4.2 交互闭环 | `NEXT-16` ✅ → `NEXT-15` ✅ | 已实现：弹窗「追问顾问」侧边对话（不写主对话、不影响门禁、计入用量）；卡片 / 历史 / Dock 的「采纳 / 忽略 / 追问」按钮通过 `agent.followup` 写入用户消息。 |
+| 4.3 通知与导出 | `NEXT-17` ✅ `NEXT-18` ✅ | 已实现：后台 blocker / 熔断 / 超时系统通知（手势授权、去重、可关闭）；中英文脱敏 Markdown 报告导出（需求、审阅、表态、采纳、`diff --stat`）。 |
 
 ### Phase 5 · `v1.0.0`：解耦开放与工程化基建（建议 6~9 人天）
 
@@ -487,7 +526,7 @@ v1.0.0 解耦开放 + 评测基建 (NEXT-21/22/20/24/23/13)
 
 ### B · 介入时机
 
-- [ ] **NEXT-7 自适应巡检间隔**
+- [x] **NEXT-7 自适应巡检间隔**（v0.10.0，见 [v0.10.0 一节](#v0100--体验提速与人机交互)）
   - **位置**：[`index.js`](../index.js#L2242-L2274)（`agent/pre-step`）
   - **问题**：固定每 10 个加权步巡检一次，方向一直正确时浪费钱，出过问题后又太稀疏。
   - **方案**：连续 K 次 `NO_CONCERNS` 后逐步拉长间隔（如 ×1.5，设上限），出现 major / blocker 后收紧到基础值的一半；`reviewEverySteps` 作为基准值，新增可选开关 `adaptiveInterval`。
@@ -509,12 +548,12 @@ v1.0.0 解耦开放 + 评测基建 (NEXT-21/22/20/24/23/13)
 
 ### C · 成本与速度
 
-- [ ] **NEXT-11 中途巡检不阻塞主模型**
+- [x] **NEXT-11 中途巡检不阻塞主模型**（v0.10.0，见 [v0.10.0 一节](#v0100--体验提速与人机交互)）
   - **位置**：[`index.js`](../index.js#L2242-L2328)（`agent/pre-step` 中的 `periodic` 审阅）
   - **问题**：中途巡检同步阻塞主模型，思考型顾问常要几十秒到几分钟，长任务总耗时被明显拉长。
   - **方案**：`periodic` 审阅放到后台执行，主模型继续干活；结论返回时，在下一个 `pre-step` 以提醒注入（`NO_CONCERNS` 则直接丢弃）。`stuck` 和 `final` 仍然阻塞。需要处理审阅期间转录稿已前进的情况：在提醒中注明「基于第 N 步的状态」。
 
-- [ ] **NEXT-12 一确定无问题就停止生成**
+- [x] **NEXT-12 一确定无问题就停止生成**（v0.10.0，见 [v0.10.0 一节](#v0100--体验提速与人机交互)）
   - **位置**：[`index.js`](../index.js#L1263)（`runAdvisor` 流式处理）
   - **问题**：中途巡检大多返回 `NO_CONCERNS`，但思考型模型仍会把推理过程完整跑完；顾问偶尔先输出 `NO_CONCERNS` 再接着展开。
   - **方案**：正文开头一旦匹配到完整的 `NO_CONCERNS` 且后面没有更多内容，就立即中止流；为 `periodic` 设置较小的输出上限（如 600 tokens），超出时按「有意见」截断处理。
@@ -524,29 +563,29 @@ v1.0.0 解耦开放 + 评测基建 (NEXT-21/22/20/24/23/13)
   - **问题**：超出顾问上下文窗口时直接删除中间消息，顾问会丢掉中段的关键决策；裁剪点每次移动又会破坏前缀缓存（与 `OPT-8` 相关）。
   - **方案**：维护一份顾问侧滚动摘要，只在裁剪边界推进时增量更新（可以用更便宜的模型生成），用它替换被省略的中段，前缀更稳定，缓存更容易命中。
 
-- [ ] **NEXT-14 按价格换算金额并告警**
+- [x] **NEXT-14 按价格换算金额并告警**（v0.10.0，见 [v0.10.0 一节](#v0100--体验提速与人机交互)）
   - **位置**：[`state.js`](../state.js#L522-L552)（`recordAdvisorUsage` / `usageLine`）、[`client.js`](../client.js#L898)
   - **问题**：用量台账只有 token 数字，用户难以直观感受花了多少钱。
   - **方案**：允许在预设中配置各模型的单价（输入 / 输出 / 缓存命中），面板和 `advisor_models` 显示估算金额；与 `FEAT-4` 的 token 预算一起支持金额阈值告警。
 
 ### D · 交互
 
-- [ ] **NEXT-15 对建议表态：采纳 / 忽略 / 追问**
+- [x] **NEXT-15 对建议表态：采纳 / 忽略 / 追问**（v0.10.0，见 [v0.10.0 一节](#v0100--体验提速与人机交互)）
   - **位置**：[`client.js`](../client.js#L1582)（`AdvisorToolView`）、[`client.js`](../client.js#L1485)（`AdvisorLiveDock`）
   - **问题**：顾问建议出现后，是否听从完全由主模型自行决定，用户没有简单的方式表态。
   - **方案**：在建议卡片上加「采纳 / 忽略 / 追问」三个按钮，用户的选择作为**用户发出的**消息写入对话（例如「请按顾问第 2 点处理」），变成真正的需求；「追问」打开 `NEXT-16` 的侧边对话。
 
-- [ ] **NEXT-16 用户直接问顾问（侧边对话）**
+- [x] **NEXT-16 用户直接问顾问（侧边对话）**（v0.10.0，见 [v0.10.0 一节](#v0100--体验提速与人机交互)）
   - **位置**：[`ui.js`](../ui.js#L382)（新增 API）、[`client.js`](../client.js#L898)
   - **问题**：用户想听听第二意见（比如「这个方案靠谱吗」）时，只能经过主模型转述。
   - **方案**：在面板里提供侧边对话，用户就当前会话直接向顾问提问；带上当前转录稿，但问答不写进主对话，也不影响门禁状态；计入用量台账。
 
-- [ ] **NEXT-17 窗口在后台时发系统通知**
+- [x] **NEXT-17 窗口在后台时发系统通知**（v0.10.0，见 [v0.10.0 一节](#v0100--体验提速与人机交互)）
   - **位置**：[`client.js`](../client.js#L1485)（`AdvisorLiveDock`）
   - **问题**：长任务时用户往往切走窗口，交付复核发现 blocker 或顾问不可用时察觉不到。
   - **方案**：在 `document.hidden` 时，对 blocker 结论、顾问连续不可用（熔断）、超时等事件调用 Notification API（首次使用时申请权限，面板里可以关闭）。
 
-- [ ] **NEXT-18 导出审阅报告**
+- [x] **NEXT-18 导出审阅报告**（v0.10.0，见 [v0.10.0 一节](#v0100--体验提速与人机交互)）
   - **位置**：`advisor_models` 输出、[`client.js`](../client.js#L898)
   - **问题**：审阅过程只留在会话里，难以复用到 PR 或代码评审。
   - **方案**：一键把本任务的需求清单、各次审阅（触发原因 / 结论级别 / 摘要）、采纳情况和最终 `diff --stat` 导出成 Markdown，可以直接当 PR 描述的附录。

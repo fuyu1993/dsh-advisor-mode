@@ -156,10 +156,13 @@ export const RISK_CHECK_REQUEST = `Additional rules for this command pre-check:
 export const RUNTIME_TEXT = {
   zh: {
     periodicSummary: (step, model) => `顾问定期审阅 (第${step}步) · ${model}`,
+    periodicDeferredSummary: (step, model) => `顾问定期审阅 (基于第${step}步) · ${model}`,
     finalSummary: model => `顾问交付前复核 · ${model}`,
     nudgeSummary: '提醒：工作区已修改，交付前请调用 consult_advisor 复核',
     budgetNotice: '本任务的顾问 Token 预算已用完，自动审阅已暂停。请基于已完成的验证自行判断并交付；如仍需审阅，请用户在顾问面板中手动发起「立即审阅」。',
     budgetNoticeSummary: '顾问 Token 预算已用完，自动审阅已暂停',
+    costBudgetNotice: (spent, limit) => `本任务的顾问预估费用已达上限（约 ${spent} / ${limit}），自动审阅已暂停。请基于已完成的验证自行判断并交付；如仍需审阅，请用户在顾问面板中手动发起「立即审阅」。`,
+    costBudgetNoticeSummary: '顾问费用预算已达上限，自动审阅已暂停',
     planSummary: model => `顾问方案把关 · ${model}`,
     riskSummary: model => `顾问风险前检 · ${model}`,
     manualSummary: model => `顾问手动审阅 · ${model}`,
@@ -171,10 +174,13 @@ export const RUNTIME_TEXT = {
   },
   en: {
     periodicSummary: (step, model) => `Advisor periodic review (step ${step}) · ${model}`,
+    periodicDeferredSummary: (step, model) => `Advisor periodic review (based on step ${step}) · ${model}`,
     finalSummary: model => `Advisor pre-delivery review · ${model}`,
     nudgeSummary: 'Reminder: the workspace changed and the advisor has not reviewed it. Call consult_advisor before delivering.',
     budgetNotice: 'The advisor token budget for this task is used up, so automatic reviews are paused. Finish with your own judgement based on the checks already run; the user can still trigger a manual review from the advisor panel.',
     budgetNoticeSummary: 'Advisor token budget reached; automatic reviews paused',
+    costBudgetNotice: (spent, limit) => `The advisor estimated cost for this task reached its cap (~${spent} / ${limit}), so automatic reviews are paused. Finish with your own judgement based on the checks already run; the user can still trigger a manual review from the advisor panel.`,
+    costBudgetNoticeSummary: 'Advisor cost budget reached; automatic reviews paused',
     planSummary: model => `Advisor plan review · ${model}`,
     riskSummary: model => `Advisor risk pre-check · ${model}`,
     manualSummary: model => `Advisor manual review · ${model}`,
@@ -253,6 +259,35 @@ export function createNoticeMessage(body, summary) {
       form: 'notice',
       summary: clippedSummary,
     },
+  })
+}
+
+/**
+ * NEXT-15: build the user-authored message that records an explicit stance on
+ * one round of advice. It is a real user turn (source.kind === 'user', no
+ * `form: 'notice'`), so it becomes a requirement the advisor sees later.
+ *
+ * @param action - 'adopt' or 'dismiss'.
+ * @param round - the review round the user is answering.
+ * @param summary - one-line gist of the advice (redacted and clipped).
+ * @param language - 'zh' or 'en' (the conversation's language).
+ */
+export function createFeedbackUserMessage(action, round, summary, language = 'zh') {
+  const zh = language !== 'en'
+  const safeSummary = redactSecrets(String(summary ?? '').replace(/\s+/g, ' ').trim()).slice(0, 200)
+  const suffix = safeSummary.length > 0 ? `：${safeSummary}` : ''
+  const text = action === 'dismiss'
+    ? (zh
+        ? `忽略顾问第 ${round} 轮的建议（无需按该建议修改），请继续推进任务。`
+        : `Ignore the advisor's advice from round ${round} — no change is needed for it. Please continue the task.`)
+    : (zh
+        ? `请按顾问第 ${round} 轮的建议处理${suffix}`
+        : `Please act on the advisor's advice from round ${round}${safeSummary.length > 0 ? `: ${safeSummary}` : ''}`)
+  return deepFreeze({
+    id: randomUUID(),
+    role: 'user',
+    content: [{ type: 'text', text }],
+    source: { kind: 'user' },
   })
 }
 

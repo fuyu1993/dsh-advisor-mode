@@ -32,6 +32,8 @@ import {
   RUNTIME_TEXT,
   detectLanguage,
 } from './prompts.js'
+import { formatCostUsd } from './pricing.js'
+import { buildReportData, buildReviewReport } from './report.js'
 
 /** A subagent shares the root task's advisor budget, but not its gates. */
 export function isSubagentAgent(agent) {
@@ -65,6 +67,7 @@ export function registerAdvisorTools(deps) {
   const {
     ctx, maxConsultations, adviceMaxChars, timeoutSeconds,
     stateOf, effectiveFor, getStore, setStore, describeRoute, executeReview, liveAgents,
+    refreshTaskBudget,
   } = deps
 
   /** The current durable preference document (fresh within one call). */
@@ -357,8 +360,13 @@ ctx.tools.register({
 
 ctx.tools.register({
   name: 'advisor_models',
-  description: 'List the registered LLM routes and models that can serve as the advisor, plus the current advisor choice and intervention mode. Read-only and free.',
-  parameters: objectSchema({}),
+  description: 'List the registered LLM routes and models that can serve as the advisor, plus the current advisor choice and intervention mode. Read-only and free. Pass `includeReport: true` to also receive this task\'s Markdown review report (requirements, review history, user stances, adoption, diff --stat) for a PR description appendix.',
+  parameters: objectSchema({
+    includeReport: {
+      type: 'boolean',
+      description: 'Set true to include the Markdown review report of this task in the result.',
+    },
+  }),
   output: {
     schema: objectSchema({
       current: objectSchema({
@@ -369,6 +377,7 @@ ctx.tools.register({
       intervention: { type: 'string' },
       reviewEverySteps: { type: 'number' },
       spend: { type: 'string' },
+      report: { type: 'string' },
       providers: {
         type: 'array',
         items: objectSchema({
@@ -397,6 +406,9 @@ ctx.tools.register({
       // The usage ledger was already returned by `execute` but never shown to
       // the main model: append it so the spend is visible where it is asked for.
       if (value.spend !== undefined) lines.push(value.spend)
+      if (typeof value.report === 'string' && value.report.length > 0) {
+        lines.push('', '--- review report (Markdown) ---', value.report)
+      }
       for (const provider of value.providers) {
         lines.push('', `${provider.name ?? provider.provider} (${provider.provider})`)
         if (provider.error !== undefined) {
@@ -416,7 +428,7 @@ ctx.tools.register({
     },
   },
   timeoutMs: 120 * 1000,
-  async execute(_args, exec) {
+  async execute(args, exec) {
     // One shared, enriched catalogue (same cache the Host UI selector uses):
     // a provider with dozens of models must not serialize into a minute of
     // awaits, and one hung route must not sink the whole listing.
@@ -436,13 +448,25 @@ ctx.tools.register({
       ...(provider.error === undefined ? {} : { error: provider.error }),
     }))
     const effective = effectiveFor(exec.agent)
-    return {
+    const taskState = effective.rootId === undefined ? undefined : stateOf(effective.rootId)
+    const result = {
       ...(effective.activeSelection === undefined ? {} : { current: effective.activeSelection }),
       intervention: effective.intervention,
       reviewEverySteps: effective.reviewEverySteps,
-      ...(usageLine(stateOf(effective.rootId).usage) === undefined ? {} : { spend: usageLine(stateOf(effective.rootId).usage) }),
+      ...(taskState === undefined || usageLine(taskState.usage) === undefined ? {} : { spend: usageLine(taskState.usage) }),
       providers,
     }
+    if (args?.includeReport === true && taskState !== undefined) {
+      let diffStat
+      if (typeof deps.collectDiffStat === 'function') {
+        const cwd = exec.agent?.session?.header?.cwd
+        if (typeof cwd === 'string' && cwd.length > 0) {
+          try { diffStat = await deps.collectDiffStat(cwd) } catch { diffStat = undefined }
+        }
+      }
+      result.report = buildReviewReport(buildReportData(rootIdOfAgent(ctx, exec.agent), taskState, effective, { diffStat }))
+    }
+    return result
   },
 })
 
@@ -515,6 +539,12 @@ const consultTool = {
       throw new Error(`This task already used its ${maxConsultations} advisor consultations. Stop consulting, report the disagreement or unresolved risk to the user, and finish with your own judgement.`)
     }
     if (state.budgetPaused === true) {
+      // NEXT-14: name the cap that was actually reached (tokens and/or cost).
+      const reason = state.budgetReason ?? (typeof state.budgetSignature === 'string' ? state.budgetSignature.split('|')[1] : undefined)
+      if (reason === 'cost' || reason === 'both') {
+        const maxCost = effective.maxTaskCostUsd
+        throw new Error(`This task has reached its advisor estimated-cost cap (${formatCostUsd(state.usage?.costUsd ?? 0)}${typeof maxCost === 'number' ? ` / ${formatCostUsd(maxCost)}` : ''}${reason === 'both' ? ', and its token budget' : ''}). Automatic and explicit advisor reviews are paused; the user can still trigger a manual review from the advisor panel. Finish with your own judgement and tell the user the budget is used up.`)
+      }
       throw new Error(`This task has reached its advisor token budget (${(state.usage?.input ?? 0) + (state.usage?.output ?? 0)} tokens). Automatic and explicit advisor reviews are paused; the user can still trigger a manual review from the advisor panel. Finish with your own judgement and tell the user the budget is used up.`)
     }
     if (state.consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {

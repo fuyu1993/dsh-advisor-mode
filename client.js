@@ -139,6 +139,48 @@ window.__ModuleLoader__.load({
           toolTitle: '咨询顾问',
           toolExpandedInput: '咨询问题',
           toolExpandedOutput: '顾问建议',
+          // v0.10.0
+          tabSettings: '设置',
+          tabChat: '追问顾问',
+          chatHint: '直接向顾问提问当前会话的任何问题。顾问会看到主对话的最新转录稿；这里的问答不会写入主对话，也不影响审阅与门禁。',
+          chatEmpty: '还没有向顾问提问。问问方案是否靠谱、某个风险是否真实，或请顾问解释上一轮建议。',
+          chatPlaceholder: '向顾问提问…（Enter 发送，Shift+Enter 换行）',
+          chatSend: '发送',
+          chatClear: '清空对话',
+          chatWaiting: '顾问正在回答…',
+          chatYou: '你',
+          chatAdvisor: '顾问',
+          chatPrefillRound: n => `关于第 ${n} 轮建议：`,
+          adopt: '采纳',
+          ignore: '忽略',
+          askAdvisor: '追问',
+          adoptedBadge: '已采纳',
+          dismissedBadge: '已忽略',
+          adoptHint: '把「请按这条建议处理」作为你的消息发给主模型',
+          ignoreHint: '告诉主模型忽略这条建议，继续推进任务',
+          askHint: '在侧边对话里直接追问顾问',
+          adviceBannerTitle: '顾问建议',
+          exportReport: '导出报告',
+          exportReportHint: '导出本任务的 Markdown 审阅报告（需求清单、审阅记录、表态、采纳与 diff --stat）',
+          exportFailed: '导出报告失败',
+          adaptiveInterval: n => `当前自适应间隔：${n} 步`,
+          costSuffix: '估算',
+          costBudgetPausedHint: (spent, limit) => `本任务顾问预估费用已达上限（约 ${spent}${limit === undefined ? '' : ` / ${limit}`}），自动审阅已暂停；手动审阅仍可用。`,
+          costBudgetNotice: '费用',
+          budgetReasonTokens: 'Token',
+          notifyLabel: '后台系统通知',
+          notifyHint: '窗口在后台时，对阻断级建议、顾问熔断与超时发送系统通知。',
+          notifyUnsupported: '当前浏览器不支持系统通知。',
+          notifyDenied: '系统通知权限已被浏览器阻止，请在浏览器站点设置中允许。',
+          notifyRequesting: '正在请求通知权限…',
+          notifyOn: '已开启',
+          notifyOff: '已关闭',
+          notifyTitleBlocker: '顾问发现阻断级问题',
+          notifyTitleBreaker: '顾问已连续不可用',
+          notifyTitleTimeout: '顾问咨询超时',
+          notifyBodyBlocker: (route, summary) => `${route ? `${route} · ` : ''}${summary || '请查看顾问建议并处理后再交付。'}`,
+          notifyBodyBreaker: model => `连续失败后已暂停自动审阅${model ? `（${model}）` : ''}，请检查顾问模型或网络。`,
+          notifyBodyTimeout: (model, timeout) => `${model ? `${model} · ` : ''}单次咨询超过 ${timeout || '300 秒'}未完成。`,
       },
       en: {
           pick: 'Choose advisor',
@@ -253,6 +295,48 @@ window.__ModuleLoader__.load({
           toolTitle: 'Consulting advisor',
           toolExpandedInput: 'Question',
           toolExpandedOutput: 'Advice',
+          // v0.10.0
+          tabSettings: 'Settings',
+          tabChat: 'Ask advisor',
+          chatHint: 'Ask the advisor directly about this conversation. It sees the latest main transcript; nothing said here is written to the main conversation or affects reviews or gates.',
+          chatEmpty: 'No questions yet. Ask whether a plan is sound, whether a risk is real, or ask the advisor to explain earlier advice.',
+          chatPlaceholder: 'Ask the advisor… (Enter sends, Shift+Enter adds a line)',
+          chatSend: 'Send',
+          chatClear: 'Clear conversation',
+          chatWaiting: 'Advisor is answering…',
+          chatYou: 'You',
+          chatAdvisor: 'Advisor',
+          chatPrefillRound: n => `About the round ${n} advice: `,
+          adopt: 'Adopt',
+          ignore: 'Dismiss',
+          askAdvisor: 'Ask',
+          adoptedBadge: 'Adopted',
+          dismissedBadge: 'Dismissed',
+          adoptHint: 'Send “please act on this advice” to the main model as your message',
+          ignoreHint: 'Tell the main model to ignore this advice and continue',
+          askHint: 'Ask the advisor directly in the side conversation',
+          adviceBannerTitle: 'Advisor advice',
+          exportReport: 'Export report',
+          exportReportHint: 'Export this task\'s Markdown review report (requirements, review history, stances, adoption and diff --stat)',
+          exportFailed: 'Report export failed',
+          adaptiveInterval: n => `Current adaptive interval: ${n} steps`,
+          costSuffix: 'est.',
+          costBudgetPausedHint: (spent, limit) => `This task reached its advisor estimated-cost cap (~${spent}${limit === undefined ? '' : ` / ${limit}`}): automatic reviews are paused, manual review still works.`,
+          costBudgetNotice: 'Cost',
+          budgetReasonTokens: 'token',
+          notifyLabel: 'Background notifications',
+          notifyHint: 'While the window is in the background, send a system notification for blocker advice, advisor circuit-breaker trips and timeouts.',
+          notifyUnsupported: 'This browser does not support system notifications.',
+          notifyDenied: 'Notification permission is blocked by the browser; allow it in the site settings.',
+          notifyRequesting: 'Requesting notification permission…',
+          notifyOn: 'On',
+          notifyOff: 'Off',
+          notifyTitleBlocker: 'Advisor found a blocker',
+          notifyTitleBreaker: 'Advisor is unavailable',
+          notifyTitleTimeout: 'Advisor consultation timed out',
+          notifyBodyBlocker: (route, summary) => `${route ? `${route} · ` : ''}${summary || 'Review the advice and address it before delivering.'}`,
+          notifyBodyBreaker: model => `Automatic reviews are paused after repeated failures${model ? ` (${model})` : ''}. Check the advisor model or network.`,
+          notifyBodyTimeout: (model, timeout) => `${model ? `${model} · ` : ''}A consultation exceeded ${timeout || '300 seconds'}.`,
       },
     }
     let copy = copies[browserZh ? 'zh' : 'en']
@@ -397,6 +481,28 @@ window.__ModuleLoader__.load({
       .dsh-adv-foot{display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:10px 20px 14px;border-top:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.12))}
       .dsh-adv-btn{border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.3));background:transparent;color:inherit;border-radius:9px;padding:6px 12px;font:inherit;font-size:12px;cursor:pointer}
       .dsh-adv-btn:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.1))}
+      .dsh-adv-btn:disabled{opacity:.5;cursor:default}
+      .dsh-adv-tabs{display:flex;gap:4px;padding:8px 20px 0;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.12));background:var(--dsw-alias-bg-base,transparent)}
+      .dsh-adv-tab{border:0;background:transparent;color:var(--dsw-alias-label-secondary,#666);padding:6px 12px;font:inherit;font-size:12px;cursor:pointer;border-bottom:2px solid transparent;border-radius:6px 6px 0 0}
+      .dsh-adv-tab[aria-selected=true]{color:var(--dsw-alias-label-primary,inherit);border-bottom-color:var(--dsw-alias-state-business-primary,#2ea8fb);font-weight:600}
+      .dsh-adv-tab:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.1))}
+      .dsh-adv-chat{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px;padding:12px 20px 14px;overflow:auto}
+      .dsh-adv-chat-list{display:flex;flex-direction:column;gap:8px;overflow:auto;max-height:300px}
+      .dsh-adv-chat-msg{padding:7px 10px;border-radius:9px;font-size:12px;line-height:18px;white-space:pre-wrap;word-break:break-word;max-width:92%}
+      .dsh-adv-chat-msg[data-role=user]{align-self:flex-end;background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#2ea8fb) 12%,transparent);color:var(--dsw-alias-label-primary,inherit)}
+      .dsh-adv-chat-msg[data-role=assistant]{align-self:flex-start;background:var(--dsw-alias-bg-module-platform,rgba(127,127,127,.06));border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.14));color:var(--dsw-alias-label-primary,inherit)}
+      .dsh-adv-chat-role{font-size:10px;font-weight:600;color:var(--dsw-alias-label-tertiary,#888);margin-bottom:2px}
+      .dsh-adv-chat-foot{display:flex;align-items:center;gap:6px;justify-content:flex-end;flex-wrap:wrap}
+      .dsh-adv-entry-actions,.dsh-adv-tool-actions,.dsh-adv-dock-actions{display:flex;align-items:center;gap:4px;flex-wrap:wrap;padding:4px 0 0}
+      .dsh-adv-action-btn{border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.28));background:transparent;color:inherit;border-radius:7px;padding:1px 8px;font:inherit;font-size:11px;line-height:18px;cursor:pointer;flex:none}
+      .dsh-adv-action-btn:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12))}
+      .dsh-adv-action-btn[data-kind=adopt]{border-color:color-mix(in srgb,var(--dsw-alias-state-success-primary,#16a34a) 45%,transparent);color:var(--dsw-alias-state-success-primary,#16a34a)}
+      .dsh-adv-action-btn:disabled{opacity:.55;cursor:default}
+      .dsh-adv-action-done{font-size:11px;color:var(--dsw-alias-label-tertiary,#888);padding:3px 0 0}
+      .dsh-adv-dock[data-state=advice]{border-color:color-mix(in srgb,var(--dsw-alias-state-warning-primary,#b45309) 45%,transparent);color:var(--dsw-alias-state-warning-primary,#b45309)}
+      .dsh-adv-dock[data-state=blocker]{border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary,#d33) 55%,transparent);color:var(--dsw-alias-state-error-primary,#d33)}
+      .dsh-adv-notify{display:flex;flex-direction:column;gap:2px}
+      .dsh-adv-notify-status{font-size:11px;color:var(--dsw-alias-label-tertiary,#888);line-height:16px}
     `
 
     function AdvisorGlyph(props) {
@@ -437,6 +543,16 @@ window.__ModuleLoader__.load({
       return `${Math.round(ctxWin / 1000)}K`
     }
 
+    /** NEXT-14: compact USD formatting matching the Host's pricing module. */
+    function formatUsd(usd) {
+      if (typeof usd !== 'number' || !Number.isFinite(usd) || usd <= 0) return '$0.00'
+      if (usd < 0.0001) return '<$0.0001'
+      if (usd < 0.001) return `$${usd.toFixed(5).replace(/0+$/, '')}`
+      if (usd < 0.01) return `$${usd.toFixed(4)}`
+      if (usd < 1) return `$${usd.toFixed(3)}`
+      return `$${usd.toFixed(2)}`
+    }
+
     /** One compact, localized line of this task's advisor spend. */
     function formatSpend(usage) {
       if (usage === undefined || typeof usage.calls !== 'number' || usage.calls === 0) return undefined
@@ -450,7 +566,11 @@ window.__ModuleLoader__.load({
       const elapsed = typeof usage.durationMs === 'number' && usage.durationMs > 0
         ? ` · ${copy.spendElapsed} ${(usage.durationMs / 1000).toFixed(1)}s`
         : ''
-      return `${usage.calls} ${copy.spendCalls} · ${copy.spendInput} ${scaled(usage.input)}${cached} · ${copy.spendOutput} ${scaled(usage.output)}${elapsed}`
+      // NEXT-14: estimated cost appears only when at least one call was priced.
+      const cost = typeof usage.costUsd === 'number' && Number.isFinite(usage.costUsd) && ((usage.pricedCalls ?? 0) > 0 || usage.costUsd > 0)
+        ? ` · ~${formatUsd(usage.costUsd)}${(usage.unpricedCalls ?? 0) > 0 ? '*' : ''}`
+        : ''
+      return `${usage.calls} ${copy.spendCalls} · ${copy.spendInput} ${scaled(usage.input)}${cached} · ${copy.spendOutput} ${scaled(usage.output)}${elapsed}${cost}`
     }
 
     /** Format streaming phase + progress for both the dock and the in-flight card. */
@@ -543,6 +663,107 @@ window.__ModuleLoader__.load({
       // closing one banner must not hide the other's.
       const dismissedNoConcernsAt = new Map()
       const dialogHosts = []
+      // v0.10.0: dialog tab state lives in the store (shared across hosts and
+      // usable from tests through the store seam).
+      let dialogTab = 'settings'
+      let dialogChatRound
+      let dialogChatPrefill = ''
+
+      // NEXT-17: background system notifications. Preference is persisted in
+      // localStorage; permission is requested only from a click handler.
+      const NOTIFY_KEY = 'dsh-advisor-mode:notifications'
+      const notificationSupported = () => typeof Notification === 'function'
+      const readNotifyPreference = () => {
+        try {
+          if (typeof localStorage === 'undefined' || typeof localStorage.getItem !== 'function') return true
+          const raw = localStorage.getItem(NOTIFY_KEY)
+          if (raw === '0') return false
+          if (raw === '1') return true
+        } catch {}
+        return true
+      }
+      let notificationsEnabled = readNotifyPreference()
+      let notificationPermission = notificationSupported() ? Notification.permission : 'unsupported'
+      const NOTIFY_DEDUPE_LIMIT = 200
+      const notifiedKeys = new Map()
+      const pendingTimers = new Set()
+
+      function notificationSettings() {
+        return { enabled: notificationsEnabled, permission: notificationSupported() ? (typeof Notification.permission === 'string' ? Notification.permission : notificationPermission) : 'unsupported' }
+      }
+
+      /** NEXT-17: send at most one system notification per live status event. */
+      function maybeNotify(sessionId, live) {
+        if (notificationsEnabled !== true) return
+        if (typeof document === 'undefined' || document.hidden !== true) return
+        if (!notificationSupported()) return
+        if (Notification.permission !== 'granted') return
+        if (live === undefined || live === null || typeof live !== 'object') return
+        const updatedAt = typeof live.updatedAt === 'number' ? live.updatedAt : Date.now()
+        // An SSE connect replays the current status: never notify for stale events.
+        if (Date.now() - updatedAt > 30_000) return
+        let kind
+        if (live.status === 'advice' && live.severity === 'blocker') kind = 'blocker'
+        else if (live.status === 'unavailable' && live.breakerTripped === true) kind = 'breaker'
+        else if (live.status === 'unavailable' && live.timedOut === true) kind = 'timeout'
+        if (kind === undefined) return
+        const key = `${sessionId}:${kind}:${updatedAt}:${live.round ?? 0}:${live.severity ?? ''}`
+        if (notifiedKeys.has(key)) return
+        notifiedKeys.set(key, updatedAt)
+        while (notifiedKeys.size > NOTIFY_DEDUPE_LIMIT) {
+          const oldest = notifiedKeys.keys().next().value
+          if (oldest === undefined) break
+          notifiedKeys.delete(oldest)
+        }
+        const route = live.provider && live.model ? `${live.provider} / ${live.model}` : (live.model ?? '')
+        const summary = typeof live.summary === 'string' ? live.summary : ''
+        const title = kind === 'blocker' ? copy.notifyTitleBlocker : kind === 'breaker' ? copy.notifyTitleBreaker : copy.notifyTitleTimeout
+        const body = kind === 'blocker'
+          ? copy.notifyBodyBlocker(route, summary)
+          : kind === 'breaker'
+            ? copy.notifyBodyBreaker(route)
+            : copy.notifyBodyTimeout(route, formatTimeout(bySession.get(sessionId)?.timeoutSeconds ?? live.timeoutSeconds))
+        try {
+          const notification = new Notification(title, { body, tag: `dsh-advisor-${sessionId}-${kind}` })
+          notification.onclick = () => {
+            try {
+              window.focus?.()
+              notification.close?.()
+            } catch {}
+          }
+        } catch {}
+      }
+
+      /**
+       * NEXT-17: enable/disable background notifications. Permission is only
+       * ever requested here, i.e. from an explicit user click.
+       */
+      async function setNotificationsEnabled(enabled) {
+        if (!enabled) {
+          notificationsEnabled = false
+          try { localStorage?.setItem?.(NOTIFY_KEY, '0') } catch {}
+          emit()
+          return notificationSettings()
+        }
+        if (!notificationSupported()) {
+          notificationsEnabled = false
+          emit()
+          return notificationSettings()
+        }
+        if (Notification.permission === 'default' && typeof Notification.requestPermission === 'function') {
+          try {
+            const result = await Notification.requestPermission()
+            notificationPermission = typeof result === 'string' ? result : Notification.permission
+          } catch {
+            notificationPermission = Notification.permission
+          }
+          emit()
+        }
+        notificationsEnabled = Notification.permission === 'granted' || notificationPermission === 'granted'
+        try { localStorage?.setItem?.(NOTIFY_KEY, notificationsEnabled ? '1' : '0') } catch {}
+        emit()
+        return notificationSettings()
+      }
 
       function emit() {
         for (const fn of listeners) {
@@ -753,6 +974,7 @@ window.__ModuleLoader__.load({
       }
 
       let stopLocaleSubscription
+      let activeLocaleTag = browserZh ? 'zh' : 'en'
 
       /** Adopt DSH's active UI locale and re-render every widget when it switches. */
       function bindLocale(localeService) {
@@ -762,7 +984,8 @@ window.__ModuleLoader__.load({
             const snap = localeService.getLocale?.() ?? localeService.getSnapshot?.()
             const active = typeof snap === 'string' ? snap : snap?.active
             if (typeof active !== 'string' || active.length === 0) return
-            const nextCopy = copies[/^zh/i.test(active) ? 'zh' : 'en']
+            activeLocaleTag = /^zh/i.test(active) ? 'zh' : 'en'
+            const nextCopy = copies[activeLocaleTag]
             if (nextCopy !== copy) {
               copy = nextCopy
               emit()
@@ -832,10 +1055,12 @@ window.__ModuleLoader__.load({
             try {
               const payload = JSON.parse(event.data)
               const prev = bySession.get(sessionId) ?? {}
+              const live = payload.live === null ? undefined : payload.live
               bySession.set(sessionId, {
                 ...prev,
-                live: payload.live === null ? undefined : payload.live,
+                live,
               })
+              maybeNotify(sessionId, live)
               emit()
             } catch {}
           })
@@ -885,6 +1110,17 @@ window.__ModuleLoader__.load({
               emit()
             } catch {}
           })
+          es.addEventListener('interval', (event) => {
+            try {
+              const payload = JSON.parse(event.data)
+              const prev = bySession.get(sessionId) ?? {}
+              bySession.set(sessionId, {
+                ...prev,
+                ...(payload.interval === undefined ? {} : { interval: payload.interval }),
+              })
+              emit()
+            } catch {}
+          })
           es.addEventListener('config', () => {
             void load(sessionId, false, false).catch(() => {})
           })
@@ -902,13 +1138,20 @@ window.__ModuleLoader__.load({
         }
       }
 
+      // Bumped by local user actions (feedback, requirements edit) so a poll
+      // or in-flight load that started before the action cannot overwrite the
+      // newer local state with a stale response.
+      const localMutationAt = new Map()
+
       async function load(sessionId, refresh = false, withProviders = true) {
         const key = sessionId ?? '__global__'
         const inflightKey = `${key}\u0000${withProviders ? 'full' : 'lite'}`
         if (!refresh && inflight.has(inflightKey)) return inflight.get(inflightKey)
+        const mutationAtStart = localMutationAt.get(key) ?? 0
         const promise = fetchState(sessionId, refresh, withProviders)
           .then((next) => {
             const prev = bySession.get(key)
+            const locallyMutated = (localMutationAt.get(key) ?? 0) !== mutationAtStart
             // The lite poll omits the (expensive) model directory; keep the last
             // full copy so display names do not flicker away every tick.
             const merged = withProviders || prev === undefined
@@ -936,9 +1179,24 @@ window.__ModuleLoader__.load({
                   budget: next.budget,
                   budgetPaused: next.budgetPaused,
                   maxTaskTokens: next.maxTaskTokens,
+                  maxTaskCostUsd: next.maxTaskCostUsd,
+                  adaptiveInterval: next.adaptiveInterval,
+                  interval: next.interval ?? prev.interval,
                   requirements: next.requirements,
                   providers: prev.providers,
                 }
+            // A local stance / requirement edit happened while this GET was in
+            // flight: keep the fresher local fields instead of the stale ones.
+            if (locallyMutated && prev !== undefined) {
+              if (prev.reviews !== undefined) merged.reviews = prev.reviews
+              if (prev.requirements !== undefined) merged.requirements = prev.requirements
+            }
+            // Side-conversation state is not part of the state route payload:
+            // keep the locally held dialogue across full and lite loads.
+            if (prev !== undefined) {
+              if (prev.chatMessages !== undefined) merged.chatMessages = prev.chatMessages
+              if (prev.chatBusy !== undefined) merged.chatBusy = prev.chatBusy
+            }
             bySession.set(key, merged)
             emit()
             return merged
@@ -989,6 +1247,8 @@ window.__ModuleLoader__.load({
 
       /** NEXT-3: replace the anchored requirements list from the settings panel. */
       async function updateRequirements(sessionId, items) {
+        const mutationKey = sessionId ?? '__global__'
+        localMutationAt.set(mutationKey, (localMutationAt.get(mutationKey) ?? 0) + 1)
         const response = await fetch('/api/advisor-mode/requirements', {
           method: 'POST',
           credentials: 'same-origin',
@@ -1020,22 +1280,160 @@ window.__ModuleLoader__.load({
         return payload
       }
 
-      function openDialog(sessionId, triggerEl = null) {
+      function openDialog(sessionId, triggerEl = null, options = {}) {
         dialogSessionId = sessionId
         dialogOpen = true
         dialogReturnFocus = triggerEl
+        dialogTab = options.tab === 'chat' ? 'chat' : 'settings'
+        dialogChatRound = typeof options.round === 'number' ? options.round : undefined
+        dialogChatPrefill = typeof options.prefill === 'string' ? options.prefill : ''
+        if (typeof sessionId === 'string' && sessionId.length > 0) chatSeq.set(sessionId, (chatSeq.get(sessionId) ?? 0) + 1)
+        if (dialogTab === 'chat' && typeof sessionId === 'string' && sessionId.length > 0) {
+          void loadSideChat(sessionId).catch(() => {})
+        }
         void load(sessionId, false).catch(() => {})
         emit()
       }
 
       function closeDialog() {
         dialogOpen = false
+        dialogChatRound = undefined
+        dialogChatPrefill = ''
         const target = dialogReturnFocus
         dialogReturnFocus = null
         emit()
         if (target && typeof target.focus === 'function') {
           try { target.focus() } catch {}
         }
+      }
+
+      function setDialogTab(tab, options = {}) {
+        const switching = (tab === 'chat' ? 'chat' : 'settings') !== dialogTab
+        dialogTab = tab === 'chat' ? 'chat' : 'settings'
+        if (options.round !== undefined) dialogChatRound = options.round
+        if (options.prefill !== undefined) dialogChatPrefill = options.prefill
+        // Opening the chat tab directly with no round reference starts clean;
+        // switching tabs within one dialog keeps any pending round reference.
+        if (switching && dialogTab === 'chat' && options.round === undefined && options.prefill === undefined) {
+          dialogChatRound = undefined
+          dialogChatPrefill = ''
+        }
+        const sessionId = dialogSessionId
+        if (dialogTab === 'chat' && typeof sessionId === 'string' && sessionId.length > 0) {
+          void loadSideChat(sessionId).catch(() => {})
+        }
+        emit()
+      }
+
+      // Local side-chat mutations bump this per-session sequence so an older
+      // GET (from opening the tab) cannot overwrite a newer question/answer.
+      const chatSeq = new Map()
+
+      /** NEXT-16: read the bounded side conversation for a session. */
+      async function loadSideChat(sessionId) {
+        const key = sessionId ?? '__global__'
+        const seq = chatSeq.get(key) ?? 0
+        const response = await fetch(`/api/advisor-mode/chat?sessionId=${encodeURIComponent(sessionId ?? '')}`, {
+          method: 'GET',
+          credentials: 'same-origin',
+        })
+        const payload = await response.json().catch(() => ({}))
+        if (!response.ok) throw new Error(payload.error ?? `HTTP ${response.status}`)
+        if ((chatSeq.get(key) ?? 0) !== seq) return payload
+        const prev = bySession.get(key) ?? {}
+        bySession.set(key, { ...prev, chatMessages: Array.isArray(payload.messages) ? payload.messages : [], chatBusy: payload.busy === true })
+        emit()
+        return payload
+      }
+
+      /** NEXT-16: ask the advisor a direct question (or clear the dialogue). */
+      async function askSideChat(sessionId, payload) {
+        const key = sessionId ?? '__global__'
+        chatSeq.set(key, (chatSeq.get(key) ?? 0) + 1)
+        const prev = bySession.get(key) ?? {}
+        if (payload?.clear !== true) {
+          bySession.set(key, { ...prev, chatBusy: true })
+          emit()
+        }
+        try {
+          const response = await fetch('/api/advisor-mode/chat', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ ...(sessionId ? { sessionId } : {}), ...payload }),
+          })
+          const result = await response.json().catch(() => ({}))
+          const current = bySession.get(key) ?? {}
+          if (Array.isArray(result.messages)) {
+            bySession.set(key, { ...current, chatMessages: result.messages, chatBusy: false })
+          } else {
+            bySession.set(key, { ...current, chatBusy: false })
+          }
+          const ledger = result.usage
+          if (result.spend !== undefined || (ledger !== undefined && typeof ledger.calls === 'number')) {
+            bySession.set(key, {
+              ...(bySession.get(key) ?? {}),
+              ...(ledger !== undefined && typeof ledger.calls === 'number' ? { usage: ledger } : {}),
+              ...(result.spend === undefined ? {} : { spend: result.spend }),
+            })
+          }
+          emit()
+          if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`)
+          return result
+        } catch (cause) {
+          const current = bySession.get(key) ?? {}
+          bySession.set(key, { ...current, chatBusy: false })
+          emit()
+          throw cause
+        }
+      }
+
+      /** NEXT-15: adopt or dismiss one round of advice; the Host writes the user message. */
+      async function submitFeedback(sessionId, payload) {
+        const mutationKey = sessionId ?? '__global__'
+        localMutationAt.set(mutationKey, (localMutationAt.get(mutationKey) ?? 0) + 1)
+        const response = await fetch('/api/advisor-mode/feedback', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ ...(sessionId ? { sessionId } : {}), ...payload }),
+        })
+        const result = await response.json().catch(() => ({}))
+        if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`)
+        const key = sessionId ?? '__global__'
+        const prev = bySession.get(key)
+        if (prev !== undefined && result.reviews !== undefined) {
+          bySession.set(key, { ...prev, reviews: result.reviews })
+        }
+        emit()
+        return result
+      }
+
+      /** NEXT-18: fetch the Markdown report and trigger a browser download when possible. */
+      async function exportReport(sessionId, locale) {
+        const response = await fetch(`/api/advisor-mode/report?sessionId=${encodeURIComponent(sessionId ?? '')}&locale=${encodeURIComponent(locale === 'en' ? 'en' : 'zh')}&format=json`, {
+          method: 'GET',
+          credentials: 'same-origin',
+        })
+        const result = await response.json().catch(() => ({}))
+        if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`)
+        const markdown = typeof result.markdown === 'string' ? result.markdown : ''
+        const filename = typeof result.filename === 'string' && result.filename.length > 0 ? result.filename : 'advisor-review-report.md'
+        let downloaded = false
+        try {
+          if (typeof Blob !== 'undefined' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' && typeof document !== 'undefined' && typeof document.createElement === 'function') {
+            const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' })
+            const url = URL.createObjectURL(blob)
+            const anchor = document.createElement('a')
+            anchor.href = url
+            anchor.download = filename
+            anchor.style = anchor.style ?? {}
+            anchor.click?.()
+            URL.revokeObjectURL?.(url)
+            downloaded = true
+          }
+        } catch {}
+        return { filename, markdown, downloaded }
       }
 
       function dismissNoConcerns(sessionId, updatedAt) {
@@ -1057,8 +1455,25 @@ window.__ModuleLoader__.load({
         // Test seam: deliver a live status without an EventSource.
         injectLive(sessionId, live) {
           bySession.set(sessionId, { ...(bySession.get(sessionId) ?? {}), live })
+          maybeNotify(sessionId, live)
           emit()
         },
+        getLocale: () => activeLocaleTag,
+        setDialogTab,
+        getDialogTab: () => dialogTab,
+        getChatDraft: () => ({ round: dialogChatRound, prefill: dialogChatPrefill }),
+        // Editing the textarea consumes only the prefill hint; the referenced
+        // advice round stays attached until the question is sent or the chat
+        // is reset.
+        clearChatDraft: () => { dialogChatPrefill = '' },
+        clearChatRound: () => { dialogChatRound = undefined },
+        notificationSettings,
+        setNotificationsEnabled,
+        maybeNotify,
+        loadSideChat,
+        askSideChat,
+        submitFeedback,
+        exportReport,
         subscribe(fn) {
           listeners.add(fn)
           return () => listeners.delete(fn)
@@ -1084,7 +1499,7 @@ window.__ModuleLoader__.load({
         update,
         openDialog,
         closeDialog,
-        getDialog: () => ({ open: dialogOpen, sessionId: dialogSessionId }),
+        getDialog: () => ({ open: dialogOpen, sessionId: dialogSessionId, tab: dialogTab, round: dialogChatRound, prefill: dialogChatPrefill }),
         getDismissedAt,
         dismissNoConcerns,
         cancelReview,
@@ -1170,12 +1585,34 @@ window.__ModuleLoader__.load({
       const [requirementsBusy, setRequirementsBusy] = useState(false)
       const [highlight, setHighlight] = useState(0)
       const [keyboardActive, setKeyboardActive] = useState(false)
+      // v0.10.0 local UI state (kept after every hook; none is conditional).
+      const [chatInput, setChatInput] = useState('')
+      const [chatBusyLocal, setChatBusyLocal] = useState(false)
+      const [chatError, setChatError] = useState(undefined)
+      const [feedbackBusy, setFeedbackBusy] = useState(false)
+      const [exporting, setExporting] = useState(false)
       const dialogRef = useRef(null)
       const searchRef = useRef(null)
       const listRef = useRef(null)
+      const lastDialogOpenRef = useRef(false)
 
       const isPrimary = store.isPrimaryDialogHost(hostId)
       const activeOpen = open && isPrimary
+
+      // Prefill the side-chat input when opened with a round reference (from
+      // the "追问" button). Runs unconditionally before any early return.
+      useEffect(() => {
+        if (!activeOpen) {
+          lastDialogOpenRef.current = false
+          return
+        }
+        if (lastDialogOpenRef.current) return
+        lastDialogOpenRef.current = true
+        // The prefill itself is derived from the store draft below, so the
+        // controlled input only needs its previous local text cleared.
+        setChatInput('')
+        setChatError(undefined)
+      }, [activeOpen])
 
       useEffect(() => {
         if (!activeOpen) return
@@ -1374,6 +1811,152 @@ window.__ModuleLoader__.load({
       }
       const triggerLabel = (kind) => copy.triggerKinds?.[kind] ?? kind ?? ''
 
+      // v0.10.0: shared status/actions used by settings, side chat and history.
+      const dialogTab = store.getDialogTab ? store.getDialogTab() : 'settings'
+      const chatDraft = typeof store.getChatDraft === 'function' ? store.getChatDraft() : {}
+      // Prefill (e.g. "About round N: ") comes from the store draft; once the
+      // user edits the field, the local text takes over and the draft is cleared.
+      const chatValue = chatInput.length > 0 ? chatInput : (typeof chatDraft.prefill === 'string' ? chatDraft.prefill : '')
+      const chatMessages = state.chatMessages ?? []
+      const chatBusy = chatBusyLocal === true || state.chatBusy === true
+      const notify = typeof store.notificationSettings === 'function' ? store.notificationSettings() : { enabled: true, permission: 'unsupported' }
+      const intervalInfo = state.interval
+      const showAdaptive = state.adaptiveInterval !== false && intervalInfo !== undefined && typeof intervalInfo.effective === 'number' && intervalInfo.effective !== reviewEverySteps
+      const isCostBudget = state.budget?.reason === 'cost' || state.budget?.reason === 'both'
+      const budgetWarning = state.budgetPaused === true || state.budget?.paused === true
+      const formatUsdSafe = (usd) => formatUsd(usd)
+
+      const sendChat = async () => {
+        const text = chatValue.trim()
+        if (text.length === 0 || chatBusy || chatBusyLocal) return
+        setChatError(undefined)
+        setChatBusyLocal(true)
+        try {
+          const round = typeof chatDraft.round === 'number' ? chatDraft.round : undefined
+          await store.askSideChat(sessionId, { message: text, ...(round === undefined ? {} : { round }) })
+          setChatInput('')
+          if (typeof store.clearChatDraft === 'function') store.clearChatDraft()
+          if (typeof store.clearChatRound === 'function') store.clearChatRound()
+        } catch (cause) {
+          setChatError(cause instanceof Error ? cause.message : String(cause))
+        } finally {
+          setChatBusyLocal(false)
+        }
+      }
+      const clearChat = async () => {
+        if (chatBusy) return
+        setChatError(undefined)
+        try {
+          await store.askSideChat(sessionId, { clear: true })
+        } catch (cause) {
+          setChatError(cause instanceof Error ? cause.message : String(cause))
+        }
+      }
+      const handleFeedback = async (round, action, excerpt) => {
+        if (feedbackBusy) return
+        setFeedbackBusy(true)
+        try {
+          await store.submitFeedback(sessionId, { round, action, ...(excerpt === undefined ? {} : { excerpt }) })
+        } catch (cause) {
+          setError(cause instanceof Error ? cause.message : String(cause))
+        } finally {
+          setFeedbackBusy(false)
+        }
+      }
+      const askFollowup = (round) => {
+        if (typeof store.setDialogTab === 'function') {
+          store.setDialogTab('chat', { round, prefill: copy.chatPrefillRound(round) })
+        }
+        setChatInput('')
+        setChatError(undefined)
+      }
+      const reviewByRound = new Map((state.reviews?.recent ?? []).map(item => [item.round, item]))
+      const entryStance = (round) => reviewByRound.get(round)?.userAction
+      const entryActions = (round, excerpt) => {
+        if (typeof round !== 'number' || round <= 0) return null
+        const stance = entryStance(round)
+        return h('div', { className: 'dsh-adv-entry-actions', key: `actions-${round}` }, [
+          stance === 'adopted'
+            ? h('span', { className: 'dsh-adv-action-done', key: 'done' }, copy.adoptedBadge)
+            : h('button', {
+                key: 'adopt',
+                type: 'button',
+                className: 'dsh-adv-action-btn dsh-adv-feedback-btn',
+                'data-kind': 'adopt',
+                'data-round': round,
+                title: copy.adoptHint,
+                disabled: feedbackBusy || stance !== undefined,
+                onClick: () => void handleFeedback(round, 'adopt', excerpt),
+              }, copy.adopt),
+          stance === 'dismissed'
+            ? h('span', { className: 'dsh-adv-action-done', key: 'done' }, copy.dismissedBadge)
+            : h('button', {
+                key: 'dismiss',
+                type: 'button',
+                className: 'dsh-adv-action-btn dsh-adv-feedback-btn',
+                'data-kind': 'dismiss',
+                'data-round': round,
+                title: copy.ignoreHint,
+                disabled: feedbackBusy || stance !== undefined,
+                onClick: () => void handleFeedback(round, 'dismiss', excerpt),
+              }, copy.ignore),
+          h('button', {
+            key: 'ask',
+            type: 'button',
+            className: 'dsh-adv-action-btn dsh-adv-followup-btn',
+            'data-round': round,
+            title: copy.askHint,
+            onClick: () => askFollowup(round),
+          }, copy.askAdvisor),
+        ])
+      }
+      const chatPane = h('div', { className: 'dsh-adv-chat', key: 'chat' }, [
+        h('div', { className: 'dsh-adv-hint', key: 'hint' }, copy.chatHint),
+        h('div', { className: 'dsh-adv-chat-list', key: 'list' }, chatMessages.length === 0
+          ? h('div', { className: 'dsh-adv-hint', key: 'empty' }, copy.chatEmpty)
+          : chatMessages.map((item, index) => h('div', {
+              className: 'dsh-adv-chat-msg',
+              'data-role': item.role === 'user' ? 'user' : 'assistant',
+              key: index,
+            }, [
+              h('div', { className: 'dsh-adv-chat-role', key: 'r' }, `${item.role === 'user' ? copy.chatYou : copy.chatAdvisor}${item.round !== undefined ? ` · #${item.round}` : ''}`),
+              h('div', { key: 't' }, String(item.text ?? '')),
+            ]))),
+        chatError === undefined ? null : h('div', { className: 'dsh-adv-error', key: 'err' }, `${copy.error}: ${chatError}`),
+        h('textarea', {
+          key: 'input',
+          className: 'dsh-adv-guidelines-area dsh-adv-chat-input',
+          rows: 3,
+          placeholder: copy.chatPlaceholder,
+          value: chatValue,
+          disabled: chatBusy,
+          onChange: (e) => {
+            // Editing hands control to the local text; the prefilled draft is
+            // consumed so deleting the text does not bring the hint back.
+            if (typeof store.clearChatDraft === 'function') store.clearChatDraft()
+            setChatInput(e.target.value)
+          },
+          onKeyDown: (e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault?.()
+              void sendChat()
+            }
+          },
+        }),
+        h('div', { className: 'dsh-adv-chat-foot', key: 'foot' }, [
+          chatMessages.length > 0
+            ? h('button', { key: 'clear', type: 'button', className: 'dsh-adv-btn', disabled: chatBusy, onClick: () => void clearChat() }, copy.chatClear)
+            : null,
+          h('button', {
+            key: 'send',
+            type: 'button',
+            className: 'dsh-adv-btn dsh-adv-primary dsh-adv-chat-send',
+            disabled: chatBusy || chatValue.trim().length === 0,
+            onClick: () => void sendChat(),
+          }, chatBusy ? copy.chatWaiting : copy.chatSend),
+        ]),
+      ])
+
       return ReactDOM.createPortal(
         h('div', {
           className: 'dsh-adv-overlay',
@@ -1402,7 +1985,27 @@ window.__ModuleLoader__.load({
               onClick: () => store.closeDialog(),
             }, '×'),
           ]),
-          h('div', { className: 'dsh-adv-controls', key: 'controls' }, [
+          h('div', { className: 'dsh-adv-tabs', key: 'tabs', role: 'tablist' }, [
+            h('button', {
+              key: 'settings',
+              type: 'button',
+              role: 'tab',
+              className: 'dsh-adv-tab',
+              'aria-selected': dialogTab !== 'chat',
+              onClick: () => { if (typeof store.setDialogTab === 'function') store.setDialogTab('settings') },
+            }, copy.tabSettings),
+            h('button', {
+              key: 'chat',
+              type: 'button',
+              role: 'tab',
+              className: 'dsh-adv-tab dsh-adv-chat-tab',
+              'aria-selected': dialogTab === 'chat',
+              disabled: isBlank || current === null || current === undefined,
+              onClick: () => { if (typeof store.setDialogTab === 'function') store.setDialogTab('chat') },
+            }, copy.tabChat),
+          ]),
+          dialogTab === 'chat' ? chatPane : null,
+          dialogTab !== 'chat' ? h('div', { className: 'dsh-adv-controls', key: 'controls' }, [
             h('div', { className: 'dsh-adv-scope', key: 'scope' }, [
               h('span', { key: 'lbl' }, isBlank ? copy.scopeBefore : copy.scopeDuring),
               !isBlank ? h('label', { className: 'dsh-adv-checklabel', key: 'def' }, [
@@ -1504,12 +2107,36 @@ window.__ModuleLoader__.load({
                 : intervention === 'proactive' ? copy.proactiveHint
                   : copy.onDemandHint),
             sameAsMain ? h('div', { className: 'dsh-adv-warn', key: 'same' }, copy.sameModelHint) : null,
+            showAdaptive && typeof copy.adaptiveInterval === 'function'
+              ? h('div', { className: 'dsh-adv-hint dsh-adv-adaptive', key: 'adaptive' }, copy.adaptiveInterval(intervalInfo.effective))
+              : null,
             spendLine === undefined
               ? null
-              : h('div', { className: 'dsh-adv-spend', key: 'spend' }, `${copy.spendLabel}: ${spendLine}`),
-            state.budgetPaused === true || state.budget?.paused === true
-              ? h('div', { className: 'dsh-adv-warn', key: 'budget' }, copy.budgetPausedHint)
+              : h('div', { className: 'dsh-adv-spend dsh-adv-spend-line', key: 'spend' }, `${copy.spendLabel}: ${spendLine}`),
+            budgetWarning
+              ? h('div', { className: 'dsh-adv-warn', key: 'budget' }, isCostBudget && typeof copy.costBudgetPausedHint === 'function'
+                ? copy.costBudgetPausedHint(formatUsdSafe(state.budget?.costSpent ?? state.usage?.costUsd ?? 0), formatUsdSafe(state.budget?.costLimit ?? state.maxTaskCostUsd))
+                : copy.budgetPausedHint)
               : null,
+            h('div', { className: 'dsh-adv-notify', key: 'notify' }, [
+              h('label', { className: 'dsh-adv-checklabel', key: 'l' }, [
+                h('input', {
+                  key: 'cb',
+                  type: 'checkbox',
+                  className: 'dsh-adv-notify-toggle',
+                  checked: notify.enabled === true && notify.permission === 'granted',
+                  disabled: notify.permission === 'unsupported' || notify.permission === 'denied',
+                  onChange: (e) => { void store.setNotificationsEnabled?.(e.target.checked) },
+                }),
+                h('span', { key: 't' }, copy.notifyLabel),
+                h('span', { className: 'dsh-adv-notify-status', key: 's' }, notify.permission === 'unsupported'
+                  ? copy.notifyUnsupported
+                  : notify.permission === 'denied'
+                    ? copy.notifyDenied
+                    : (notify.enabled && notify.permission === 'granted' ? copy.notifyOn : copy.notifyOff)),
+              ]),
+              h('div', { className: 'dsh-adv-hint', key: 'h' }, copy.notifyHint),
+            ]),
             state.reviews === undefined || state.reviews.reviews === 0
               ? null
               : h('div', { className: 'dsh-adv-spend', key: 'reviews' },
@@ -1548,6 +2175,13 @@ window.__ModuleLoader__.load({
                           meta.length === 0 ? null : h('div', { className: 'dsh-adv-recent-meta', key: 'm' }, meta),
                         ])
                   }),
+                  // NEXT-15: every non-clean history entry can be adopted, dismissed or followed up.
+                  h('div', { className: 'dsh-adv-recent-actions', key: 'entry-actions' }, state.reviews.recent
+                    .filter(item => item.noConcerns !== true && item.severity !== 'none' && typeof item.round === 'number' && item.round > 0)
+                    .map(item => h('div', { className: 'dsh-adv-recent-entry-actions', key: `r-${item.round}` }, [
+                      h('div', { className: 'dsh-adv-recent-entry-title', key: 't' }, `[${item.round}] ${item.summary}`),
+                      entryActions(item.round, item.summary),
+                    ]))),
                 ])
               : null,
             // NEXT-3: the anchored requirement list, user-editable.
@@ -1643,8 +2277,8 @@ window.__ModuleLoader__.load({
                   onClick: () => void saveGuidelines(),
                 }, copy.guidelinesSave)),
             ]),
-          ]),
-          h('div', { className: 'dsh-adv-search-wrap', key: 'search' },
+          ]) : null,
+          dialogTab !== 'chat' ? h('div', { className: 'dsh-adv-search-wrap', key: 'search' },
             h('input', {
               ref: searchRef,
               type: 'search',
@@ -1672,9 +2306,9 @@ window.__ModuleLoader__.load({
                 }
               },
             }),
-          ),
+          ) : null,
           error === undefined ? null : h('div', { className: 'dsh-adv-error', key: 'err' }, `${copy.error}: ${error}`),
-          h('div', { className: 'dsh-adv-list', key: 'list', ref: listRef }, [
+          dialogTab !== 'chat' ? h('div', { className: 'dsh-adv-list', key: 'list', ref: listRef }, [
             h('button', {
               key: '__none__',
               type: 'button',
@@ -1758,8 +2392,29 @@ window.__ModuleLoader__.load({
                       }),
                     ]),
                   ),
-          ]),
+          ]) : null,
           h('div', { className: 'dsh-adv-foot', key: 'foot' }, [
+            // NEXT-18: one-click Markdown review report.
+            !isBlank && state.ready === true && typeof store.exportReport === 'function'
+              ? h('button', {
+                  key: 'export',
+                  type: 'button',
+                  className: 'dsh-adv-btn dsh-adv-export-action',
+                  disabled: exporting,
+                  title: copy.exportReportHint,
+                  onClick: async () => {
+                    setExporting(true)
+                    setError(undefined)
+                    try {
+                      await store.exportReport(sessionId, store.getLocale?.() === 'en' ? 'en' : 'zh')
+                    } catch (cause) {
+                      setError(`${copy.exportFailed}: ${cause instanceof Error ? cause.message : String(cause)}`)
+                    } finally {
+                      setExporting(false)
+                    }
+                  },
+                }, copy.exportReport)
+              : null,
             // FEAT-1: a review the user asks for, without changing the mode.
             !isBlank && current !== null && current !== undefined
               ? h('button', {
@@ -1937,9 +2592,9 @@ window.__ModuleLoader__.load({
       const liveUpdatedAt = typeof live?.updatedAt === 'number' ? live.updatedAt : undefined
       useEffect(() => {
         if (running) return
-        if (liveStatus !== 'no_concerns' && liveStatus !== 'unavailable' && liveStatus !== 'cancelled') return
+        if (liveStatus !== 'no_concerns' && liveStatus !== 'unavailable' && liveStatus !== 'cancelled' && liveStatus !== 'advice') return
         if (liveUpdatedAt === undefined) return
-        const ttl = liveStatus === 'unavailable' ? 20_000 : liveStatus === 'cancelled' ? 8_000 : 15_000
+        const ttl = liveStatus === 'unavailable' ? 20_000 : liveStatus === 'cancelled' ? 8_000 : liveStatus === 'advice' ? 30_000 : 15_000
         const remaining = ttl - (Date.now() - liveUpdatedAt)
         if (remaining <= 0) return
         const id = window.setTimeout(() => setNow(Date.now()), remaining + 100)
@@ -2028,6 +2683,57 @@ window.__ModuleLoader__.load({
         ])
       }
 
+      // NEXT-15: a fresh major/blocker advice banner lets the user adopt,
+      // dismiss or follow up on that round right from the dock.
+      const adviceSeverity = live.severity === 'blocker' ? 'blocker' : live.severity === 'major' ? 'major' : undefined
+      const adviceRound = typeof live.round === 'number' ? live.round : undefined
+      const liveStance = adviceRound === undefined ? undefined
+        : (state.reviews?.recent ?? []).find(item => item.round === adviceRound)?.userAction
+      if (adviceSeverity !== undefined && live.status === 'advice' && typeof live.updatedAt === 'number'
+        && live.updatedAt > dismissedAt && Date.now() - live.updatedAt < 30_000 && liveStance === undefined) {
+        const stateKey = adviceSeverity === 'blocker' ? 'blocker' : 'advice'
+        const summaryText = typeof live.summary === 'string' && live.summary.length > 0 ? ` · ${live.summary}` : ''
+        return h('div', { className: 'dsh-adv-dock dsh-adv-advice-dock', role: 'status', 'data-state': stateKey }, [
+          h(AdvisorGlyph, { key: 'g' }),
+          h('span', { className: 'dsh-adv-dock-text', key: 't' }, `${adviceSeverity === 'blocker' ? `[${copy.severityBlocker}] ` : ''}${copy.adviceBannerTitle}${summaryText}`),
+          h('span', { className: 'dsh-adv-dock-actions', key: 'a' }, [
+            adviceRound !== undefined && typeof live.updatedAt === 'number'
+              ? h('button', {
+                  key: 'adopt',
+                  type: 'button',
+                  className: 'dsh-adv-action-btn dsh-adv-dock-adopt',
+                  'data-kind': 'adopt',
+                  onClick: () => { void store.submitFeedback(sessionId, { round: adviceRound, action: 'adopt', ...(typeof live.summary === 'string' ? { excerpt: live.summary } : {}) }).catch(() => {}) },
+                }, copy.adopt)
+              : null,
+            adviceRound !== undefined && typeof live.updatedAt === 'number'
+              ? h('button', {
+                  key: 'dismiss',
+                  type: 'button',
+                  className: 'dsh-adv-action-btn dsh-adv-dock-dismiss',
+                  'data-kind': 'dismiss',
+                  onClick: () => { void store.submitFeedback(sessionId, { round: adviceRound, action: 'dismiss', ...(typeof live.summary === 'string' ? { excerpt: live.summary } : {}) }).catch(() => {}) },
+                }, copy.ignore)
+              : null,
+            adviceRound !== undefined
+              ? h('button', {
+                  key: 'ask',
+                  type: 'button',
+                  className: 'dsh-adv-action-btn dsh-adv-dock-ask',
+                  onClick: () => store.openDialog(sessionId, null, { tab: 'chat', round: adviceRound, prefill: copy.chatPrefillRound(adviceRound) }),
+                }, copy.askAdvisor)
+              : null,
+            h('button', {
+              key: 'x',
+              type: 'button',
+              className: 'dsh-adv-dock-close',
+              'aria-label': copy.close,
+              onClick: () => store.dismissNoConcerns(sessionId, live.updatedAt),
+            }, '×'),
+          ]),
+        ])
+      }
+
       return null
     }
 
@@ -2048,6 +2754,9 @@ window.__ModuleLoader__.load({
       const disclosure = typeof useDisclosure === 'function' ? useDisclosure() : { expanded: false, toggle: () => {} }
       const startedAtRef = useRef(Date.now())
       const [now, setNow] = useState(() => Date.now())
+      // Every hook runs before the early return below (Rules of Hooks): a card
+      // transitions from running to settled within the same component instance.
+      const [cardBusy, setCardBusy] = useState(false)
 
       useEffect(() => {
         if (!running) return
@@ -2095,6 +2804,14 @@ window.__ModuleLoader__.load({
       const headerLabel = firstLine.startsWith('Advisor · ')
         ? firstLine.replace(/^Advisor · /, '')
         : modelName
+      // NEXT-15: the settled card can carry adopt / dismiss / ask actions for
+      // the round named in its first line (running or errored cards cannot).
+      const roundMatch = firstLine.match(/·\s*round\s+(\d+)\b/i)
+      const cardRound = roundMatch === null ? undefined : Number(roundMatch[1])
+      const errored = block?.isError === true || /^Advisor unavailable:|^Advisor consultation was (cancelled|interrupted)/i.test(bodyText)
+      const cardStance = cardRound === undefined || bodyText.length === 0 || errored ? undefined
+        : (state.reviews?.recent ?? []).find(item => item.round === cardRound)?.userAction
+      const cardCanAct = cardRound !== undefined && cardRound > 0 && bodyText.length > 0 && !errored
 
       return h('div', { className: 'dsh-adv-tool' }, [
         h('button', {
@@ -2125,6 +2842,54 @@ window.__ModuleLoader__.load({
                 ? h('div', { key: 'a' }, [
                     h('div', { className: 'dsh-adv-tool-sec', key: 'al' }, copy.toolExpandedOutput),
                     h('pre', { className: 'dsh-adv-tool-pre', key: 'at' }, bodyText),
+                  ])
+                : null,
+              cardCanAct
+                ? h('div', { className: 'dsh-adv-tool-actions', key: 'actions' }, [
+                    cardStance === 'adopted'
+                      ? h('span', { className: 'dsh-adv-action-done', key: 'done' }, copy.adoptedBadge)
+                      : h('button', {
+                          key: 'adopt',
+                          type: 'button',
+                          className: 'dsh-adv-action-btn dsh-adv-feedback-btn',
+                          'data-kind': 'adopt',
+                          'data-round': cardRound,
+                          disabled: cardBusy || cardStance !== undefined,
+                          title: copy.adoptHint,
+                          onClick: async () => {
+                            setCardBusy(true)
+                            try {
+                              await store.submitFeedback(sessionId, { round: cardRound, action: 'adopt', excerpt: (state.reviews?.recent ?? []).find(item => item.round === cardRound)?.summary ?? question })
+                            } catch {}
+                            setCardBusy(false)
+                          },
+                        }, copy.adopt),
+                    cardStance === 'dismissed'
+                      ? h('span', { className: 'dsh-adv-action-done', key: 'done' }, copy.dismissedBadge)
+                      : h('button', {
+                          key: 'dismiss',
+                          type: 'button',
+                          className: 'dsh-adv-action-btn dsh-adv-feedback-btn',
+                          'data-kind': 'dismiss',
+                          'data-round': cardRound,
+                          disabled: cardBusy || cardStance !== undefined,
+                          title: copy.ignoreHint,
+                          onClick: async () => {
+                            setCardBusy(true)
+                            try {
+                              await store.submitFeedback(sessionId, { round: cardRound, action: 'dismiss', excerpt: (state.reviews?.recent ?? []).find(item => item.round === cardRound)?.summary ?? question })
+                            } catch {}
+                            setCardBusy(false)
+                          },
+                        }, copy.ignore),
+                    h('button', {
+                      key: 'ask',
+                      type: 'button',
+                      className: 'dsh-adv-action-btn dsh-adv-followup-btn',
+                      'data-round': cardRound,
+                      title: copy.askHint,
+                      onClick: () => store.openDialog(sessionId, null, { tab: 'chat', round: cardRound, prefill: copy.chatPrefillRound(cardRound) }),
+                    }, copy.askAdvisor),
                   ])
                 : null,
             ])

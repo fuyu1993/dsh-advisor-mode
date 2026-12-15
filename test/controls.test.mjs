@@ -207,11 +207,12 @@ h.emit('agent/created', { agent })
   await h7.tool('consult_advisor').execute({ question: 'Check' }, execFor(a)).catch(() => {})
   await h7.on('tools/execute')({ agent: a, name: 'edit' }, async () => ({ isError: false }))
   await h7.on('agent/pre-step')({ agent: a, step: 1, signal: execFor(a).signal }, async () => ({ kind: 'enter', messages: [] }))
-  const callsBefore = h7.calls
+  // The task is already over budget, so the automatic check-in never ran.
+  assert.equal(h7.calls, undefined, 'no automatic call once the token budget is reached')
   const manual = getRuntimeControls().triggerManualReview('s-manual-budget')
   assert.equal(manual.ok, true, 'a manual review overrides a paused automatic budget')
   await new Promise(resolve => setTimeout(resolve, 20))
-  assert.equal(h7.calls, callsBefore + 1)
+  assert.equal(h7.calls, 1, 'the manual review still reached the advisor')
 }
 
 // ---------------------------------------------------------------------------

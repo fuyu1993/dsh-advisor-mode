@@ -287,18 +287,39 @@ export function observeToolCall(adoption, observation) {
   return matched
 }
 
+/**
+ * NEXT-15: the user explicitly dismissed one review's advice. Every pending
+ * check of that round becomes `dismissed`: it is no longer "awaiting action"
+ * (so it stops counting as a pending blocker) and leaves the adoption rate's
+ * denominator. Already executed checks keep their state.
+ */
+export function dismissChecksForRound(adoption, round, now = Date.now()) {
+  if (adoption === undefined || !Array.isArray(adoption.checks)) return 0
+  let changed = 0
+  for (const check of adoption.checks) {
+    if (check.round !== round || check.status !== 'pending') continue
+    check.status = 'dismissed'
+    check.dismissedAt = now
+    changed += 1
+  }
+  return changed
+}
+
 /** Compact adoption summary for the reviews registry / UI. */
 export function adoptionSummary(adoption) {
   const checks = Array.isArray(adoption?.checks) ? adoption.checks : []
   const executed = checks.filter(check => check.status === 'executed').length
+  const dismissed = checks.filter(check => check.status === 'dismissed').length
   const pendingBlockers = checks.filter(check => check.status === 'pending' && check.severity === 'blocker').length
-  const pending = checks.length - executed
+  const pending = checks.filter(check => check.status === 'pending').length
+  const effectiveTotal = checks.length - dismissed
   return {
     total: checks.length,
     executed,
+    dismissed,
     pending,
     pendingBlockers,
-    rate: checks.length === 0 ? null : Math.round((executed / checks.length) * 100),
+    rate: effectiveTotal === 0 ? null : Math.round((executed / effectiveTotal) * 100),
   }
 }
 

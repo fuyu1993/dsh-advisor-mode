@@ -19,6 +19,7 @@ import {
   getRuntimeControls,
   getRuntimeDefaults,
   getTaskBudget,
+  getTaskInterval,
   getTaskRequirements,
   getTaskReviews,
   getTaskUsage,
@@ -34,6 +35,7 @@ import {
 } from './state.js'
 import { readModelCatalogue, rootSessionIdOf } from './shared.js'
 import { loadSessionHistory, savePersistedRequirements } from './history.js'
+import { buildReportData, buildReviewReport, safeReportFilename } from './report.js'
 import { normalizeUserRequirements, requirementsSnapshot } from './requirements.js'
 
 export const name = 'advisor-mode-api'
@@ -217,6 +219,7 @@ export function apply(ctx) {
       })
       const requirements = getTaskRequirements(rootId) ?? (saved?.requirements === undefined ? undefined : requirementsSnapshot(saved.requirements))
       const budget = getTaskBudget(rootId)
+      const interval = getTaskInterval(rootId)
 
       return json(res, 200, {
         active,
@@ -241,8 +244,11 @@ export function apply(ctx) {
         ...(reviews === undefined ? {} : { reviews }),
         ...(requirements === undefined ? {} : { requirements }),
         ...(budget === undefined ? {} : { budget }),
+        ...(interval === undefined ? {} : { interval }),
+        ...(defaults?.adaptiveInterval === false ? { adaptiveInterval: false } : {}),
         ...(budget?.paused === true ? { budgetPaused: true } : {}),
         ...(typeof defaults?.maxTaskTokens === 'number' ? { maxTaskTokens: defaults.maxTaskTokens } : {}),
+        ...(typeof defaults?.maxTaskCostUsd === 'number' ? { maxTaskCostUsd: defaults.maxTaskCostUsd } : {}),
         ...(defaults?.repoRules === true ? { repoRulesActive: true, repoRulesPath: defaults.repoRulesPath } : {}),
         ...(withProviders ? { providers: await readCatalogue(refresh) } : {}),
       })
@@ -292,6 +298,8 @@ export function apply(ctx) {
           writeSse('requirements', { requirements: event.requirements })
         } else if (event.budget !== undefined) {
           writeSse('budget', { budget: event.budget })
+        } else if (event.interval !== undefined) {
+          writeSse('interval', { interval: event.interval })
         } else if (event.config === true) {
           writeSse('config', {})
         }
@@ -428,6 +436,223 @@ export function apply(ctx) {
       return json(res, 200, { requirements })
     },
   }), 'advisor-mode: requirements route')
+
+  // NEXT-18: export the task's review report as Markdown. Default response is
+  // text/markdown; `format=json` returns `{ filename, markdown }`. The runtime
+  // adds a fresh diff stat when loaded; otherwise persisted history is used.
+  ctx.effect(() => webServer.register({
+    kind: 'exact',
+    path: '/api/advisor-mode/report',
+    handler: async (req, res) => {
+      if (!isLoopback(req)) return json(res, 403, { error: 'forbidden: loopback only' })
+      if (req.method !== 'GET') return json(res, 405, { error: 'method not allowed' })
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+      const sessionId = url.searchParams.get('sessionId') ?? undefined
+      if (typeof sessionId !== 'string' || sessionId.length === 0) return json(res, 400, { error: 'sessionId is required' })
+      const locale = url.searchParams.get('locale') === 'en' ? 'en' : 'zh'
+      const format = url.searchParams.get('format') === 'json' ? 'json' : 'markdown'
+      const session = ctx.get('sessions')?.get(sessionId)
+      const rootId = rootSessionIdOf(ctx, session) ?? sessionId
+      const controls = getRuntimeControls()
+      let data
+      if (controls?.exportReport !== undefined) {
+        try {
+          data = await controls.exportReport(rootId, { locale })
+        } catch {
+          data = undefined
+        }
+      }
+      if (data === undefined) {
+        const saved = loadSessionHistory(rootId)
+        const usage = getTaskUsage(rootId) ?? saved?.usage
+        const reviews = getTaskReviews(rootId) ?? saved ?? { recent: [] }
+        const requirements = getTaskRequirements(rootId) ?? saved?.requirements ?? { items: [] }
+        const adoption = reviews.adoption ?? saved?.adoption
+        data = buildReportData(rootId, {
+          usage,
+          reviewRecent: reviews.recent ?? [],
+          requirements,
+          adoption: undefined,
+          hydratedAdoption: adoption,
+        }, undefined, { locale })
+        data.exportedAt = Date.now()
+      }
+      const markdown = buildReviewReport({ ...data, locale })
+      const filename = safeReportFilename(rootId)
+      if (format === 'json') return json(res, 200, { filename, markdown })
+      const headers = {
+        'content-type': 'text/markdown; charset=utf-8',
+        'cache-control': 'no-store',
+      }
+      if (url.searchParams.get('download') === '1') {
+        headers['content-disposition'] = `attachment; filename="${filename}"`
+      }
+      res.writeHead(200, headers)
+      res.end(markdown)
+    },
+  }), 'advisor-mode: report route')
+
+  // NEXT-15: the user explicitly adopts or dismisses one round of advice. The
+  // runtime records the stance and writes a user-authored message into the
+  // conversation; this route only validates the request.
+  ctx.effect(() => webServer.register({
+    kind: 'exact',
+    path: '/api/advisor-mode/feedback',
+    handler: async (req, res) => {
+      if (!isLoopback(req)) return json(res, 403, { error: 'forbidden: loopback only' })
+      if (req.method !== 'POST') return json(res, 405, { error: 'method not allowed' })
+      if (!sameOrigin(req)) return json(res, 403, { error: 'forbidden: same-origin JSON writes only' })
+      if (!String(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) {
+        return json(res, 415, { error: 'content-type must be application/json' })
+      }
+      let body
+      try {
+        body = await readJson(req)
+      } catch (error) {
+        return json(res, 400, { error: error instanceof Error ? error.message : String(error) })
+      }
+      if (typeof body !== 'object' || body === null) return json(res, 400, { error: 'JSON object body required' })
+      const sessionId = typeof body.sessionId === 'string' && body.sessionId.length > 0 ? body.sessionId : undefined
+      if (sessionId === undefined) return json(res, 400, { error: 'sessionId is required' })
+      if (body.action !== 'adopt' && body.action !== 'dismiss') {
+        return json(res, 400, { error: 'action must be adopt or dismiss' })
+      }
+      if (!Number.isInteger(body.round) || body.round <= 0) {
+        return json(res, 400, { error: 'round must be a positive integer' })
+      }
+      if (body.excerpt !== undefined && typeof body.excerpt !== 'string') {
+        return json(res, 400, { error: 'excerpt must be a string' })
+      }
+      if (typeof body.excerpt === 'string' && body.excerpt.length > 500) {
+        return json(res, 400, { error: 'excerpt is too long (max 500 characters)' })
+      }
+      const session = ctx.get('sessions')?.get(sessionId)
+      const { isBlank } = inspectSession(session)
+      if (isBlank) return json(res, 400, { error: 'this conversation has not started yet' })
+      const rootId = rootSessionIdOf(ctx, session) ?? sessionId
+      const controls = getRuntimeControls()
+      if (controls?.decideFeedback === undefined) return json(res, 503, { error: 'the advisor runtime is not loaded in this Host' })
+      const result = controls.decideFeedback(rootId, {
+        round: body.round,
+        action: body.action,
+        ...(body.excerpt === undefined ? {} : { excerpt: body.excerpt }),
+      })
+      if (!result.ok) return json(res, result.status ?? 409, { ok: false, error: result.error })
+      return json(res, 200, {
+        ok: true,
+        sessionId: rootId,
+        round: result.round,
+        action: result.action,
+        queued: result.queued !== false,
+        ...(result.reviews === undefined ? {} : { reviews: result.reviews }),
+      })
+    },
+  }), 'advisor-mode: feedback route')
+
+  // NEXT-16: side conversation — the user asks the advisor directly about the
+  // current session. GET reads the bounded in-memory dialogue, POST asks a
+  // question (or clears/cancels). It never touches the main transcript or gate.
+  ctx.effect(() => webServer.register({
+    kind: 'exact',
+    path: '/api/advisor-mode/chat',
+    handler: async (req, res) => {
+      if (!isLoopback(req)) return json(res, 403, { error: 'forbidden: loopback only' })
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+      const sessionIdFromQuery = url.searchParams.get('sessionId') ?? undefined
+      if (req.method === 'GET') {
+        if (typeof sessionIdFromQuery !== 'string' || sessionIdFromQuery.length === 0) {
+          return json(res, 400, { error: 'sessionId is required' })
+        }
+        const session = ctx.get('sessions')?.get(sessionIdFromQuery)
+        const rootId = rootSessionIdOf(ctx, session) ?? sessionIdFromQuery
+        const controls = getRuntimeControls()
+        if (controls?.getSideChat === undefined) return json(res, 503, { error: 'the advisor runtime is not loaded in this Host' })
+        return json(res, 200, { sessionId: rootId, ...controls.getSideChat(rootId) })
+      }
+      if (req.method !== 'POST') return json(res, 405, { error: 'method not allowed' })
+      if (!sameOrigin(req)) return json(res, 403, { error: 'forbidden: same-origin JSON writes only' })
+      if (!String(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) {
+        return json(res, 415, { error: 'content-type must be application/json' })
+      }
+      let body
+      try {
+        body = await readJson(req)
+      } catch (error) {
+        return json(res, 400, { error: error instanceof Error ? error.message : String(error) })
+      }
+      if (typeof body !== 'object' || body === null) return json(res, 400, { error: 'JSON object body required' })
+      const sessionId = typeof body.sessionId === 'string' && body.sessionId.length > 0 ? body.sessionId : undefined
+      if (sessionId === undefined) return json(res, 400, { error: 'sessionId is required' })
+      const session = ctx.get('sessions')?.get(sessionId)
+      const { isBlank } = inspectSession(session)
+      if (isBlank) return json(res, 400, { error: 'this conversation has not started yet' })
+      const rootId = rootSessionIdOf(ctx, session) ?? sessionId
+      const controls = getRuntimeControls()
+      if (controls?.askSideChat === undefined) return json(res, 503, { error: 'the advisor runtime is not loaded in this Host' })
+      if (body.clear === true) {
+        const cleared = controls.clearSideChat?.(rootId) ?? { ok: false, status: 503, error: 'side conversation is unavailable' }
+        if (!cleared.ok) return json(res, cleared.status ?? 409, { ok: false, error: cleared.error })
+        return json(res, 200, { ok: true, sessionId: rootId, messages: cleared.messages ?? [] })
+      }
+      if (body.cancel === true) {
+        const cancelled = controls.cancelSideChat?.(rootId) ?? { ok: false, status: 409, error: 'nothing to cancel' }
+        return json(res, cancelled.ok ? 200 : (cancelled.status ?? 409), { ok: cancelled.ok, cancelled: cancelled.ok, sessionId: rootId, ...(cancelled.ok ? {} : { error: cancelled.error }) })
+      }
+      const message = typeof body.message === 'string' ? body.message.trim() : ''
+      if (message.length === 0) return json(res, 400, { error: 'message is required' })
+      if (message.length > 2000) return json(res, 400, { error: 'message is too long (max 2000 characters)' })
+      if (body.round !== undefined && (!Number.isInteger(body.round) || body.round < 0)) {
+        return json(res, 400, { error: 'round must be a non-negative integer' })
+      }
+      // A client that disconnects before the answer arrives cancels its own
+      // side question instead of leaving the call running.
+      const controller = new AbortController()
+      const onClose = () => {
+        if (res.writableEnded === false) {
+          controller.abort()
+          controls.cancelSideChat?.(rootId)
+        }
+      }
+      res.on?.('close', onClose)
+      let result
+      try {
+        result = await controls.askSideChat(rootId, {
+          message,
+          ...(body.round === undefined ? {} : { round: body.round }),
+          ...(body.includeDiff === undefined ? {} : { includeDiff: body.includeDiff === true }),
+          signal: controller.signal,
+        })
+      } catch (error) {
+        result = { ok: false, status: 502, error: error instanceof Error ? error.message : String(error) }
+      } finally {
+        res.off?.('close', onClose)
+      }
+      if (res.writableEnded !== false) {
+        // Response already gone (client disconnected): nothing left to write.
+        if (res.destroyed === true) return
+      }
+      if (result.ok) {
+        return json(res, 200, {
+          ok: true,
+          sessionId: rootId,
+          reply: result.reply,
+          messages: result.messages ?? [],
+          provider: result.provider,
+          model: result.model,
+          usedFallback: result.usedFallback === true,
+          ...(result.usage === undefined ? {} : { usage: result.usage }),
+          ...(result.callUsage === undefined ? {} : { callUsage: result.callUsage }),
+          ...(result.spend === undefined ? {} : { spend: result.spend }),
+        })
+      }
+      return json(res, result.status ?? 502, {
+        ok: false,
+        ...(result.cancelled === true ? { cancelled: true } : {}),
+        error: result.error ?? 'side conversation failed',
+        ...(result.messages === undefined ? {} : { messages: result.messages }),
+      })
+    },
+  }), 'advisor-mode: chat route')
 
   ctx.effect(() => webServer.register({
     kind: 'exact',

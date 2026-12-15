@@ -134,6 +134,9 @@ export function persistedEntry(entry) {
   if (entry.usedFallback === true) out.usedFallback = true
   if (entry.truncated === true) out.truncated = true
   if (entry.noConcerns === true) out.noConcerns = true
+  // NEXT-15: the user's explicit stance (enum only, no free text).
+  if (entry.userAction === 'adopted' || entry.userAction === 'dismissed') out.userAction = entry.userAction
+  if (typeof entry.userActionAt === 'number' && Number.isFinite(entry.userActionAt)) out.userActionAt = entry.userActionAt
   return out
 }
 

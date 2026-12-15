@@ -214,6 +214,9 @@ const preStep = handlers.get('agent/pre-step')[0]
 const turnStopping = handlers.get('agent/turn-stopping')[0]
 const toolExec = handlers.get('tools/execute')[0]
 const baseDecision = { kind: 'enter', startsRequestSeries: true, messages: [] }
+// NEXT-11: routine periodic check-ins run in the background; wait for the
+// detached review to settle before asserting its status or delivering advice.
+const settleBackground = async () => { await new Promise(resolve => setTimeout(resolve, 60)) }
 
 // Step weight now accrues per tool call, not per pre-step: two writes = 2 steps.
 const d1 = await preStep({ agent, step: 1, signal: exec.signal }, async () => baseDecision)
@@ -228,6 +231,7 @@ await toolExec({ agent, name: 'edit' }, async () => ({ isError: false }))
 nextAdvisorText = 'NO_CONCERNS'
 const d3 = await preStep({ agent, step: 3, signal: exec.signal }, async () => baseDecision)
 assert.equal(d3.messages.length, 0)
+await settleBackground()
 assert.equal(getLiveStatus('session-1').status, 'no_concerns')
 
 // Reads only weigh 0.5, so a read plus one write (1.5) stays below the interval.
@@ -240,11 +244,21 @@ assert.equal(belowInterval.messages.length, 0)
 await toolExec({ agent, name: 'edit' }, async () => ({ isError: false }))
 nextAdvisorText = 'Missing null check in upload() before retrying.'
 const d5 = await preStep({ agent, step: 5, signal: exec.signal }, async () => baseDecision)
+// NEXT-11: the periodic check runs in the background, so the step that starts
+// it is not blocked and carries no advice yet.
 assert.equal(d5.startsRequestSeries, true)
-assert.equal(d5.messages.length, 1)
-assert.equal(d5.messages[0].source.kind, 'plugin:advisor-mode')
-assert.equal(d5.messages[0].source.form, 'notice')
-assert.match(d5.messages[0].content[0].text, /Missing null check/)
+assert.equal(d5.messages.length, 0)
+await settleBackground()
+assert.equal(getLiveStatus('session-1').status, 'advice')
+// The finished advice is delivered as a notice at the next pre-step, and says
+// which step it was computed from.
+const d6 = await preStep({ agent, step: 6, signal: exec.signal }, async () => baseDecision)
+assert.equal(d6.messages.length, 1)
+assert.equal(d6.messages[0].source.kind, 'plugin:advisor-mode')
+assert.equal(d6.messages[0].source.form, 'notice')
+assert.match(d6.messages[0].content[0].text, /Missing null check/)
+assert.match(d6.messages[0].content[0].text, /based on step 5/)
+assert.match(d6.messages[0].content[0].text, /delivered at step 6/)
 
 // Turn-stopping in periodic mode when dirty -> steers only when concerns found
 await toolExec({ agent, name: 'edit' }, async () => ({ isError: false }))
@@ -272,7 +286,11 @@ await toolExec({ agent, name: 'write' }, async () => ({ isError: false }))
 nextAdvisorText = 'Hybrid backstop fired.'
 await toolExec({ agent, name: 'write' }, async () => ({ isError: false }))
 const hybridFire = await preStep({ agent, step: 9, signal: exec.signal }, async () => baseDecision)
-assert.equal(hybridFire.messages.length, 1)
+assert.equal(hybridFire.messages.length, 0, 'the background check does not block this step')
+await settleBackground()
+const hybridDelivery = await preStep({ agent, step: 10, signal: exec.signal }, async () => baseDecision)
+assert.equal(hybridDelivery.messages.length, 1)
+assert.match(hybridDelivery.messages[0].content[0].text, /Hybrid backstop fired/)
 
 // 10c. Consecutive failing tool calls force an early review even below the interval.
 const stuckAgent = {
@@ -640,6 +658,7 @@ nextAdvisorText = 'NO_CONCERNS'
 await toolExec({ agent: cacheAgent, name: 'write' }, async () => ({ isError: false }))
 const midCheck = await preStep({ agent: cacheAgent, step: 1, signal: cacheExec.signal }, async () => baseDecision)
 assert.equal(midCheck.messages.length, 0)
+await settleBackground()
 const midSystem = ctx.lastStreamSystem
 assert.match(ctx.lastStreamBody, /mid-task checkpoint/)
 await toolExec({ agent: cacheAgent, name: 'write' }, async () => ({ isError: false }))
@@ -760,7 +779,10 @@ assert.equal(duringPlan.messages.length, 0, 'plan-mode exploration must not be i
 assert.equal(getLiveStatus('session-plan'), undefined)
 planModeValue = undefined
 const afterPlan = await preStep({ agent: planAgent, step: 6, signal: planExec.signal }, async () => baseDecision)
-assert.equal(afterPlan.messages.length, 1, 'leaving plan mode restores the step cadence')
+assert.equal(afterPlan.messages.length, 0)
+await settleBackground()
+const planDelivery = await preStep({ agent: planAgent, step: 7, signal: planExec.signal }, async () => baseDecision)
+assert.equal(planDelivery.messages.length, 1, 'leaving plan mode restores the step cadence')
 
 // 25. Runtime notice summaries follow the user's language.
 const englishAgent = {
@@ -976,12 +998,16 @@ ctx.llm.prepareCall = async () => ({
   },
 })
 const failedStep = await preStep({ agent: retryStepAgent, step: 1, signal: retryStepExec.signal }, async () => baseDecision)
+await settleBackground()
 assert.equal(retryStepCalls, 1)
 assert.equal(failedStep.messages.length, 0)
 installHealthyAdvisor('Retried periodic advice.')
 const retriedStep = await preStep({ agent: retryStepAgent, step: 2, signal: retryStepExec.signal }, async () => baseDecision)
-assert.equal(retriedStep.messages.length, 1, 'an unavailable review keeps the drift un-reviewed, so it retries')
-assert.match(retriedStep.messages[0].content[0].text, /Retried periodic advice/)
+assert.equal(retriedStep.messages.length, 0)
+await settleBackground()
+const retriedDelivery = await preStep({ agent: retryStepAgent, step: 3, signal: retryStepExec.signal }, async () => baseDecision)
+assert.equal(retriedDelivery.messages.length, 1, 'an unavailable review keeps the drift un-reviewed, so it retries')
+assert.match(retriedDelivery.messages[0].content[0].text, /Retried periodic advice/)
 
 // 31. FIX-5: an interrupted pre-delivery review must not consume the per-turn
 // review budget (maxProactiveEndReviews = 3), which the old code did.

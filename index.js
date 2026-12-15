@@ -31,6 +31,7 @@ import {
   DEFAULT_REVIEW_EVERY_STEPS,
   emptyUsage,
   loadStore,
+  recordAdvisorUsage,
   normalizeIntervention,
   normalizeReviewEverySteps,
   normalizeReviewGuidelines,
@@ -43,6 +44,7 @@ import {
   setRuntimeDefaults,
   getTaskRequirements,
   setTaskBudget,
+  setTaskInterval,
   setTaskRequirements,
   setTaskReviews,
   setTaskUsage,
@@ -59,7 +61,10 @@ import {
   rootIdOfAgent,
   rootSessionIdOf,
 } from './shared.js'
-import { DEFAULT_DIFF_BUDGET_CHARS, workspaceFingerprint } from './git.js'
+import { collectDiffStat, collectRepositoryEvidence, DEFAULT_DIFF_BUDGET_CHARS, workspaceFingerprint } from './git.js'
+import { estimateCallCostUsd, formatCostUsd, hasCost, normalizeModelPricing } from './pricing.js'
+import { createSideChat } from './sidechat.js'
+import { buildReportData } from './report.js'
 import {
   ADVISOR_SYSTEM_PROMPT,
   FINAL_CHECK_REQUEST,
@@ -67,12 +72,13 @@ import {
   MIDTASK_CHECK_REQUEST,
   MODE_PROTOCOL,
   RUNTIME_TEXT,
+  createFeedbackUserMessage,
   createNoticeMessage,
   detectLanguage,
 } from './prompts.js'
 import { createAdvisorRunner } from './runner.js'
 import { createAdvisorGates, highRiskCategories, normalizeGateConfig } from './gates.js'
-import { adoptionSummary, observeToolCall } from './verdict.js'
+import { adoptionSummary, dismissChecksForRound, observeToolCall } from './verdict.js'
 import { clearRiskSignals, createRiskSignalState, formatRiskTriggers, normalizeRiskSignalConfig, observeRiskSignal } from './signals.js'
 import { buildCompactionRequest, createRequirementsState, findCheckpointSummary, findCompactionSummary, formatRequirementsBlock, markRequirementsStale, nextId, replaceUserRequirements, requirementsSnapshot } from './requirements.js'
 import { loadSessionHistory, saveSessionHistory, savePersistedRequirements } from './history.js'
@@ -173,6 +179,11 @@ function isSessionOnlyTool(name) {
 function markChanged(state, cwd) {
   state.dirty = true
   state.nudgedDirty = false
+  state.mutationRevision = (state.mutationRevision ?? 0) + 1
+  if (typeof cwd === 'string' && cwd.length > 0) {
+    const revisions = state.dirtyCwdRevisions instanceof Map ? state.dirtyCwdRevisions : (state.dirtyCwdRevisions = new Map())
+    revisions.set(cwd, state.mutationRevision)
+  }
   // One task can change more than one working tree: a subagent runs in its own
   // worktree while the root session keeps its own cwd, and both writes reach
   // this same root task state. Remember every changed tree, newest last, so the
@@ -246,6 +257,11 @@ function applyAdvisorPreset(ctx, config = {}) {
   const maxTaskTokens = Number.isFinite(config.maxTaskTokens) && config.maxTaskTokens > 0
     ? Math.round(config.maxTaskTokens)
     : undefined
+  // NEXT-14: per-model pricing table (USD per million tokens) and an optional
+  // task-level estimated-cost cap that pauses automatic reviews like maxTaskTokens.
+  const modelPricing = normalizeModelPricing(config.modelPricing)
+  const rawCostCap = config.maxTaskCostUsd ?? config.maxTaskCost
+  const maxTaskCostUsd = Number.isFinite(rawCostCap) && rawCostCap > 0 ? rawCostCap : undefined
   // NEXT-1: structured <verdict> blocks are requested by default; set
   // `structuredVerdict: false` to keep the old plain-text-only behaviour.
   const structuredVerdict = config.structuredVerdict !== false
@@ -258,6 +274,74 @@ function applyAdvisorPreset(ctx, config = {}) {
   const checkAfterCompaction = config.checkAfterCompaction !== false
   // FEAT-7: lightweight review history persistence (on by default).
   const persistHistory = config.persistHistory !== false
+  // NEXT-12: early stop on a bare NO_CONCERNS and a smaller output budget for
+  // routine periodic check-ins. Both can be switched off; 0/false disables the cap.
+  const earlyStopOnNoConcerns = config.earlyStopOnNoConcerns !== false
+  const periodicMaxOutputTokens = config.periodicMaxOutputTokens === false || config.periodicMaxOutputTokens === 0
+    ? 0
+    : Number.isFinite(config.periodicMaxOutputTokens)
+      ? Math.min(4_096, Math.max(128, Math.round(config.periodicMaxOutputTokens)))
+      : 600
+  // NEXT-11: routine periodic check-ins run in the background and deliver
+  // their advice at the next pre-step instead of blocking the main model.
+  const asyncPeriodicReview = config.asyncPeriodicReview !== false
+  // NEXT-7: the review interval adapts to the verdicts — longer after clean
+  // check-ins, shorter after a major/blocker. `reviewEverySteps` stays the base.
+  const adaptiveInterval = config.adaptiveInterval !== false
+  const adaptiveIntervalExpandAfter = Number.isInteger(config.adaptiveIntervalExpandAfter)
+    ? Math.min(10, Math.max(1, config.adaptiveIntervalExpandAfter))
+    : 2
+  const ADAPTIVE_MAX_MULTIPLIER = 3
+  const ADAPTIVE_TIGHT_MULTIPLIER = 0.5
+
+  /** Current review interval for a task state and base setting. */
+  function effectiveReviewInterval(state, baseSteps) {
+    if (!adaptiveInterval) return baseSteps
+    const multiplier = typeof state.intervalMultiplier === 'number' ? state.intervalMultiplier : 1
+    return Math.max(1, Math.min(100, Math.round(baseSteps * multiplier)))
+  }
+
+  /** Publish the adaptive interval when it differs from the base setting. */
+  function publishInterval(state, rootId, baseSteps) {
+    if (typeof rootId !== 'string' || rootId.length === 0) return
+    const effective = effectiveReviewInterval(state, baseSteps)
+    if (effective === baseSteps && (state.intervalMultiplier ?? 1) === 1) {
+      setTaskInterval(rootId, { base: baseSteps, effective, multiplier: 1 })
+    } else {
+      setTaskInterval(rootId, { base: baseSteps, effective, multiplier: state.intervalMultiplier ?? 1 })
+    }
+  }
+
+  /**
+   * Feed one settled verdict into the adaptive interval (NEXT-7). Only real
+   * verdicts move it: clean check-ins lengthen the interval step by step after
+   * `adaptiveIntervalExpandAfter` consecutive NO_CONCERNS, while a major or
+   * blocker tightens it to half the base until one clean review clears it.
+   */
+  function recordAdaptiveVerdict(state, outcome, kind) {
+    if (!adaptiveInterval) return
+    if (kind === 'plan' || kind === 'risk' || kind === 'compaction') return
+    if (outcome === 'unavailable' || outcome === 'interrupted' || outcome === 'minor') return
+    if (outcome === 'clean') {
+      state.cleanPeriodicStreak = (state.cleanPeriodicStreak ?? 0) + 1
+      if ((state.intervalMultiplier ?? 1) < 1) {
+        // One clean review ends the tightened period.
+        state.intervalMultiplier = 1
+        state.cleanPeriodicStreak = 0
+        return
+      }
+      if (state.cleanPeriodicStreak >= adaptiveIntervalExpandAfter) {
+        const next = Number(((state.intervalMultiplier ?? 1) * 1.5).toFixed(2))
+        state.intervalMultiplier = Math.min(ADAPTIVE_MAX_MULTIPLIER, next)
+        // Reset the streak so each further stretch needs K more clean reviews.
+        state.cleanPeriodicStreak = 0
+      }
+      return
+    }
+    // major / blocker (or any text-bearing verdict): tighten to half the base.
+    state.cleanPeriodicStreak = 0
+    state.intervalMultiplier = ADAPTIVE_TIGHT_MULTIPLIER
+  }
   // NEXT-8: early risk signals that feed the stuck review channel. Each can be
   // switched off individually; `riskSignals: false` disables all four.
   const riskSignals = normalizeRiskSignalConfig(config.riskSignals, {
@@ -312,6 +396,7 @@ function applyAdvisorPreset(ctx, config = {}) {
     // hardcoded five minutes.
     timeoutSeconds,
     ...(maxTaskTokens === undefined ? {} : { maxTaskTokens }),
+    ...(maxTaskCostUsd === undefined ? {} : { maxTaskCostUsd }),
     ...(repoRules === undefined ? {} : { repoRules: true, repoRulesPath: repoRules.relPath }),
     ...(anchorRequirements ? { anchorRequirements: true } : {}),
     ...(structuredVerdict ? { structuredVerdict: true } : {}),
@@ -445,11 +530,30 @@ function applyAdvisorPreset(ctx, config = {}) {
         budgetNoticed: false,
         // FEAT-6: last successfully reviewed working-tree snapshots per cwd.
         reviewedSnapshots: new Map(),
+        // NEXT-11: mutation/error revisions let a background periodic review
+        // settle only the work it actually saw: a write or failure that landed
+        // while it ran must stay dirty / counted for the next check.
+        mutationRevision: 0,
+        dirtyCwdRevisions: new Map(),
+        errorRevision: 0,
+        // NEXT-11: pending background periodic advice delivered at the next pre-step.
+        pendingPeriodicNotices: [],
+        backgroundPeriodic: { status: 'idle', runId: 0, stepAtStart: undefined, promise: undefined },
+        // Incremented on a new user turn / turn end: a late background result
+        // from an earlier turn is discarded instead of surfacing stale advice.
+        turnGeneration: 0,
+        // NEXT-7: adaptive interval state and the base interval it was last
+        // adjusted for (a manual change of the base resets the multiplier).
+        cleanPeriodicStreak: 0,
+        intervalMultiplier: 1,
+        lastBaseInterval: undefined,
       }
       // FEAT-7: hydrate from the persisted lightweight history so a Host
       // restart or a reopened session keeps its usage ledger, review stats and
       // anchored requirements.
       let hydrated = false
+      // Hydrated ledger figures used when the restored budget pause is published.
+      let hydratedTokenSpent = 0
       if (persistHistory) {
         const saved = loadSessionHistory(rootId)
         if (saved !== undefined) {
@@ -471,9 +575,12 @@ function applyAdvisorPreset(ctx, config = {}) {
           // The persisted review count also bounds the consultation quota after
           // a restart; the budget pause is re-derived from the hydrated ledger.
           state.consultations = saved.reviewStats?.reviews ?? 0
-          if (typeof maxTaskTokens === 'number') {
-            state.budgetPaused = ((state.usage.input ?? 0) + (state.usage.output ?? 0)) >= maxTaskTokens
-          }
+          const tokenSpent = (state.usage.input ?? 0) + (state.usage.output ?? 0)
+          hydratedTokenSpent = tokenSpent
+          const tokenExceeded = typeof maxTaskTokens === 'number' && tokenSpent >= maxTaskTokens
+          const costExceeded = typeof maxTaskCostUsd === 'number' && hasCost(state.usage) && state.usage.costUsd >= maxTaskCostUsd
+          state.budgetPaused = tokenExceeded || costExceeded
+          state.budgetReason = tokenExceeded && costExceeded ? 'both' : costExceeded ? 'cost' : tokenExceeded ? 'tokens' : undefined
         }
       }
       tasks.set(rootId, state)
@@ -492,8 +599,13 @@ function applyAdvisorPreset(ctx, config = {}) {
           const adoption = state.adoption.checks.length > 0 ? adoptionSummary(state.adoption) : state.hydratedAdoption
           setTaskReviews(rootId, { ...state.reviewStats, ...(adoption === undefined ? {} : { adoption }), recent: state.reviewRecent })
           if (state.requirements.items.length > 0) setTaskRequirements(rootId, requirementsSnapshot(state.requirements))
-          if (state.budgetPaused === true && typeof maxTaskTokens === 'number') {
-            setTaskBudget(rootId, { paused: true, spent: (state.usage.input ?? 0) + (state.usage.output ?? 0), limit: maxTaskTokens })
+          if (state.budgetPaused === true) {
+            setTaskBudget(rootId, {
+              paused: true,
+              ...(state.budgetReason === undefined ? {} : { reason: state.budgetReason }),
+              ...(typeof maxTaskTokens === 'number' ? { spent: hydratedTokenSpent, limit: maxTaskTokens } : {}),
+              ...(typeof maxTaskCostUsd === 'number' ? { costSpent: state.usage.costUsd ?? 0, costLimit: maxTaskCostUsd } : {}),
+            })
           }
         } catch {}
       }
@@ -522,7 +634,11 @@ function applyAdvisorPreset(ctx, config = {}) {
     reasoningEffortByKind,
     maxInputTokensPerCall,
     maxTaskTokens,
+    modelPricing,
+    maxTaskCostUsd,
     structuredVerdict,
+    earlyStopOnNoConcerns,
+    periodicMaxOutputTokens,
     autoVerificationCard,
     autoFocusByChangeType,
     anchorRequirements,
@@ -530,11 +646,92 @@ function applyAdvisorPreset(ctx, config = {}) {
     persistHistory,
     saveSessionHistory,
   })
-  const { describeRoute, executeReview, interruptActiveCalls } = runner
+  const { describeRoute, executeReview, interruptActiveCalls, interruptBackgroundCalls } = runner
+
+  // NEXT-16: the user-facing side conversation (direct questions to the
+  // advisor). It shares the route, the redaction path and the usage ledger,
+  // but never touches the main transcript, the gate counters or the dock status.
+  const sideChat = createSideChat({
+    stateOf,
+    effectiveFor,
+    agentForRoot,
+    describeRoute,
+    runAdvisor: runner.runAdvisor,
+    collectEvidence: collectRepositoryEvidence,
+    maxInputTokensPerCall,
+    diffBudgetChars,
+    ignoreGlobs,
+    fallback,
+    estimateCost: (callSelection, usage) => estimateCallCostUsd(modelPricing, callSelection, usage),
+    recordUsage: (rootId, callSelection, result, durationMs, unavailable, costUsd) => {
+      const sideState = stateOf(rootId)
+      recordAdvisorUsage(sideState.usage, {
+        kind: 'sidechat',
+        usage: result.usage,
+        durationMs,
+        truncated: result.truncated,
+        unavailable,
+        ...(costUsd === undefined ? {} : { costUsd }),
+      })
+      setTaskUsage(rootId, sideState.usage)
+      runner.refreshTaskBudget(rootId, sideState)
+      if (persistHistory) {
+        try {
+          saveSessionHistory(rootId, {
+            usage: sideState.usage,
+            reviewStats: sideState.reviewStats,
+            adoption: adoptionSummary(sideState.adoption),
+            recent: sideState.reviewRecent,
+            requirements: requirementsSnapshot(sideState.requirements),
+          })
+        } catch {
+          // Persistence is best effort.
+        }
+      }
+    },
+  })
+
+  /**
+   * NEXT-18: gather everything the Markdown report needs for one task. The
+   * diff stat covers every working tree the task changed (or the session cwd).
+   */
+  async function exportReport(rootId, options = {}) {
+    const agent = agentForRoot(rootId)
+    const effective = agent === undefined ? undefined : effectiveFor(agent)
+    const state = stateOf(rootId)
+    const cwd = agent?.session?.header?.cwd
+    const cwds = state.dirtyCwds instanceof Set && state.dirtyCwds.size > 0 ? [...state.dirtyCwds] : (typeof cwd === 'string' ? [cwd] : [])
+    const stats = await Promise.all(cwds.map(tree => collectDiffStat(tree, undefined, { ignoreGlobs, maxChars: 4_000 }).catch(() => undefined)))
+    const sections = stats.map((stat, index) => stat === undefined ? undefined
+      : (cwds.length > 1 ? `### ${cwds[index]}\n${stat}` : stat)).filter(Boolean)
+    return buildReportData(rootId, state, effective, {
+      locale: options.locale === 'en' ? 'en' : 'zh',
+      diffStat: sections.join('\n\n'),
+    })
+  }
+
+  /** The side conversation control surface used by the Host UI routes. */
+  function askSideChat(rootId, options) {
+    if (typeof rootId !== 'string' || rootId.length === 0) return Promise.resolve({ ok: false, status: 400, error: 'sessionId is required' })
+    return sideChat.ask(rootId, options)
+  }
+  function getSideChat(rootId) {
+    if (typeof rootId !== 'string' || rootId.length === 0) return { messages: [], busy: false }
+    return sideChat.snapshot(rootId)
+  }
+  function clearSideChat(rootId) {
+    if (typeof rootId !== 'string' || rootId.length === 0) return { ok: false, status: 400, error: 'sessionId is required' }
+    return sideChat.clear(rootId)
+  }
+  function cancelSideChat(rootId) {
+    if (typeof rootId !== 'string' || rootId.length === 0) return { ok: false, status: 400, error: 'sessionId is required' }
+    return sideChat.cancel(rootId)
+  }
 
   const tools = registerAdvisorTools({
     ctx,
     maxConsultations,
+    collectDiffStat,
     adviceMaxChars,
     timeoutSeconds,
     stateOf,
@@ -592,7 +789,9 @@ function applyAdvisorPreset(ctx, config = {}) {
       return { ok: false, status: 400, error: 'no advisor model is selected for this session' }
     }
     const state = stateOf(effective.rootId ?? rootId)
-    if (runner.hasActiveCall(effective.rootId ?? rootId)) {
+    // A background periodic check never blocks a user-requested review: the
+    // manual review supersedes it (executeReview cancels background calls).
+    if (runner.hasActiveCall(effective.rootId ?? rootId, { foregroundOnly: true })) {
       return { ok: false, status: 409, error: 'an advisor review is already running' }
     }
     if (state.consultations >= maxConsultations) {
@@ -708,6 +907,100 @@ function applyAdvisorPreset(ctx, config = {}) {
     }).catch(() => {})
   }
 
+  /**
+   * NEXT-15: the user adopted or dismissed one round of advisor advice.
+   *
+   * Records the stance on the review entry, applies its gate consequences
+   * (dismissing a round releases any unresolved blocker flag and marks that
+   * round's pending checks as dismissed) and writes a REAL user message into
+   * the main conversation, so the choice becomes a requirement the main model
+   * and future reviews see. The message is sent with `agent.followup` when
+   * available, falling back to `agent.steer`.
+   */
+  function decideFeedback(rootId, options = {}) {
+    const round = options.round
+    const action = options.action === 'adopt' ? 'adopt' : options.action === 'dismiss' ? 'dismiss' : undefined
+    if (typeof rootId !== 'string' || rootId.length === 0) return { ok: false, status: 400, error: 'sessionId is required' }
+    if (!Number.isInteger(round) || round <= 0) return { ok: false, status: 400, error: 'round must be a positive integer' }
+    if (action === undefined) return { ok: false, status: 400, error: 'action must be adopt or dismiss' }
+    if (options.excerpt !== undefined && typeof options.excerpt !== 'string') return { ok: false, status: 400, error: 'excerpt must be a string' }
+    const agent = agentForRoot(rootId)
+    if (agent === undefined) return { ok: false, status: 409, error: 'no live session is available' }
+    const state = stateOf(rootId)
+    const entry = [...state.reviewRecent].reverse().find(item => item.round === round)
+    if (entry === undefined) return { ok: false, status: 404, error: `no review round ${round} is recorded for this task` }
+    const userAction = action === 'adopt' ? 'adopted' : 'dismissed'
+    // Validate delivery capability before anything is mutated.
+    const deliver = typeof agent.followup === 'function' ? 'followup' : typeof agent.steer === 'function' ? 'steer' : undefined
+    if (deliver === undefined) return { ok: false, status: 409, error: 'this session cannot accept a new message right now' }
+    let language = 'zh'
+    try {
+      language = detectLanguage(agent.session?.deriveMessages?.() ?? [])
+    } catch {}
+    const excerpt = typeof options.excerpt === 'string' && options.excerpt.trim().length > 0
+      ? options.excerpt.trim()
+      : (entry.summary ?? '')
+    // Write the user's message FIRST: if the queue rejects it, nothing is
+    // recorded, no blocker is released and the caller sees the failure.
+    try {
+      const message = createFeedbackUserMessage(action === 'adopt' ? 'adopt' : 'dismiss', round, excerpt, language)
+      if (deliver === 'followup') agent.followup(message)
+      else agent.steer(message)
+    } catch (error) {
+      return { ok: false, status: 409, error: error instanceof Error ? error.message : String(error) }
+    }
+
+    const now = Date.now()
+    entry.userAction = userAction
+    entry.userActionAt = now
+    if (action === 'dismiss') {
+      // Dismissing a round is an explicit human decision: it releases the forced
+      // pre-delivery re-check for that blocker and stops pending checks from
+      // being treated as outstanding.
+      if (state.unresolvedBlockerRound === round) state.unresolvedBlockerRound = undefined
+      if (state.adoption !== undefined) {
+        dismissChecksForRound(state.adoption, round, now)
+        state.hydratedAdoption = undefined
+      }
+    }
+    // Either stance may change what the task must (or must not) do, so the
+    // anchored requirements are re-checked at the next review.
+    const staleChanged = markRequirementsStale(state.requirements)
+    try {
+      setTaskReviews(rootId, {
+        ...state.reviewStats,
+        adoption: adoptionSummary(state.adoption),
+        recent: state.reviewRecent,
+      })
+      if (staleChanged) setTaskRequirements(rootId, requirementsSnapshot(state.requirements))
+    } catch {}
+    if (persistHistory) {
+      try {
+        saveSessionHistory(rootId, {
+          usage: state.usage,
+          reviewStats: state.reviewStats,
+          adoption: adoptionSummary(state.adoption),
+          recent: state.reviewRecent,
+          requirements: requirementsSnapshot(state.requirements),
+        })
+      } catch {
+        // Persistence is best effort.
+      }
+    }
+    return {
+      ok: true,
+      status: 200,
+      round,
+      action: userAction,
+      queued: true,
+      reviews: {
+        ...state.reviewStats,
+        adoption: adoptionSummary(state.adoption),
+        recent: state.reviewRecent,
+      },
+    }
+  }
+
   /** FEAT-1: abort the in-flight advisor review because the user clicked cancel. */
   function cancelReview(rootId) {
     if (typeof rootId !== 'string' || rootId.length === 0) return { ok: false, status: 400, error: 'sessionId is required' }
@@ -716,7 +1009,32 @@ function applyAdvisorPreset(ctx, config = {}) {
   }
 
   // Publish the controls for the Host UI half, which owns the buttons.
-  ctx.effect(() => setRuntimeControls({ cancelReview, triggerManualReview, updateRequirements }), 'advisor-mode.controls')
+  ctx.effect(() => setRuntimeControls({
+    cancelReview,
+    triggerManualReview,
+    updateRequirements,
+    askSideChat,
+    getSideChat,
+    clearSideChat,
+    cancelSideChat,
+    decideFeedback,
+    exportReport,
+  }), 'advisor-mode.controls')
+
+  /** Pick the pause notice that matches the cap the task actually reached. */
+  function budgetNoticeText(runtimeText, state) {
+    // The runner records the active signature (`paused|reason`); the hydrated
+    // pause only stores the reason, so both sources are checked.
+    const reason = state.budgetReason ?? (typeof state.budgetSignature === 'string' ? state.budgetSignature.split('|')[1] : undefined)
+    if (reason === 'cost' || reason === 'both') {
+      const costPart = runtimeText.costBudgetNotice(formatCostUsd(state.usage?.costUsd ?? 0), formatCostUsd(maxTaskCostUsd))
+      if (reason === 'cost') {
+        return { body: costPart, summary: runtimeText.costBudgetNoticeSummary }
+      }
+      return { body: `${runtimeText.budgetNotice}\n${costPart}`, summary: runtimeText.costBudgetNoticeSummary }
+    }
+    return { body: runtimeText.budgetNotice, summary: runtimeText.budgetNoticeSummary }
+  }
 
   function effectiveFor(agent) {
     const rootId = rootIdOf(agent)
@@ -742,6 +1060,9 @@ function applyAdvisorPreset(ctx, config = {}) {
         state.lastUnavailable = false
         state.primaryFailures = 0
         state.useFallbackForTurn = false
+        // NEXT-7: a new advisor route starts from the plain base interval.
+        state.cleanPeriodicStreak = 0
+        state.intervalMultiplier = 1
       }
     }
     return {
@@ -749,6 +1070,7 @@ function applyAdvisorPreset(ctx, config = {}) {
       rootId,
       activeSelection,
       ...(fallback === undefined ? {} : { fallback }),
+      ...(maxTaskCostUsd === undefined ? {} : { maxTaskCostUsd }),
     }
   }
 
@@ -861,13 +1183,22 @@ function applyAdvisorPreset(ctx, config = {}) {
     if (agent === undefined) return
     if (message?.role === 'user' && message?.source?.kind === 'user') {
       const rootId = rootIdOf(agent)
+      // NEXT-11: a background periodic check belongs to the previous state of
+      // the conversation; a new user message drops its pending notice.
+      const state = stateOf(rootId)
+      state.pendingPeriodicNotices = []
+      state.turnGeneration = (state.turnGeneration ?? 0) + 1
       interruptActiveCalls(rootId, 'user_message')
       // A new user message starts a new turn: the backup-route stickiness from
       // the previous turn must not carry over, and any plan approval cache is
       // stale once the user has spoken again.
-      const state = stateOf(rootId)
       state.primaryFailures = 0
       state.useFallbackForTurn = false
+      // NEXT-7: a new user message may change direction, so do not keep an
+      // artificially long interval from the earlier work; a tightened interval
+      // stays until a clean review clears it.
+      state.cleanPeriodicStreak = 0
+      if ((state.intervalMultiplier ?? 1) > 1) state.intervalMultiplier = 1
       // NEXT-3: a new user message may add or change requirements, so the
       // anchored list is marked possibly stale until the next review updates it.
       if (markRequirementsStale(state.requirements)) setTaskRequirements(rootId, requirementsSnapshot(state.requirements))
@@ -1006,6 +1337,7 @@ function applyAdvisorPreset(ctx, config = {}) {
       // A failing call repeats the same mistake until something interrupts the
       // loop, so it counts double and feeds the stuck signal.
       state.errorStreak += 1
+      state.errorRevision = (state.errorRevision ?? 0) + 1
       state.stepsSinceEndCheck += 1
       state.stepsSinceReview += isReadLike ? 0.5 : 2
       return result
@@ -1044,6 +1376,75 @@ function applyAdvisorPreset(ctx, config = {}) {
     return result
   }), 'advisor-mode.change-tracker')
 
+  /** Build the notice that delivers background periodic advice at the next step. */
+  function deferredPeriodicNotice(item, agent, step) {
+    const reviewed = item.reviewed
+    const selection = item.selection
+    const reviewedRoute = routeLabel(reviewed.provider ?? selection.provider, reviewed.model ?? selection.model)
+    const fallbackNote = reviewed.usedFallback === true ? ' — backup route' : ''
+    const badge = reviewed.severity === 'blocker' ? '[BLOCKER] ' : ''
+    const truncNote = reviewed.truncated ? '\n\n[Note: advisor output reached token limit and was truncated.]' : ''
+    const header = `${badge}[Advisor periodic review — based on step ${item.step} (started in the background; delivered at step ${step}) (${reviewedRoute}${fallbackNote})]`
+    const note = `Note: this check ran in the background from the state at step ${item.step}; later steps may already have addressed a point — verify before acting on it.`
+    const runtimeText = RUNTIME_TEXT[detectLanguage(agent.session.deriveMessages())]
+    return createNoticeMessage(
+      `${header}\n\n${clip(reviewed.text, adviceMaxChars)}${truncNote}\n\n${note}`,
+      runtimeText.periodicDeferredSummary(item.step, reviewed.model ?? selection.model),
+    )
+  }
+
+  /**
+   * NEXT-11: start a routine periodic review in the background. The main model
+   * keeps working; a major/blocker verdict is queued and delivered as a notice
+   * at the next pre-step, while NO_CONCERNS and minor verdicts stay silent.
+   * Returns undefined when another advisor call is already running.
+   */
+  function startBackgroundPeriodic({ agent, selection, request, step, trigger, state }) {
+    if (state.backgroundPeriodic?.status === 'running' || runner.hasActiveCall(rootIdOf(agent))) return false
+    const runId = (state.backgroundPeriodic?.runId ?? 0) + 1
+    const turnGen = state.turnGeneration ?? 0
+    const backgroundPeriodic = { status: 'running', runId, stepAtStart: step, promise: undefined }
+    state.backgroundPeriodic = backgroundPeriodic
+    state.rootIdForInterval = rootIdOf(agent)
+    // Do NOT forward the pre-step signal: that signal is aborted when the step
+    // or turn ends, which would cancel the very background check we just
+    // started. A new user message, a Dock cancel, a newer blocking review and
+    // the end of the turn each cancel it explicitly instead.
+    const promise = executeReview({
+      agent,
+      selection,
+      systemPrompt: ADVISOR_SYSTEM_PROMPT,
+      requestText: request,
+      kind: 'periodic',
+      step,
+      signal: undefined,
+      background: true,
+      trigger,
+    }).then((reviewed) => {
+      if (state.turnGeneration !== turnGen) return
+      if (reviewed.superseded === true || reviewed.interrupted || reviewed.unavailable) return
+      // NEXT-7: a settled check-in feeds the adaptive interval (clean ones
+      // lengthen it, findings tighten it); only findings are delivered.
+      if (reviewed.noConcerns) recordAdaptiveVerdict(state, 'clean', 'periodic')
+      else if (reviewed.severity === 'minor') recordAdaptiveVerdict(state, 'minor', 'periodic')
+      else if (reviewed.text.length > 0) recordAdaptiveVerdict(state, 'findings', 'periodic')
+      if (state.lastBaseInterval !== undefined) publishInterval(state, state.rootIdForInterval, state.lastBaseInterval)
+      if (reviewed.noConcerns || reviewed.text.length === 0) return
+      if (reviewed.severity === 'minor') return
+      state.pendingPeriodicNotices.push({ step, reviewed, selection, createdAt: Date.now() })
+      while (state.pendingPeriodicNotices.length > 2) state.pendingPeriodicNotices.shift()
+    }).catch(() => {
+      // A detached review never blocks or rejects the main model.
+    }).finally(() => {
+      if (state.backgroundPeriodic === backgroundPeriodic) {
+        backgroundPeriodic.status = 'idle'
+        backgroundPeriodic.promise = undefined
+      }
+    })
+    backgroundPeriodic.promise = promise
+    return true
+  }
+
   ctx.effect(() => ctx.on('agent/pre-step', async (payload, next) => {
     // The mode lives in preferences the UI can change at any time, so every
     // proposed step re-derives this Agent's consultation tool set.
@@ -1057,14 +1458,31 @@ function applyAdvisorPreset(ctx, config = {}) {
 
     try {
       const effective = effectiveFor(agent)
+      const state = stateOf(effective.rootId)
+      const selection = effective.activeSelection
+      const deliver = (messages) => (messages.length === 0 ? decision : { ...decision, messages: [...(decision.messages ?? []), ...messages] })
+
+      // NEXT-11: deliver advice from a background periodic check finished since
+      // the last step. Even if this step would not start a new check (mode
+      // switched, budget paused, interval not reached), a completed verdict
+      // from the current turn is still worth handing to the main model.
+      const deferred = []
+      if (state.pendingPeriodicNotices.length > 0) {
+        const queued = state.pendingPeriodicNotices.splice(0)
+        // Already-paid background advice is delivered even when this review was
+        // the last allowed consultation (quota is checked before STARTING a
+        // new check, never before delivering a finished verdict). Explicitly
+        // disabled/declined advisors drop it, same as a fresh check would not run.
+        if (selection !== undefined && !state.declined) {
+          for (const item of queued) deferred.push(deferredPeriodicNotice(item, agent, payload.step))
+        }
+      }
+
       // `hybrid` keeps the on-demand tool and adds this runtime backstop, so a
       // main model that stopped asking still gets caught.
-      if (effective.intervention === 'on_demand') return decision
-      const selection = effective.activeSelection
-      if (selection === undefined) return decision
-
-      const state = stateOf(effective.rootId)
-      if (state.declined || state.consultations >= maxConsultations) return decision
+      if (effective.intervention === 'on_demand') return deliver(deferred)
+      if (selection === undefined) return deliver(deferred)
+      if (state.declined || state.consultations >= maxConsultations) return deliver(deferred)
       if (state.budgetPaused === true) {
         // FEAT-4: the task token budget is reached; automatic check-ins stop
         // and the model is told once, so it knows to finish with its own
@@ -1072,18 +1490,16 @@ function applyAdvisorPreset(ctx, config = {}) {
         if (state.budgetNoticed !== true) {
           state.budgetNoticed = true
           const runtimeText = RUNTIME_TEXT[detectLanguage(agent.session.deriveMessages())]
-          return {
-            ...decision,
-            messages: [...(decision.messages ?? []), createNoticeMessage(runtimeText.budgetNotice, runtimeText.budgetNoticeSummary)],
-          }
+          const notice = budgetNoticeText(runtimeText, state)
+          deferred.push(createNoticeMessage(notice.body, notice.summary))
         }
-        return decision
+        return deliver(deferred)
       }
       if (state.consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
         // The route is broken this turn; retrying every step burns tokens with
         // no verdict. A new turn resets the streak.
         state.stepsSinceReview = 0
-        return decision
+        return deliver(deferred)
       }
 
       // Step weight is accumulated per tool call in the change tracker (reads
@@ -1093,11 +1509,21 @@ function applyAdvisorPreset(ctx, config = {}) {
       const triggeredRisks = state.riskSignals.pendingTriggers
       const riskTriggered = triggeredRisks.length > 0
       const stuck = failedStreak >= ERROR_STREAK_TRIGGER || riskTriggered
-      if (!stuck && state.stepsSinceReview < effective.reviewEverySteps) return decision
+      // NEXT-7: a manually changed base interval starts the adaptation afresh.
+      if (state.lastBaseInterval !== effective.reviewEverySteps) {
+        state.lastBaseInterval = effective.reviewEverySteps
+        state.cleanPeriodicStreak = 0
+        state.intervalMultiplier = 1
+      }
+      state.rootIdForInterval = effective.rootId
+      // Publish the current adaptive interval so an open panel can show it.
+      publishInterval(state, effective.rootId, effective.reviewEverySteps)
+      const reviewInterval = effectiveReviewInterval(state, effective.reviewEverySteps)
+      if (!stuck && state.stepsSinceReview < reviewInterval) return deliver(deferred)
       // Planning explores before acting: keep the step counter from firing
       // during it, while a real failure streak or a risk signal still gets caught.
       // The plan is reviewed at the pre-delivery check before it is presented.
-      if (!stuck && planModeActive(agent)) return decision
+      if (!stuck && planModeActive(agent)) return deliver(deferred)
 
       // The counters are NOT cleared here: a review that is interrupted or
       // cannot reach the advisor produced no verdict, so the drift it was sent
@@ -1123,6 +1549,16 @@ function applyAdvisorPreset(ctx, config = {}) {
         MIDTASK_CHECK_REQUEST,
       ].join('\n')
 
+      const trigger = stuck ? (failedStreak >= ERROR_STREAK_TRIGGER ? `failure streak: ${failedStreak}` : `risk: ${triggeredRisks.map(item => item.kind).join(', ')}`) : undefined
+
+      // NEXT-11: routine periodic check-ins run in the background by default;
+      // stuck checks (failure streak / risk signals) stay synchronous so a
+      // compounding failure is caught before the next action.
+      if (!stuck && asyncPeriodicReview) {
+        startBackgroundPeriodic({ agent, selection, request, step: payload.step, trigger, state })
+        return deliver(deferred)
+      }
+
       const reviewed = await executeReview({
         agent,
         selection,
@@ -1131,19 +1567,27 @@ function applyAdvisorPreset(ctx, config = {}) {
         kind: stuck ? 'stuck' : 'periodic',
         step: payload.step,
         signal: payload.signal,
-        trigger: stuck ? (failedStreak >= ERROR_STREAK_TRIGGER ? `failure streak: ${failedStreak}` : `risk: ${triggeredRisks.map(item => item.kind).join(', ')}`) : undefined,
+        trigger,
       })
       // A real verdict settles the risk signals; an interrupted or failed review
-      // keeps them so the next step retries within the breaker budget.
+      // keeps them so the next step retries within the failure budget.
       if (!reviewed.interrupted && !reviewed.unavailable) clearRiskSignals(state.riskSignals)
+      // NEXT-7: a stuck review that found something tightens the interval; a
+      // clean one behaves like any other clean check-in.
+      if (!reviewed.interrupted && !reviewed.unavailable) {
+        if (reviewed.noConcerns) recordAdaptiveVerdict(state, 'clean', stuck ? 'stuck' : 'periodic')
+        else if (reviewed.severity === 'minor') recordAdaptiveVerdict(state, 'minor', stuck ? 'stuck' : 'periodic')
+        else if (reviewed.text.length > 0) recordAdaptiveVerdict(state, 'findings', stuck ? 'stuck' : 'periodic')
+        publishInterval(state, effective.rootId, effective.reviewEverySteps)
+      }
 
       if (reviewed.interrupted || reviewed.unavailable || reviewed.noConcerns || reviewed.text.length === 0) {
-        return decision
+        return deliver(deferred)
       }
 
       // NEXT-1: a "minor" verdict is recorded in history and the live status
       // only; it never interrupts the main model.
-      if (reviewed.severity === 'minor') return decision
+      if (reviewed.severity === 'minor') return deliver(deferred)
       const truncNote = reviewed.truncated ? '\n\n[Note: advisor output reached token limit and was truncated.]' : ''
       const reviewedRoute = routeLabel(reviewed.provider ?? selection.provider, reviewed.model ?? selection.model)
       const fallbackNote = reviewed.usedFallback === true ? ' — backup route' : ''
@@ -1152,27 +1596,37 @@ function applyAdvisorPreset(ctx, config = {}) {
       const runtimeText = RUNTIME_TEXT[detectLanguage(agent.session.deriveMessages())]
       const summary = (stuck ? runtimeText.stuckSummary : runtimeText.periodicSummary)(payload.step, reviewed.model ?? selection.model)
       const notice = createNoticeMessage(noticeText, summary)
-      return {
-        ...decision,
-        messages: [...(decision.messages ?? []), notice],
-      }
+      return deliver([...deferred, notice])
     } catch {
       // Never block a main-model step if periodic review throws unexpectedly.
       return decision
     }
   }), 'advisor-mode.periodic-review')
 
+  /** Hand any queued background periodic notices to the live agent directly. */
+  function flushDeferredPeriodic(agent, state) {
+    if (!Array.isArray(state.pendingPeriodicNotices) || state.pendingPeriodicNotices.length === 0) return
+    const queued = state.pendingPeriodicNotices.splice(0)
+    for (const item of queued) {
+      try {
+        agent.steer(deferredPeriodicNotice(item, agent, item.step))
+      } catch {
+        // Steering is best effort; the live banner already carries the advice.
+      }
+    }
+  }
+
   ctx.effect(() => ctx.on('agent/turn-stopping', async ({ agent, turn, signal }) => {
     if (agent === undefined || agent.session?.header?.parentSession !== undefined) return
     rememberAgent(agent)
     const effective = effectiveFor(agent)
     const selection = effective.activeSelection
-    if (selection === undefined) return
     const state = stateOf(effective.rootId)
-    if (state.declined || state.consultations >= maxConsultations) return
 
     if (turn !== undefined && turn !== state.lastEndReviewTurn) {
       state.lastEndReviewTurn = turn
+      // NEXT-11: a background check started before this turn end is stale now.
+      state.turnGeneration = (state.turnGeneration ?? 0) + 1
       state.proactiveEndReviewsInTurn = 0
       // The nudge budget is per turn: a long session must not exhaust it in its
       // first task and then never remind again.
@@ -1186,14 +1640,35 @@ function applyAdvisorPreset(ctx, config = {}) {
       // The task token budget, once reached, is not re-announced every turn.
     }
 
+    // NEXT-11: the turn is ending; a background periodic check has nothing
+    // left to report into. Supersede it quietly (it never spends quota or a
+    // failure), and hand any queued advice to the model below if no blocking
+    // pre-delivery review will cover the same state.
+    interruptBackgroundCalls(effective.rootId, 'superseded')
+
+    if (selection === undefined || state.declined) {
+      // Advisor disabled / user declined: queued advice from earlier in the
+      // turn is dropped, consistent with the pre-step gate.
+      state.pendingPeriodicNotices = []
+      return
+    }
+    if (state.consultations >= maxConsultations) {
+      // Quota exhausted: no new blocking review may start, but advice that
+      // already finished and was paid for is still handed to the model.
+      flushDeferredPeriodic(agent, state)
+      return
+    }
+
     // FEAT-4: once the task token budget is reached, automatic pre-delivery
     // reviews and finish nudges stop, and the pause is announced once for the
     // whole task (not once per turn).
     if (state.budgetPaused === true) {
+      flushDeferredPeriodic(agent, state)
       if (state.budgetNoticed !== true) {
         state.budgetNoticed = true
         const runtimeText = RUNTIME_TEXT[detectLanguage(agent.session.deriveMessages())]
-        agent.steer(createNoticeMessage(runtimeText.budgetNotice, runtimeText.budgetNoticeSummary))
+        const notice = budgetNoticeText(runtimeText, state)
+        agent.steer(createNoticeMessage(notice.body, notice.summary))
       }
       return
     }
@@ -1205,8 +1680,11 @@ function applyAdvisorPreset(ctx, config = {}) {
     // resolution check is forced instead, bounded by the per-turn review budget
     // and the failure circuit breaker. It applies to every intervention mode.
     if (state.unresolvedBlockerRound !== undefined) {
-      if (state.proactiveEndReviewsInTurn >= maxProactiveEndReviews) return
-      if (state.consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) return
+      if (state.proactiveEndReviewsInTurn >= maxProactiveEndReviews) { flushDeferredPeriodic(agent, state); return }
+      if (state.consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) { flushDeferredPeriodic(agent, state); return }
+      // The blocking pre-delivery re-check covers the state a queued periodic
+      // notice would report, so drop the older notice to avoid duplicates.
+      state.pendingPeriodicNotices = []
       try {
         const cwd = agent.session.header.cwd
         const request = [
@@ -1258,9 +1736,14 @@ function applyAdvisorPreset(ctx, config = {}) {
     }
 
     if (effective.intervention !== 'on_demand') {
-      if (!state.dirty && state.stepsSinceEndCheck === 0) return
-      if (state.proactiveEndReviewsInTurn >= maxProactiveEndReviews) return
-      if (state.consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) return
+      if (!state.dirty && state.stepsSinceEndCheck === 0) {
+        flushDeferredPeriodic(agent, state)
+        return
+      }
+      if (state.proactiveEndReviewsInTurn >= maxProactiveEndReviews) { flushDeferredPeriodic(agent, state); return }
+      if (state.consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) { flushDeferredPeriodic(agent, state); return }
+      // A blocking pre-delivery review supersedes any queued periodic notice.
+      state.pendingPeriodicNotices = []
 
       try {
         const cwd = agent.session.header.cwd
@@ -1317,6 +1800,7 @@ function applyAdvisorPreset(ctx, config = {}) {
       return
     }
 
+    flushDeferredPeriodic(agent, state)
     if (!consultOnFinish) return
     if (!state.dirty || state.nudgedDirty || state.lastUnavailable || state.nudges >= maxNudges) return
     if (state.consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) return

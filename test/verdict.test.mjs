@@ -277,7 +277,10 @@ const baseDecision = { kind: 'enter', startsRequestSeries: true, messages: [] }
   h.answer = 'Optional polish: rename the helper.\n<verdict>{"severity":"minor","checks":[{"type":"file","target":"src/upload.ts"}]}</verdict>'
   await h.on('tools/execute')({ agent, name: 'edit' }, async () => ({ isError: false }))
   const step = await h.on('agent/pre-step')({ agent, step: 1, signal: execFor(agent).signal }, async () => baseDecision)
+  await new Promise(resolve => setTimeout(resolve, 60))
   assert.equal(step.messages.length, 0, 'a minor mid-task verdict does not interrupt')
+  const nextStep = await h.on('agent/pre-step')({ agent, step: 2, signal: execFor(agent).signal }, async () => baseDecision)
+  assert.equal(nextStep.messages.length, 0, 'a minor mid-task verdict is never delivered as a notice')
   const live = getLiveStatus('s-verdict-minor')
   assert.equal(live.status, 'advice')
   assert.equal(live.severity, 'minor')

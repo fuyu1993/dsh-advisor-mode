@@ -97,6 +97,8 @@ function makeAgent(h, id, { messages } = {}) {
 
 const execFor = (agent) => ({ agent, callId: 'call-1', signal: new AbortController().signal })
 const baseDecision = { kind: 'enter', startsRequestSeries: true, messages: [] }
+// NEXT-11: routine periodic check-ins run in the background.
+const settleBackground = async () => { await new Promise(resolve => setTimeout(resolve, 60)) }
 
 // ===========================================================================
 // FEAT-5: per-phase reasoning effort
@@ -132,6 +134,7 @@ assert.equal(selectionForKind(baseSel, 'periodic', { final: 'low' }, info).reaso
   await h.on('tools/execute')({ agent, name: 'edit' }, async () => ({ isError: false }))
   h.prepared.length = 0
   await h.on('agent/pre-step')({ agent, step: 1, signal: execFor(agent).signal }, async () => baseDecision)
+  await settleBackground()
   assert.equal(h.prepared.length, 1)
   assert.equal(h.prepared[0].reasoningEffort, 'low', 'periodic review uses the lower phase effort')
   assert.equal(getLiveStatus('s-effort').kind, 'periodic')
@@ -160,6 +163,7 @@ assert.equal(selectionForKind(baseSel, 'periodic', { final: 'low' }, info).reaso
   await h.on('tools/execute')({ agent, name: 'edit' }, async () => ({ isError: false }))
   h.prepared.length = 0
   await h.on('agent/pre-step')({ agent, step: 1, signal: execFor(agent).signal }, async () => baseDecision)
+  await settleBackground()
   assert.equal(h.prepared.length, 1)
   assert.equal(h.prepared[0].reasoningEffort, undefined, 'an unsupported effort degrades to the model default')
   assert.equal(getLiveStatus('s-effort-bad').status, 'no_concerns')
@@ -389,6 +393,7 @@ console.log('advisor-mode v0.8.0 kernel tests passed')
   h.nextText = 'NO_CONCERNS'
   await h.on('tools/execute')({ agent, name: 'edit' }, async () => ({ isError: false }))
   const decision = await h.on('agent/pre-step')({ agent, step: 1, signal: execFor(agent).signal }, async () => baseDecision)
+  await settleBackground()
   assert.equal(h.prepared.length, 1, 'the review still ran')
   assert.equal(decision.messages.length, 0, 'a quiet verdict stays silent')
   assert.equal(getLiveStatus('s-effort-offline').status, 'no_concerns', 'the live status settles instead of staying "running"')
