@@ -440,6 +440,37 @@ export function getRuntimeControls() {
   return globalThis[CONTROLS_KEY]
 }
 
+/**
+ * Per-task anchored requirements, shared between the runtime (which derives
+ * them from advisor replies) and the Host UI (which shows and edits them).
+ * A registry rather than a plain event payload so a late-opening panel can
+ * read the current list directly.
+ */
+const REQUIREMENTS_KEY = Symbol.for('dsh-advisor-mode.task-requirements')
+
+export function setTaskRequirements(sessionId, requirements) {
+  if (typeof sessionId !== 'string' || sessionId.length === 0 || requirements === undefined) return
+  if (globalThis[REQUIREMENTS_KEY] === undefined) globalThis[REQUIREMENTS_KEY] = new Map()
+  const map = globalThis[REQUIREMENTS_KEY]
+  const snapshot = {
+    items: (requirements.items ?? []).map(item => ({ ...item })),
+    stale: requirements.stale === true,
+    version: requirements.version ?? 0,
+    updatedAt: requirements.updatedAt ?? 0,
+  }
+  map.set(sessionId, snapshot)
+  if (map.size > 200) {
+    const oldest = map.keys().next().value
+    if (oldest !== undefined) map.delete(oldest)
+  }
+  publishSessionEvent({ sessionId, requirements: snapshot })
+}
+
+export function getTaskRequirements(sessionId) {
+  if (typeof sessionId !== 'string' || sessionId.length === 0) return undefined
+  return globalThis[REQUIREMENTS_KEY]?.get(sessionId)
+}
+
 /** Task-level token budget state shared with the Host UI (numbers only). */
 export function setTaskBudget(sessionId, budget) {
   if (typeof sessionId !== 'string' || sessionId.length === 0 || budget === undefined) return

@@ -41,7 +41,9 @@ import {
   routeLabel,
   setRuntimeControls,
   setRuntimeDefaults,
+  getTaskRequirements,
   setTaskBudget,
+  setTaskRequirements,
   setTaskReviews,
 } from './state.js'
 import {
@@ -54,6 +56,7 @@ import {
   normalizeReasoningEffortByKind,
   routeIdentity,
   rootIdOfAgent,
+  rootSessionIdOf,
 } from './shared.js'
 import { DEFAULT_DIFF_BUDGET_CHARS, workspaceFingerprint } from './git.js'
 import {
@@ -70,6 +73,7 @@ import { createAdvisorRunner } from './runner.js'
 import { createAdvisorGates, highRiskCategories, normalizeGateConfig } from './gates.js'
 import { adoptionSummary, observeToolCall } from './verdict.js'
 import { clearRiskSignals, createRiskSignalState, formatRiskTriggers, normalizeRiskSignalConfig, observeRiskSignal } from './signals.js'
+import { buildCompactionRequest, createRequirementsState, findCheckpointSummary, findCompactionSummary, formatRequirementsBlock, markRequirementsStale, nextId, replaceUserRequirements, requirementsSnapshot } from './requirements.js'
 import { isSubagentAgent, registerAdvisorTools } from './tools.js'
 
 export { redactSecrets } from './prompts.js'
@@ -246,6 +250,10 @@ function applyAdvisorPreset(ctx, config = {}) {
   // NEXT-4/NEXT-5: verification cards and change-type focus are on by default.
   const autoVerificationCard = config.autoVerificationCard !== false
   const autoFocusByChangeType = config.autoFocusByChangeType !== false
+  // NEXT-3/NEXT-9: anchored requirements and the post-compaction audit are on
+  // by default.
+  const anchorRequirements = config.anchorRequirements !== false
+  const checkAfterCompaction = config.checkAfterCompaction !== false
   // NEXT-8: early risk signals that feed the stuck review channel. Each can be
   // switched off individually; `riskSignals: false` disables all four.
   const riskSignals = normalizeRiskSignalConfig(config.riskSignals, {
@@ -301,6 +309,8 @@ function applyAdvisorPreset(ctx, config = {}) {
     timeoutSeconds,
     ...(maxTaskTokens === undefined ? {} : { maxTaskTokens }),
     ...(repoRules === undefined ? {} : { repoRules: true, repoRulesPath: repoRules.relPath }),
+    ...(anchorRequirements ? { anchorRequirements: true } : {}),
+    ...(structuredVerdict ? { structuredVerdict: true } : {}),
     ...(fallback === undefined ? {} : { fallback }),
     ...(defaultGuidelines !== undefined && defaultGuidelines.length > 0 ? { reviewGuidelines: defaultGuidelines } : {}),
   }
@@ -382,6 +392,10 @@ function applyAdvisorPreset(ctx, config = {}) {
         unresolvedBlockerRound: undefined,
         // NEXT-8: early risk-signal history and pending triggers for the stuck channel.
         riskSignals: createRiskSignalState(),
+        // NEXT-3: anchored user requirements derived by the advisor (user-editable).
+        requirements: createRequirementsState(),
+        // NEXT-9: between compaction/summary and compaction/end, the pending summary.
+        pendingCompactionSummary: undefined,
         // Whether the finish reminder was already sent for the current change:
         // the reminder no longer clears `dirty`, so this keeps it from nagging
         // while still letting a follow-up consultation carry repository evidence.
@@ -445,6 +459,8 @@ function applyAdvisorPreset(ctx, config = {}) {
     structuredVerdict,
     autoVerificationCard,
     autoFocusByChangeType,
+    anchorRequirements,
+    setTaskRequirements,
   })
   const { describeRoute, executeReview, interruptActiveCalls } = runner
 
@@ -557,6 +573,66 @@ function applyAdvisorPreset(ctx, config = {}) {
     return { ok: true, status: 202 }
   }
 
+  /**
+   * NEXT-3: replace the anchored requirement list from the settings panel.
+   * Every submitted item is pinned as user-authored and never overwritten by a
+   * later advisor merge.
+   */
+  function updateRequirements(rootId, items) {
+    if (typeof rootId !== 'string' || rootId.length === 0) return { ok: false, status: 400, error: 'sessionId is required' }
+    const state = stateOf(rootId)
+    const incoming = Array.isArray(items) ? items : []
+    // Every submitted item was invalid: keep the previous list untouched.
+    if (incoming.length > 0 && incoming.every(item => typeof item === 'string' ? item.trim().length === 0 : (typeof item !== 'object' || item === null || typeof item.text !== 'string' || item.text.trim().length === 0))) {
+      return { ok: true, status: 200 }
+    }
+    replaceUserRequirements(state.requirements, incoming)
+    setTaskRequirements(rootId, requirementsSnapshot(state.requirements))
+    return { ok: true, status: 200 }
+  }
+
+  /**
+   * NEXT-9: audit a freshly compacted history against the anchored
+   * requirements. Runs detached and quietly; skipped unless there is a list,
+   * a summary, and an available advisor within budget/quota.
+   */
+  function triggerCompactionAudit(rootId, summary, agent) {
+    if (!checkAfterCompaction || anchorRequirements === false) return
+    if (typeof summary !== 'string' || summary.trim().length === 0) return
+    const state = stateOf(rootId)
+    if (state.requirements.items.length === 0) return
+    const effective = effectiveFor(agent)
+    if (effective.activeSelection === undefined) return
+    if (state.declined || state.budgetPaused === true) return
+    if (state.consultations >= maxConsultations) return
+    if (state.consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) return
+    if (runner.hasActiveCall(rootId)) return
+    const request = buildCompactionRequest(state.requirements, summary)
+    void executeReview({
+      agent,
+      selection: effective.activeSelection,
+      systemPrompt: ADVISOR_SYSTEM_PROMPT,
+      requestText: request,
+      kind: 'compaction',
+      signal: undefined,
+      withEvidence: false,
+      trigger: 'compaction',
+    }).then((reviewed) => {
+      if (reviewed.interrupted || reviewed.unavailable || reviewed.noConcerns || reviewed.text.length === 0) return
+      if (reviewed.severity === 'minor') return
+      try {
+        const runtimeText = RUNTIME_TEXT[detectLanguage(agent.session.deriveMessages())]
+        const heading = reviewed.severity === 'blocker' ? '[BLOCKER — post-compaction check]' : '[Advisor post-compaction check]'
+        agent.steer(createNoticeMessage(
+          `${heading}\n\n${clip(reviewed.text, adviceMaxChars)}\n\nSome user requirements may have been lost in the compaction summary; verify them against the requirements list.`,
+          runtimeText.compactionSummary(reviewed.model ?? effective.activeSelection.model),
+        ))
+      } catch {
+        // Steering is best effort: the history entry already records the result.
+      }
+    }).catch(() => {})
+  }
+
   /** FEAT-1: abort the in-flight advisor review because the user clicked cancel. */
   function cancelReview(rootId) {
     if (typeof rootId !== 'string' || rootId.length === 0) return { ok: false, status: 400, error: 'sessionId is required' }
@@ -565,7 +641,7 @@ function applyAdvisorPreset(ctx, config = {}) {
   }
 
   // Publish the controls for the Host UI half, which owns the buttons.
-  ctx.effect(() => setRuntimeControls({ cancelReview, triggerManualReview }), 'advisor-mode.controls')
+  ctx.effect(() => setRuntimeControls({ cancelReview, triggerManualReview, updateRequirements }), 'advisor-mode.controls')
 
   function effectiveFor(agent) {
     const rootId = rootIdOf(agent)
@@ -672,10 +748,37 @@ function applyAdvisorPreset(ctx, config = {}) {
   // `model/selection` to the browser, so the Host pushes a config event over the
   // stream the selector already listens to instead of waiting for the next poll.
   ctx.effect(() => ctx.on('session/event', (session, event) => {
-    if (event?.type !== 'model/selection') return
     const sessionId = session?.header?.id
     if (typeof sessionId !== 'string' || sessionId.length === 0) return
-    publishSessionEvent({ sessionId, config: true })
+    if (event?.type === 'model/selection') {
+      publishSessionEvent({ sessionId, config: true })
+      return
+    }
+    // NEXT-9: a compaction finished. The summary event is cached until the end
+    // marker, then one detached audit compares it against the anchored
+    // requirements. Subagents and failed compactions are skipped.
+    // A subagent's own history compaction is not the root conversation's: its
+    // requirements list lives with the parent, so the event is ignored entirely.
+    if (session?.header?.parentSession !== undefined) return
+    if (event?.type === 'compaction/summary') {
+      const summary = event.data?.summary ?? event.data?.text ?? event.data?.content
+      if (typeof summary === 'string' && summary.length > 0) {
+        try { stateOf(sessionId).pendingCompactionSummary = summary } catch {}
+      }
+      return
+    }
+    if (event?.type === 'compaction/end') {
+      const failed = event.data?.error !== undefined || event.data?.ok === false || event.data?.status === 'error' || event.data?.status === 'failed' || event.data?.aborted === true
+      const rootId = rootSessionIdOf(ctx, session) ?? sessionId
+      const state = stateOf(rootId)
+      const summary = state.pendingCompactionSummary ?? findCompactionSummary(session) ?? findCheckpointSummary(agentForRoot(rootId)?.session?.deriveMessages?.() ?? [])
+      state.pendingCompactionSummary = undefined
+      if (failed) return
+      const agent = agentForRoot(rootId)
+      if (agent === undefined || isSubagentAgent(agent)) return
+      if (agent.session?.header?.parentSession !== undefined) return
+      triggerCompactionAudit(rootId, summary, agent)
+    }
   }), 'advisor-mode.model-selection')
 
   // Cancel any in-flight advisor call immediately when the user sends a new message.
@@ -690,6 +793,9 @@ function applyAdvisorPreset(ctx, config = {}) {
       const state = stateOf(rootId)
       state.primaryFailures = 0
       state.useFallbackForTurn = false
+      // NEXT-3: a new user message may add or change requirements, so the
+      // anchored list is marked possibly stale until the next review updates it.
+      if (markRequirementsStale(state.requirements)) setTaskRequirements(rootId, requirementsSnapshot(state.requirements))
       // `budgetNoticed` is deliberately NOT reset: the token budget is a task
       // cap, so its pause is announced once for the whole task.
       if (state.preExecGate !== undefined) {

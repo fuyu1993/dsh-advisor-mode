@@ -46,6 +46,13 @@ import {
   formatChangeFocusBlock,
   formatVerificationCard,
 } from './signals.js'
+import {
+  REQUIREMENTS_EXTRACT_REQUEST,
+  formatRequirementsBlock,
+  mergeAdvisorRequirements,
+  parseRequirementsPayload,
+  requirementsSnapshot,
+} from './requirements.js'
 
 /** How long one resolved route's metadata stays reusable. */
 const ROUTE_INFO_TTL_MS = 60_000
@@ -67,6 +74,7 @@ export function createAdvisorRunner(deps) {
     timeoutSeconds, adviceMaxChars, toolResultMaxChars,
     diffBudgetChars, ignoreGlobs, reasoningEffortByKind, maxInputTokensPerCall, maxTaskTokens,
     repoRules, structuredVerdict, autoVerificationCard, autoFocusByChangeType,
+    anchorRequirements, setTaskRequirements,
   } = deps
 
   /** Active in-flight advisor calls per root task, so a new user message can interrupt them. */
@@ -481,9 +489,17 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
       const blockersBlock = kind === 'final' || kind === 'consult' || kind === 'manual'
         ? pendingBlockersText(state)
         : ''
+      // NEXT-3: the anchored requirement list travels with every review, and the
+      // advisor is asked to derive/update it while the list is empty or stale.
+      const wantsRequirements = anchorRequirements !== false && kind !== 'compaction' && kind !== 'risk'
+        && (state.requirements === undefined || state.requirements.items.length === 0 || state.requirements.stale === true)
+      // A compaction audit carries the anchored list (it compares the summary
+      // against it) but never asks for a re-extraction.
+      const requirementsBlock = (anchorRequirements === false ? '' : formatRequirementsBlock(state.requirements))
+        + (wantsRequirements ? `\n\n${REQUIREMENTS_EXTRACT_REQUEST}` : '')
       const focusBlock = formatChangeFocusBlock(changeFocus)
       const verificationBlock = formatVerificationCard(verificationCard)
-      const fullRequest = `${requestText}${guidelinesBlock}${blockersBlock}${focusBlock}${repoRulesBlock}${evidence === undefined ? '' : `\n\n${evidence}`}${verificationBlock}${verdictBlock}`
+      const fullRequest = `${requestText}${guidelinesBlock}${requirementsBlock}${blockersBlock}${focusBlock}${repoRulesBlock}${evidence === undefined ? '' : `\n\n${evidence}`}${verificationBlock}${verdictBlock}`
 
       // The phase-specific effort (FEAT-5) is resolved against the route's own
       // effort list; an unsupported value degrades to the base selection.
@@ -693,6 +709,18 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
         : parseAdvisorReply(result.text, round)
       const verdict = parsed.verdict
       const cleanText = parsed.cleanText.length > 0 || result.text.length === 0 ? parsed.cleanText : result.text
+
+      // NEXT-3: an advisor-derived requirements list is merged into the task's
+      // anchored list (user-pinned items are preserved); the stale flag clears.
+      if (anchorRequirements !== false && kind !== 'compaction' && parsed.requirements !== undefined) {
+        const incoming = parseRequirementsPayload(parsed.requirements)
+        if (incoming !== undefined && incoming.length > 0) {
+          if (state.requirements === undefined) state.requirements = { items: [], stale: false, version: 0, updatedAt: 0 }
+          mergeAdvisorRequirements(state.requirements, incoming)
+          state.requirements.stale = false
+          setTaskRequirements(rootId, requirementsSnapshot(state.requirements))
+        }
+      }
       const noConcerns = kind !== 'consult' && !result.truncated
         && (isNoConcerns(cleanText) || (verdict.parsed && verdict.severity === 'none' && cleanText.length === 0))
 
@@ -780,6 +808,7 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
         durationMs,
         ...(changeFocus.length === 0 ? {} : { changeFocus }),
         ...(verificationCard === undefined || verificationCard.latest.length === 0 ? {} : { verification: verificationCard }),
+        ...(kind === 'compaction' ? { compactionAudit: true } : {}),
         ...routeFields,
       }
     } finally {

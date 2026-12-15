@@ -245,7 +245,7 @@ function enrichModels(llm, providerId, models, timeoutMs, concurrency) {
 }
 
 /** Review kinds that may carry their own reasoning-effort override. */
-export const REVIEW_KINDS = ['consult', 'periodic', 'stuck', 'final', 'plan', 'risk', 'manual']
+export const REVIEW_KINDS = ['consult', 'periodic', 'stuck', 'final', 'plan', 'risk', 'manual', 'compaction']
 
 /**
  * Normalize the per-phase effort map (`reasoningEffortByKind`).

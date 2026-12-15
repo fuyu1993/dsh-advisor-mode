@@ -320,7 +320,7 @@ const baseDecision = { kind: 'enter', startsRequestSeries: true, messages: [] }
   const agent = makeAgent('s-verdict-off')
   h.answer = 'Old style answer.'
   await h.tool('consult_advisor').execute({ question: 'Check' }, execFor(agent))
-  assert.doesNotMatch(h.bodies[0], /<verdict>/)
+  assert.doesNotMatch(h.bodies[0], /Structured verdict \(append as the VERY LAST line/)
 }
 
 console.log('advisor-mode verdict tests passed')
