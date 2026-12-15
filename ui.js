@@ -28,14 +28,12 @@ import {
   usageLine,
   writeAdvisorPreference,
 } from './state.js'
+import { readModelCatalogue, rootSessionIdOf } from './shared.js'
 
 export const name = 'advisor-mode-api'
 export const inject = ['webServer']
 
 const MAX_BODY = 16 * 1024
-const CATALOGUE_TTL_MS = 60_000
-const MODEL_INFO_TIMEOUT_MS = 2000
-const MODEL_INFO_CONCURRENCY = 6
 /** Matches the runtime's own fallback when the preset publishes no timeout. */
 const DEFAULT_TIMEOUT_SECONDS = 300
 
@@ -103,22 +101,6 @@ async function readJson(req) {
   }
 }
 
-/** Walk parentSession links so subagents resolve to the same root session state. */
-function rootSessionIdOf(ctx, session) {
-  if (session === undefined) return undefined
-  let header = session.header
-  if (header === undefined) return undefined
-  const seen = new Set([header.id])
-  const sessions = ctx.get('sessions')
-  while (header.parentSession !== undefined && !seen.has(header.parentSession)) {
-    const parent = sessions?.get(header.parentSession)
-    if (parent === undefined) return header.parentSession
-    seen.add(parent.header.id)
-    header = parent.header
-  }
-  return header.id
-}
-
 /**
  * Inspect session events to determine the active preset and whether the
  * conversation has actually started (non-blank).
@@ -175,108 +157,21 @@ export function apply(ctx) {
   const webServer = ctx.get('webServer')
   if (webServer === undefined) return
 
-  /** Cached provider + model directory with reasoning efforts & context metadata. */
-  let catalogue
-  let catalogueAt = 0
-  /** One in-flight rebuild at a time: an expiring cache must not fan out. */
-  let cataloguePromise
-
   /**
-   * Resolve model metadata under a hard timeout.
-   *
-   * The abort *and* the timer are always cleared: leaving either behind on
-   * hundreds of models would keep the event loop busy for no result.
+   * The provider + model directory, enriched with reasoning efforts & context
+   * metadata. Shared with the preset runtime through the one 60s catalogue
+   * cache in shared.js, so both halves read the same list and neither pays for
+   * its own resolveModelInfo sweep.
    */
-  async function resolveModelInfoWithin(llm, providerId, modelId) {
-    const controller = new AbortController()
-    let timer
-    try {
-      return await Promise.race([
-        llm.resolveModelInfo(providerId, modelId, controller.signal),
-        new Promise((resolve) => {
-          timer = setTimeout(() => {
-            controller.abort()
-            resolve(undefined)
-          }, MODEL_INFO_TIMEOUT_MS)
-          timer.unref?.()
-        }),
-      ])
-    } catch {
-      return undefined
-    } finally {
-      clearTimeout(timer)
-    }
-  }
-
-  /** Resolve model metadata with bounded concurrency and timeout so large providers stay fast. */
-  async function enrichModels(llm, providerId, models) {
-    const out = new Array(models.length)
-    let cursor = 0
-    async function worker() {
-      while (cursor < models.length) {
-        const index = cursor
-        cursor += 1
-        const model = models[index]
-        // Keep the model listed even if detailed metadata resolution fails.
-        const info = await resolveModelInfoWithin(llm, providerId, model.id)
-        const efforts = (info?.reasoning?.efforts ?? []).map(effort => effort.id)
-        const defaultEffort = info?.reasoning?.defaultEffort
-        const contextWindow = info?.context?.contextWindow
-        const modalities = info?.inputModalities ?? model.inputModalities
-        const supportsImages = Array.isArray(modalities) && modalities.includes('image')
-        out[index] = {
-          model: model.id,
-          name: model.name ?? model.id,
-          ...(model.description === undefined ? {} : { description: model.description }),
-          ...(efforts.length === 0 ? {} : { efforts }),
-          ...(defaultEffort === undefined ? {} : { defaultEffort }),
-          ...(contextWindow === undefined ? {} : { contextWindow }),
-          ...(supportsImages ? { supportsImages: true } : {}),
-        }
-      }
-    }
-    const workers = Array.from({ length: Math.min(MODEL_INFO_CONCURRENCY, models.length) }, () => worker())
-    await Promise.all(workers)
-    return out
-  }
-
-  async function buildCatalogue() {
-    const providers = []
-    const llm = ctx.get('llm')
-    if (llm !== undefined) {
-      for (const provider of llm.listProviders()) {
-        try {
-          const models = await llm.listModels(provider.id)
-          const enriched = await enrichModels(llm, provider.id, models)
-          providers.push({
-            provider: provider.id,
-            name: provider.name ?? provider.id,
-            models: enriched,
-          })
-        } catch (error) {
-          providers.push({
-            provider: provider.id,
-            name: provider.name ?? provider.id,
-            models: [],
-            error: error instanceof Error ? error.message : String(error),
-          })
-        }
-      }
-    }
-    catalogue = providers
-    catalogueAt = Date.now()
-    return providers
-  }
-
   async function readCatalogue(forceRefresh = false) {
-    if (!forceRefresh && catalogue !== undefined && Date.now() - catalogueAt < CATALOGUE_TTL_MS) {
-      return catalogue
+    const llm = ctx.get('llm')
+    if (llm === undefined) return []
+    try {
+      const { providers } = await readModelCatalogue(llm, { forceRefresh })
+      return providers
+    } catch {
+      return []
     }
-    if (cataloguePromise !== undefined) return cataloguePromise
-    cataloguePromise = buildCatalogue().finally(() => {
-      cataloguePromise = undefined
-    })
-    return cataloguePromise
   }
 
   ctx.effect(() => webServer.register({
