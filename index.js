@@ -64,7 +64,8 @@ import {
   detectLanguage,
 } from './prompts.js'
 import { createAdvisorRunner } from './runner.js'
-import { registerAdvisorTools } from './tools.js'
+import { createAdvisorGates, highRiskCategories, normalizeGateConfig } from './gates.js'
+import { isSubagentAgent, registerAdvisorTools } from './tools.js'
 
 export { redactSecrets } from './prompts.js'
 export { consultationOffered } from './tools.js'
@@ -74,6 +75,35 @@ export const name = 'advisor-mode'
 // so the Host UI row (`hostUi: true`) waits for `webServer` without requiring `tools`,
 // and the preset row waits for `tools`.
 export const inject = []
+
+/** Read one string argument out of an already-parsed tool execution. */
+function stringArgument(execution, names) {
+  const args = execution?.arguments
+  if (args === undefined || args === null) return undefined
+  if (typeof args === 'string') {
+    try {
+      return stringArgument({ arguments: JSON.parse(args) }, names)
+    } catch {
+      return undefined
+    }
+  }
+  if (typeof args !== 'object') return undefined
+  for (const name of names) {
+    const value = args[name]
+    if (typeof value === 'string' && value.trim().length > 0) return value
+  }
+  return undefined
+}
+
+/** The markdown plan an `exit_plan_mode` call is about to present. */
+function planArgument(execution) {
+  return stringArgument(execution, ['plan'])
+}
+
+/** The command text of a shell tool call. */
+function shellCommandArgument(execution) {
+  return stringArgument(execution, ['command', 'cmd', 'input'])
+}
 
 /** Tools that always write files: a successful call dirties the workspace. */
 const FILE_MUTATING_TOOLS = new Set([
@@ -212,6 +242,15 @@ function applyAdvisorPreset(ctx, config = {}) {
   // FEAT-6: custom ignore globs, applied to the diff chunks and to the
   // untracked excerpts before the budget is spent (lockfiles keep their own
   // built-in deprioritisation; credential files keep their masking).
+  // FEAT-2: pre-execute gates. The plan gate is on by default (the plan is
+  // reviewed before the user is asked to approve it); the high-risk command gate
+  // is opt-in because it spends an advisor call mid-task.
+  const gateConfig = normalizeGateConfig({
+    reviewPlanBeforeExit: config.reviewPlanBeforeExit,
+    reviewHighRiskCommands: config.reviewHighRiskCommands,
+    highRiskCommandPatterns: config.highRiskCommandPatterns,
+    maxPreExecuteDenies: config.maxPreExecuteDenies,
+  })
   const ignoreGlobs = Array.isArray(config.ignoreGlobs)
     ? config.ignoreGlobs
       .filter(glob => typeof glob === 'string' && glob.trim().length > 0)
@@ -363,6 +402,14 @@ function applyAdvisorPreset(ctx, config = {}) {
   })
   const { offerConsultation } = tools
 
+  const gates = createAdvisorGates({
+    ctx,
+    stateOf,
+    effectiveFor,
+    executeReview,
+    gateConfig,
+  })
+
   function effectiveFor(agent) {
     const rootId = rootIdOf(agent)
     const store = freshStore()
@@ -494,6 +541,48 @@ function applyAdvisorPreset(ctx, config = {}) {
     }
   }), 'advisor-mode.user-interrupt')
 
+  // FEAT-2: review a plan before it is submitted to the user, and (opt-in)
+  // pre-check a high-risk shell command. Both fail open: a missing, failing or
+  // interrupted advisor never blocks the call, and an upstream deny/ask decision
+  // is preserved untouched.
+  ctx.effect(() => ctx.on('tools/pre-execute', async (execution, next) => {
+    const upstream = typeof next === 'function' ? await next() : { kind: 'allow' }
+    const decision = upstream ?? { kind: 'allow' }
+    if (decision.kind === 'deny' || decision.kind === 'cancel') return decision
+    const agent = execution?.agent
+    if (agent === undefined) return decision
+    // A subagent shares the root task's advisor budget but not its gates
+    // (FIX-4): a review driven from a child would settle the parent's counters
+    // and live status on the child's history.
+    if (isSubagentAgent(agent)) return decision
+    if (execution.signal?.aborted) return { kind: 'cancel' }
+
+    const wantsPlan = gateConfig.reviewPlanBeforeExit && execution.name === 'exit_plan_mode'
+    const wantsRisk = gateConfig.reviewHighRiskCommands && SHELL_TOOLS.has(execution.name)
+    if (!wantsPlan && !wantsRisk) return decision
+
+    try {
+      if (wantsPlan) {
+        const plan = planArgument(execution)
+        if (plan === undefined) return decision
+        const verdict = await gates.reviewPlan(agent, plan, execution.signal)
+        if (verdict.ok) return decision
+        return { kind: 'deny', reason: verdict.reason }
+      }
+      const command = shellCommandArgument(execution)
+      if (command === undefined) return decision
+      // Only commands that actually look hazardous spend a review.
+      const categories = highRiskCategories(command, gateConfig.highRiskCommandPatterns)
+      if (categories.length === 0) return decision
+      const verdict = await gates.reviewRisk(agent, command, execution.signal)
+      if (verdict.ok) return decision
+      return { kind: 'deny', reason: verdict.reason }
+    } catch {
+      // Never block a tool call on an unexpected gate failure.
+      return decision
+    }
+  }), 'advisor-mode.pre-execute')
+
   ctx.effect(() => ctx.on('tools/execute', async (execution, next) => {
     const agent = execution.agent
     if (agent === undefined) {
@@ -504,6 +593,17 @@ function applyAdvisorPreset(ctx, config = {}) {
     // review again, so they are settled before any bookkeeping happens.
     if (ADVISOR_TOOLS.has(execution.name)) {
       return await next()
+    }
+    // A completed plan review (`exit_plan_mode` ran, whatever the user
+    // answered) ends that gate round: the next plan is reviewed on its own
+    // merits instead of inheriting the previous deny count.
+    if (execution.name === 'exit_plan_mode') {
+      const planState = stateOf(rootIdOf(agent))
+      if (planState.preExecGate !== undefined) {
+        planState.preExecGate.planHash = undefined
+        planState.preExecGate.planDenies = 0
+        planState.preExecGate.planApprovedHash = undefined
+      }
     }
     const rootId = rootIdOf(agent)
     const state = stateOf(rootId)

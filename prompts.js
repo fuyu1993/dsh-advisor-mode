@@ -125,6 +125,20 @@ export const FINAL_CHECK_REQUEST = `Additional rules for this pre-delivery check
 - If EVERY user requirement is already satisfied and verified with concrete evidence in the conversation, and no meaningful risk or unaddressed earlier advice remains, reply with ONLY the exact token NO_CONCERNS and nothing else.
 - Otherwise, state the concrete gaps and the exact checks that would settle them.`
 
+/** Appended to a plan review requested before `exit_plan_mode` is submitted. */
+export const PLAN_CHECK_REQUEST = `Additional rules for this plan review:
+- The plan below is about to be shown to the user for approval. Judge the PLAN, not delivered work: it is expected to describe changes that have not been made yet.
+- Check whether the plan satisfies every user requirement, whether its technical approach would actually work against the code described in the conversation, and whether it misses an obvious risk (unhandled edge case, backward-compatibility break, security boundary, missing test).
+- Name the concrete gap and the exact file, command or check that settles it. Do not rewrite the plan.
+- Reply with ONLY the exact token NO_CONCERNS when the plan is sound and may be approved as it stands.`
+
+/** Appended to the opt-in pre-check of one high-risk shell command. */
+export const RISK_CHECK_REQUEST = `Additional rules for this command pre-check:
+- The main model is about to run the command below. Judge whether running it right now is safe and reversible in this repository's current state.
+- Speak up only for a real hazard: destructive or irreversible data loss, a release or deploy that cannot be undone, a credential or production target touched by accident, a migration that breaks the current schema, or a command that clearly contradicts what the user asked for.
+- Do not object merely because the command is unusual, slow, or expensive. If it is a normal, reversible step for this task, stay quiet.
+- Reply with ONLY the exact token NO_CONCERNS when the command may run as it stands.`
+
 /** Runtime-facing copy, chosen from the language of the latest user message. */
 export const RUNTIME_TEXT = {
   zh: {
@@ -133,6 +147,10 @@ export const RUNTIME_TEXT = {
     nudgeSummary: '提醒：工作区已修改，交付前请调用 consult_advisor 复核',
     budgetNotice: '本任务的顾问 Token 预算已用完，自动审阅已暂停。请基于已完成的验证自行判断并交付；如仍需审阅，请用户在顾问面板中手动发起「立即审阅」。',
     budgetNoticeSummary: '顾问 Token 预算已用完，自动审阅已暂停',
+    planSummary: model => `顾问方案把关 · ${model}`,
+    riskSummary: model => `顾问风险前检 · ${model}`,
+    manualSummary: model => `顾问手动审阅 · ${model}`,
+    stuckSummary: (step, model) => `顾问异常巡检 (第${step}步) · ${model}`,
     pickerHeader: '顾问模型',
     pickerQuestion: '选择负责审阅这个任务的顾问模型？',
     pickerDetail: '顾问会读取完整对话并返回建议，不能执行命令或修改文件。这个选择会用于当前任务，并记住作为以后的默认值；想选的模型不在列表里时，直接输入它的准确 id。',
@@ -143,6 +161,10 @@ export const RUNTIME_TEXT = {
     nudgeSummary: 'Reminder: the workspace changed and the advisor has not reviewed it. Call consult_advisor before delivering.',
     budgetNotice: 'The advisor token budget for this task is used up, so automatic reviews are paused. Finish with your own judgement based on the checks already run; the user can still trigger a manual review from the advisor panel.',
     budgetNoticeSummary: 'Advisor token budget reached; automatic reviews paused',
+    planSummary: model => `Advisor plan review · ${model}`,
+    riskSummary: model => `Advisor risk pre-check · ${model}`,
+    manualSummary: model => `Advisor manual review · ${model}`,
+    stuckSummary: (step, model) => `Advisor stuck check (step ${step}) · ${model}`,
     pickerHeader: 'Advisor model',
     pickerQuestion: 'Choose the advisor model that reviews this task.',
     pickerDetail: 'The advisor reads the full conversation and returns advice; it cannot run commands or edit files. The choice applies to this task and is remembered as the next default; type an exact id if the model you want is not listed.',
