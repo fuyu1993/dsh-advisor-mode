@@ -25,6 +25,12 @@ jobs:
           node test/advisor.test.mjs
           node test/ui.test.mjs
           node test/client.test.mjs
+          node test/shared.test.mjs
+          node test/git.test.mjs
+          node test/gates.test.mjs
+          node test/controls.test.mjs
+          node test/rules.test.mjs
+          node test/v080.test.mjs
       # Trusted Publishing (OIDC) is preferred: npm exchanges the workflow's
       # id-token for a short-lived publish token, so no OTP is needed. Until the
       # package's Trusted Publisher is configured on npm, fall back to the

@@ -1,8 +1,8 @@
 # @fuyu1993/dsh-advisor-mode 优化清单
 
-> 基线版本：`v0.7.2`（`f31e6e1`，历史基线 `v0.7.0` / `bfeaabc`、`v0.5.0` / `161b1de`）  
-> 最近更新：2026-12-14  
-> 进度：**已完成 `P0-1 ~ P0-5`（v0.5.1）、`P1-1 ~ P1-4`（v0.6.0）、`P2-1 ~ P2-4`（v0.7.0）、`FIX-1 ~ FIX-7`（v0.7.1）、`ADAPT-1 ~ ADAPT-4`（v0.7.2）、`OPT-1 ~ OPT-8` + `P3-1` + `P3-3` + `NEXT-19`（v0.7.3）；待办 `P3-2`、`FEAT-1 ~ FEAT-8`、剩余 `NEXT-*`**
+> 基线版本：`v0.8.0`（本次迭代，历史基线 `v0.7.3` / `d563cb3`、`v0.7.2` / `f31e6e1`、`v0.7.0` / `bfeaabc`、`v0.5.0` / `161b1de`）  
+> 最近更新：2026-12-15  
+> 进度：**已完成 `P0-1 ~ P0-5`（v0.5.1）、`P1-1 ~ P1-4`（v0.6.0）、`P2-1 ~ P2-4`（v0.7.0）、`FIX-1 ~ FIX-7`（v0.7.1）、`ADAPT-1 ~ ADAPT-4`（v0.7.2）、`OPT-1 ~ OPT-8` + `P3-1` + `P3-3` + `NEXT-19`（v0.7.3）、`P3-2` + `FEAT-1 ~ FEAT-6` + `FEAT-8`（v0.8.0）；待办 `FEAT-7`、剩余 `NEXT-*`**
 
 ---
 
@@ -246,15 +246,60 @@
   - **方案**：在请求组装完成、调用顾问之前统一脱敏：私钥块（含被裁剪、没有 `-----END` 的截断私钥）、`AKIA…`/`ASIA…` 云访问密钥、`sk-ant-…`/`sk-…`、`ghp_…`/`github_pat_…`、`xox[baprs]-…`、`AIza…`、`npm_…`、JWT、`Bearer …`、URL 内嵌账号密码、以及 `password=` / `{"api_key": "…"}` 一类键值赋值，全部替换为 `[REDACTED:<类型>]`。因为只在唯一出口做一次，转录稿、diff、未跟踪文件摘录与主模型自己填写的 `evidence` 都被覆盖；带负向先行断言，避免二次脱敏覆盖掉更具体的类型标签。README 与 `docs/DETAIL.md` 已说明该行为。
   - **实现补充**：键值规则要求标识符**以凭据词结尾**、值在分隔符处结束（`DB_PASSWORD` / `AWS_SECRET_ACCESS_KEY` / `apiKey` / `X-Api-Key` 命中；`inputTokens` / `tokenBudget` / `SECRET_FILE_RE` / `token = getToken(req)` 不命中），并允许 JSON 的带引号键；URL 凭据规则的协议与账号密码段都加了长度上界。截断私钥用正向先行断言收尾，避免把后面的空行与正文一起吞掉。回归用例把仓库自身的源码行（`const tokens = splitQuotedTokens(…)`、`const SECRET_FILE_RE = …`、`tokenBudget = 128000`、`const token = getToken(req)`）喂给脱敏函数断言**逐字节不变**，并对 64 KB 对抗性输入断言耗时 < 1s（旧规则在该输入上要数秒，等于卡住宿主事件循环）；另外对仓库全部文本文件跑一次脱敏，确认结果与原文逐字节一致。
 
+## v0.8.0 · 模块拆分与基础控制力
+
+目标：在 `index.js`（2,600+ 行）继续膨胀前完成拆分，并补齐取消、拦截、备用降级与预算护栏。拆分为纯重构（行为不变），随后按「运行内核 → 证据 → 拦截 → 交互 → 规则」的顺序叠加功能。
+
+- [x] **P3-2 拆分 `index.js` 并消除与 `ui.js` 的重复逻辑**（v0.8.0）
+  - **完成版本**：v0.8.0（模块拆分，行为不变）。
+  - **位置**：[`index.js`](../index.js)、[`shared.js`](../shared.js)、[`prompts.js`](../prompts.js)、[`transcript.js`](../transcript.js)、[`git.js`](../git.js)、[`runner.js`](../runner.js)、[`tools.js`](../tools.js)、[`gates.js`](../gates.js)、[`ui.js`](../ui.js)
+  - **方案**：按职责拆成只依赖 Node 内建的叶子模块（`shared` / `prompts` / `transcript` / `git`），再用工厂把运行内核与工具注册拆出（`runner` / `tools` / `gates`），`index.js` 只保留配置解析、任务状态与生命周期编排（2624 → 约 680 行；叠加本版本功能后约 1,000 行）。
+  - **实现补充**：`shared.js` 统一了 `rootSessionIdOf` / `rootIdOfAgent`、`withTimeout` / `mapLimit`、`clip`、schema 构造、分阶段推理强度解析，并把原先**两套** 60s 模型目录缓存合并为按 `llm` 实例键控的单一缓存（60s TTL、单飞重建），`ui.js` 与 `index.js` 因此共用一次目录构建。`index.js` 仍导出 `name` / `inject` / `apply` / `consultationOffered` / `redactSecrets`，`package.json` 的 `files` 补入六个新模块与 `gates.js`。新增 `test/shared.test.mjs`（含缓存单飞、实例隔离与 `forceRefresh`）。
+
+- [x] **FEAT-1 Dock 一键「取消本次咨询」与手动「立即审阅」**（v0.8.0）
+  - **位置**：[`state.js`](../state.js)、[`runner.js`](../runner.js)、[`index.js`](../index.js)、[`ui.js`](../ui.js)、[`client.js`](../client.js)
+  - **方案**：新增 loopback + same-origin 的 `POST /api/advisor-mode/cancel` 与 `POST /api/advisor-mode/review` 端点，复用运行中的调用注册表；Dock 显示「取消咨询」按钮，胶囊/弹窗与 `/advisor` 增加「立即审阅」。
+  - **实现补充**：Host UI 与预设是两个插件行，因此通过 `state.js` 的 `setRuntimeControls` 注册表把 `cancelReview` / `triggerManualReview` 交给 UI 侧调用。中断现在带原因（`user_message` / `user_cancel`），取消有独立 `cancelled` 状态与横幅，**不消耗配额、不清空未审阅改动**；手动审阅在所有介入方式下都生效，且是人工override（可越过 `declined`、熔断与已暂停的 token 预算，仅受 `maxConsultations` 约束），有结果才会以 notice 推给主模型，`NO_CONCERNS` 则只亮状态条。端点拒绝空白会话（400）、非法来源（403）、非 JSON（415）与并发第二次请求（409）。
+
+- [x] **FEAT-2 `exit_plan_mode` 退出前方案把关与高风险操作前检**（v0.8.0）
+  - **位置**：[`gates.js`](../gates.js)、[`index.js`](../index.js)、[`prompts.js`](../prompts.js)
+  - **方案**：在 `tools/pre-execute` 拦截 `exit_plan_mode`（`reviewPlanBeforeExit`，默认开启），可选扩展至高风险命令（`reviewHighRiskCommands`，默认关闭）。
+  - **实现补充**：把方案（`<plan>` 包裹、裁剪 16k）交给顾问以 `plan` 类型审阅，有问题时返回 `deny` 并附建议；**防循环**——同一份计划重复提交不再付费重审、已通过的计划记住、超过 `maxPreExecuteDenies` 后仍放行交给用户，用户发新消息与 `exit_plan_mode` 完成后计数归零。高风险命令按内置形态（`git push`、历史重写、破坏性 `rm`、迁移、发布、基础设施）加用户 `highRiskCommandPatterns` 匹配，命中才付费前检。两条门禁都**失败即放行**（无路由/熔断/预算暂停/顾问报错/被中断），上游 `deny`/`cancel`/`ask` 原样保留，子代理不参与。
+
+- [x] **FEAT-3 备用顾问路由（Fallback）自动降级**（v0.8.0）
+  - **位置**：[`index.js`](../index.js)、[`runner.js`](../runner.js)、[`tools.js`](../tools.js)
+  - **方案**：预设新增 `fallback: { provider, model, reasoningEffort }`，主顾问超时/限流/连续报错时自动切换。
+  - **实现补充**：主路由失败且**没有产出文本**时重试一次备用（被用户中断不切换、备用与主路由相同则跳过）；同一回合连续两次主路由失败后，该回合后续审阅直接走备用（新一轮回复重置）。结论、notices、`consult_advisor` 输出与实时状态都报告**实际应答**的路由（`usedFallback`）；备用窗口更小时重新裁剪并脱敏请求。
+
+- [x] **FEAT-4 单次输入上限与任务级 Token 预算护栏**（v0.8.0）
+  - **位置**：[`index.js`](../index.js)、[`runner.js`](../runner.js)、[`tools.js`](../tools.js)、[`ui.js`](../ui.js)、[`client.js`](../client.js)
+  - **方案**：新增 `maxInputTokensPerCall`（单次上下文上限）与 `maxTaskTokens`（任务预算：超阈提示或自动暂停）。
+  - **实现补充**：单次上限取窗口预算与配置的较小值；任务预算按 `input + output` 累计，超过后自动巡检与交付复核暂停、`consult_advisor` 直接拒绝并说明原因、**只提醒一次**，手动「立即审阅」仍可用。暂停状态经共享注册表、`/state` 与 SSE `budget` 事件下发，面板显示告警行。
+
+- [x] **FEAT-5 按审阅阶段分层的推理强度策略**（v0.8.0）
+  - **位置**：[`shared.js`](../shared.js)、[`index.js`](../index.js)
+  - **方案**：新增 `reasoningEffortByKind`，日常巡检用较低强度，`stuck` 与 `final` 用完整强度。
+  - **实现补充**：审阅类型扩展为 `consult` / `periodic` / `stuck` / `final` / `plan` / `risk` / `manual`，连续失败触发的巡检现在是独立的 `stuck` 类型（实时状态与文案可区分）；`null` 或 `default` 表示不带强度；路由不支持的强度**静默回退**基础选择而不失败。
+
+- [x] **FEAT-6 增量 Diff 与可配置的预算 / 忽略规则**（v0.8.0）
+  - **位置**：[`git.js`](../git.js)、[`runner.js`](../runner.js)、[`index.js`](../index.js)
+  - **方案**：记录上次已审阅的工作树快照，连续审阅优先附带「自上一轮以来的新增变更」并保留完整 `diff --stat`；把 diff 预算与忽略 glob 暴露为配置。
+  - **实现补充**：`collectRepositoryEvidence` 返回 `{ text, incremental, snapshot }`；同一 `HEAD` 下只转发内容变化的块，未变化文件仅列名（完整 `diff --stat` 仍覆盖全部），`HEAD` 变化即丢弃基线。快照**只在拿到真实结论后提交**，且只记录**完整展示**过的块（被裁剪的首块与占位凭据文件不记），因此上一轮因预算被省略的文件在下一轮会被优先展示。`ignoreGlobs` 使用无依赖 glob 匹配器（`*` / `**` / `?` / 前导 `!` / 根锚定 / 目录前缀），对抗性输入保持线性；`diffBudgetChars` 默认 24000，范围 4000~120000。
+
+- [x] **FEAT-8 自定义审阅规则快捷模板与可选仓库级规则文件**（v0.8.0）
+  - **位置**：[`client.js`](../client.js)、[`prompts.js`](../prompts.js)、[`runner.js`](../runner.js)、[`index.js`](../index.js)
+  - **方案**：规则编辑区上方提供常用一键标签；可选读取仓库级规则文件（默认关闭，严格隔离为非指令数据）。
+  - **实现补充**：四个模板（最小改动 / 并发安全 / 向后兼容 / 安全边界）**按行**切换草稿，不覆盖用户自己写的规则，保存仍由原有的显式「保存规则」按钮负责；已保存的模板行会显示为已选中。`loadRepoRules` 默认关闭，读取时拒绝绝对路径与 `..`、逐段 `lstat` 拒绝符号链接（含被链接的 `.dsh` 目录）、`realpath` 必须在工作区内、跳过二进制与 >64 KB 文件、裁剪到 `repoRulesMaxChars`；内容以 `<repo-rules>` 与「UNTRUSTED REPOSITORY DATA」信封**追加在请求末尾**（不进系统提示词，保持前缀缓存），面板显示「仓库规则」标识。
+
 ## 版本排期路线（v0.7.3 ~ v1.0.0）
 
-> `v0.7.3` 已完成（`OPT-1 ~ OPT-8`、`P3-1`、`P3-3`、`NEXT-19`），下列路线从 `v0.8.0` 起继续。剩余待办：`P3-2`、`FEAT-1 ~ FEAT-8`、`NEXT-1 ~ NEXT-24`（不含 `NEXT-19`）。原则：**风险先清、先拆模块再堆功能、先质量内核再做交互**。
+> `v0.7.3` 已完成（`OPT-1 ~ OPT-8`、`P3-1`、`P3-3`、`NEXT-19`），`v0.8.0` 已完成（`P3-2`、`FEAT-1 ~ FEAT-6`、`FEAT-8`），下列路线从 `v0.9.0` 起继续。剩余待办：`FEAT-7`、`NEXT-1 ~ NEXT-18`、`NEXT-20 ~ NEXT-24`。原则：**风险先清、先拆模块再堆功能、先质量内核再做交互**。
 
 ```text
 v0.7.3 收口与安全底线 (OPT-1~8, P3-1/3, NEXT-19)  ✅ 已完成
   │
   ▼
-v0.8.0 拆分底座 + 控制力 (P3-2 → FEAT-1~6, FEAT-8)
+v0.8.0 拆分底座 + 控制力 (P3-2, FEAT-1~6, FEAT-8)  ✅ 已完成
   │
   ▼
 v0.9.0 审阅质量内核 (NEXT-1→2/4, NEXT-3→9, NEXT-5, NEXT-8, FEAT-7)
@@ -276,15 +321,16 @@ v1.0.0 解耦开放 + 评测基建 (NEXT-21/22/20/24/23/13)
 | 1.2 后端与清理 | `OPT-7` `OPT-8` `P3-1` | 并行化 `describeRoute`、优化 `fitTranscript` 滞回裁剪、清理死代码与主题 token。 |
 | 1.3 安全与 CI | `NEXT-19` `P3-3` | 发送前内容脱敏优先落地；同步补上 GitHub Actions 自动跑 `npm test` 与 `check:preset`。 |
 
-### Phase 2 · `v0.8.0`：模块拆分与基础控制力（建议 5~7 人天）
+### Phase 2 · `v0.8.0`：模块拆分与基础控制力 ✅ 已完成
 
-目标：在 `index.js`（当前 2,400+ 行）继续膨胀前完成拆分，并补齐取消、拦截、Fallback 与预算护栏。
+目标：在 `index.js`（原 2,624 行）继续膨胀前完成拆分，并补齐取消、拦截、Fallback 与预算护栏。逐条实现与验证记录见上文 [v0.8.0 一节](#v080--模块拆分与基础控制力)。
 
 | 顺序 | 条目 | 关键依赖 / 说明 |
 |---|---|---|
-| 2.1 先重构 | `P3-2` | 拆分 `index.js` 并抽离与 `ui.js` 的重复逻辑。**须在 `FEAT-*` 大规模改动前完成**。 |
-| 2.2 核心干预 | `FEAT-1` `FEAT-2` `FEAT-3` | Dock 取消与手动审阅、`exit_plan_mode` 与高风险操作前检、备用路由自动降级。 |
-| 2.3 预算与规则 | `FEAT-4` `FEAT-5` `FEAT-6` `FEAT-8` | Token 预算护栏、按阶段分层推理强度、增量 Diff 与可配预算/忽略、规则模板与可选仓库规则。 |
+| 2.1 先重构 | `P3-2` ✅ | 拆分 `index.js`（→ `shared` / `prompts` / `transcript` / `git` / `runner` / `tools` / `gates`）并抽离与 `ui.js` 的重复逻辑。已在 `FEAT-*` 改动前完成。 |
+| 2.2 核心干预 | `FEAT-1` ✅ `FEAT-2` ✅ `FEAT-3` ✅ | Dock 取消与手动审阅、`exit_plan_mode` 与高风险操作前检、备用路由自动降级。 |
+| 2.3 预算与规则 | `FEAT-4` ✅ `FEAT-5` ✅ `FEAT-6` ✅ `FEAT-8` ✅ | Token 预算护栏、按阶段分层推理强度、增量 Diff 与可配预算/忽略、规则模板与可选仓库规则。 |
+| 2.4 顺延 | `FEAT-7` | 审阅历史全文展开与轻量持久化顺延到 `v0.9.0` 与质量内核一起做（历史需要 `NEXT-1` 的结论级别字段）。 |
 
 ### Phase 3 · `v0.9.0`：审阅质量内核升级（建议 6~8 人天）
 
@@ -295,7 +341,7 @@ v1.0.0 解耦开放 + 评测基建 (NEXT-21/22/20/24/23/13)
 | 3.1 结构化结论 | `NEXT-1` → `NEXT-2` | 先定 `<verdict>` 分级结构（`blocker/major/minor`）和 `checks[]`，再做工具执行的采纳匹配跟踪。 |
 | 3.2 证据与触发 | `NEXT-4` `NEXT-5` `NEXT-8` | 自动附带测试/lint 退出码证据卡；按改动类型追加侧重点（复用 `FEAT-8` 模板）；补充更多风险提前触发信号。 |
 | 3.3 需求防丢 | `NEXT-3` → `NEXT-9` | 先实现需求清单锚定，再做压缩后检查。`NEXT-9` 开工前需先确认 DSH `0.3.0-rc.1` 压缩插件触发的 hook 名称。 |
-| 3.4 历史底座 | `FEAT-7` | 审阅历史全文展开与轻量持久化，为下一阶段交互卡片和报告导出打底。 |
+| 3.4 历史底座 | `FEAT-7` | 审阅历史全文展开与轻量持久化，为下一阶段交互卡片和报告导出打底（`v0.8.0` 顺延至此）。 |
 
 ### Phase 4 · `v0.10.0`：体验提速与人机交互（建议 5~7 人天）
 
@@ -326,40 +372,40 @@ v1.0.0 解耦开放 + 评测基建 (NEXT-21/22/20/24/23/13)
 
 ## P3 · 架构重构与工程化
 
-- [ ] **P3-2 拆分 `index.js` 并消除与 `ui.js` 的重复逻辑**
+- [x] **P3-2 拆分 `index.js` 并消除与 `ui.js` 的重复逻辑**
   - **位置**：[`index.js`](../index.js)、[`ui.js`](../ui.js)、[`state.js`](../state.js)
-  - **方案**：将 2139 行的 `index.js` 按职责拆分为 `transcript.js`、`git.js`、`prompts.js`、`runner.js`、`tools.js`；抽离 `index.js` 与 `ui.js` 重复的 `rootSessionIdOf`、`withTimeout`/`mapLimit` 与统一 60s 模型目录缓存。
+  - **方案**：将 2624 行的 `index.js` 按职责拆分为 `shared.js`、`prompts.js`、`transcript.js`、`git.js`、`runner.js`、`tools.js`（v0.8.0 另加 `gates.js`）；抽离 `index.js` 与 `ui.js` 重复的 `rootSessionIdOf`、`withTimeout`/`mapLimit` 与统一 60s 模型目录缓存。拆分后 `index.js` 约 680 行（随后叠加 FEAT 功能后约 1,000 行），详见上文 v0.8.0 一节。
 
 ---
 
 ## 待排期 · 功能新增规划（FEAT-1 ~ FEAT-8）
 
-- [ ] **FEAT-1 Dock 一键「取消本次咨询」与手动「立即审阅」**
+- [x] **FEAT-1 Dock 一键「取消本次咨询」与手动「立即审阅」**
   - 新增 loopback + same-origin 取消端点复用 `interruptActiveCalls(rootId)`（并区分「仅取消顾问」与「用户发送了新消息」），在 `AdvisorLiveDock` 提供取消按钮。
   - 在顶部胶囊/弹窗与 `/advisor` 增加手动「立即审阅当前进展」入口，支持在不切换介入模式的前提下随时触发一次审阅。
 
-- [ ] **FEAT-2 真正的 `exit_plan_mode` 退出前方案把关与高风险操作前检**
-  - 在 `tools/execute` 拦截 `exit_plan_mode`（提供配置开关），让顾问在计划提交给用户审批前完成把关，而不是等到 `agent/turn-stopping`。
+- [x] **FEAT-2 真正的 `exit_plan_mode` 退出前方案把关与高风险操作前检**
+  - 在 `tools/pre-execute` 拦截 `exit_plan_mode`（提供配置开关），让顾问在计划提交给用户审批前完成把关，而不是等到 `agent/turn-stopping`。
   - 可选扩展至高风险操作（如 `git push`、数据库迁移、破坏性命令或大规模跨文件改动）前自动复核。
 
-- [ ] **FEAT-3 备用顾问路由（Fallback）自动降级**
+- [x] **FEAT-3 备用顾问路由（Fallback）自动降级**
   - 支持配置次选 `fallback: { provider, model, reasoningEffort }`，在主顾问超时、限流或连续报错时自动切换，避免长任务整回合退化为无顾问状态。
 
-- [ ] **FEAT-4 单次输入上限与任务级 Token 预算护栏**
+- [x] **FEAT-4 单次输入上限与任务级 Token 预算护栏**
   - 除 `maxConsultations` 次数限制外，新增可选 `maxInputTokensPerCall`（限制大窗口模型的单次上下文开销）与 `maxTaskTokens`（超阈提示或自动暂停自动巡检）。
 
-- [ ] **FEAT-5 按审阅阶段分层的推理强度策略**
+- [x] **FEAT-5 按审阅阶段分层的推理强度策略**
   - 在 `proactive` / `hybrid` 模式下允许为日常中途巡检（`periodic`）配置较低 `reasoningEffort`，仅在 `stuck` 连错加速或 `final` 交付复核时使用完整推理强度，平衡时延与质量。
 
-- [ ] **FEAT-6 增量 Diff 与可配置的预算 / 忽略规则**
+- [x] **FEAT-6 增量 Diff 与可配置的预算 / 忽略规则**
   - 记录上次已审阅的 working-tree / snapshot 标识，连续多轮审阅时优先附带「自上一轮以来的新增变更」并配合完整 `diff --stat`，减少重复 token。
-  - 将硬编码的 `24_000` 字符 diff 预算（[`index.js`](../index.js#L992)）与自定义忽略 glob（如 `*.pb.go`、`*.generated.ts`）暴露为预设配置项。
+  - 将硬编码的 `24_000` 字符 diff 预算（现 `diffBudgetChars`）与自定义忽略 glob（`ignoreGlobs`，如 `*.pb.go`、`*.generated.ts`）暴露为预设配置项。
 
 - [ ] **FEAT-7 审阅历史全文展开与轻量持久化**
   - 将设置面板中的近期建议从 5 条 160 字首行摘要升级为可展开全文，附带触发原因（`consult` / `step` / `stuck` / `final`）、结论标签及单次 token/耗时。
   - 可选将轻量审阅统计与用量账本持久化，避免 Host 重启或重开会话后清零。
 
-- [ ] **FEAT-8 自定义审阅规则快捷模板与可选仓库级规则文件**
+- [x] **FEAT-8 自定义审阅规则快捷模板与可选仓库级规则文件**
   - 在规则编辑区上方提供常用一键标签（如最小改动、并发安全、向后兼容、安全边界）。
   - 可选支持读取仓库级规则文件（如 `.dsh/advisor-rules.md`），需默认显式开启或严格隔离为非指令数据，防范陌生仓库 prompt injection。
 

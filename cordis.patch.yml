@@ -157,3 +157,15 @@
               maxConsultations: 30
               maxNudges: 2
               maxProactiveEndReviews: 3
+              # v0.8.0: review the plan before it is submitted to the user for
+              # approval (the gate fails open when the advisor cannot answer).
+              reviewPlanBeforeExit: true
+              # Off by default: pre-checking a high-risk command spends an
+              # advisor call mid-task, so it is opt-in.
+              reviewHighRiskCommands: false
+              # Unified-diff character budget forwarded with each review, and
+              # extra paths never worth forwarding (glob syntax).
+              diffBudgetChars: 24000
+              # Repository rules stay off by default (prompt-injection surface);
+              # turn on and point repoRulesPath at a file you trust.
+              loadRepoRules: false
