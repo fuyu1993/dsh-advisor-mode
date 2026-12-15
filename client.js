@@ -104,6 +104,16 @@ window.__ModuleLoader__.load({
           guidelinesInherit: '跟随全局规则',
           guidelinesPlaceholder: '每行一条关注规则（如：关注并发安全、向后兼容、不改无关文件）…',
           guidelinesSave: '保存规则',
+          guidelinesTemplates: '常用模板',
+          templateMinimal: '最小改动',
+          templateMinimalRule: '只做需求必需的最小改动，不重构无关代码。',
+          templateConcurrency: '并发安全',
+          templateConcurrencyRule: '检查并发安全：竞态、重入、共享状态与取消后的清理。',
+          templateCompat: '向后兼容',
+          templateCompatRule: '检查向后兼容：公开 API、配置项、数据格式与迁移路径。',
+          templateSecurity: '安全边界',
+          templateSecurityRule: '检查安全边界：输入校验、凭据与权限、越权与注入风险。',
+          repoRulesBadge: '仓库规则',
           spendLabel: '本任务顾问用量',
           spendCalls: '次调用',
           spendInput: '输入',
@@ -194,6 +204,16 @@ window.__ModuleLoader__.load({
           guidelinesInherit: 'Use global rules',
           guidelinesPlaceholder: 'One rule per line (e.g. check concurrency safety, keep API backwards compatible)…',
           guidelinesSave: 'Save rules',
+          guidelinesTemplates: 'Quick templates',
+          templateMinimal: 'Minimal diff',
+          templateMinimalRule: 'Change only what the requirement needs; do not refactor unrelated code.',
+          templateConcurrency: 'Concurrency',
+          templateConcurrencyRule: 'Check concurrency safety: races, reentrancy, shared state and cleanup after cancellation.',
+          templateCompat: 'Backward compat',
+          templateCompatRule: 'Check backward compatibility: public API, config keys, data formats and migration paths.',
+          templateSecurity: 'Security',
+          templateSecurityRule: 'Check the security boundary: input validation, credentials and permissions, privilege and injection risks.',
+          repoRulesBadge: 'repo rules',
           spendLabel: 'Advisor spend (this task)',
           spendCalls: 'calls',
           spendInput: 'in',
@@ -210,6 +230,37 @@ window.__ModuleLoader__.load({
     let copy = copies[browserZh ? 'zh' : 'en']
 
     const INTERVAL_OPTIONS = [5, 10, 15, 20]
+
+    /**
+     * FEAT-8: one-click review-rule templates.
+     *
+     * Each entry contributes exactly one line to the rules draft, so toggling it
+     * off removes just that line and never clobbers anything the user typed.
+     */
+    function reviewTemplates(copy) {
+      return [
+        { id: 'minimal', label: copy.templateMinimal, rule: copy.templateMinimalRule },
+        { id: 'concurrency', label: copy.templateConcurrency, rule: copy.templateConcurrencyRule },
+        { id: 'compat', label: copy.templateCompat, rule: copy.templateCompatRule },
+        { id: 'security', label: copy.templateSecurity, rule: copy.templateSecurityRule },
+      ]
+    }
+
+    /** Whether a rule line is present in the draft (trimmed, line-based). */
+    function draftHasRule(draft, rule) {
+      return String(draft).split('\n').some(line => line.trim() === rule)
+    }
+
+    /** Add or remove one rule line, keeping the user's own lines untouched. */
+    function toggleRuleLine(draft, rule) {
+      const lines = String(draft).length === 0 ? [] : String(draft).split('\n')
+      const kept = lines.filter(line => line.trim() !== rule && !(line.trim() === '' && lines.length === 1))
+      if (!draftHasRule(draft, rule)) {
+        kept.push(rule)
+        return kept.join('\n')
+      }
+      return kept.join('\n')
+    }
 
     const css = `
       .dsh-adv-pill{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border-radius:999px;border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.28));background:var(--dsw-alias-bg-overlay,transparent);color:var(--dsw-alias-label-primary,inherit);font:inherit;font-size:12px;line-height:1;cursor:pointer;white-space:nowrap;max-width:240px;transition:background-color .12s,border-color .12s}
@@ -265,6 +316,9 @@ window.__ModuleLoader__.load({
       .dsh-adv-guidelines-area:focus{border-color:var(--dsw-alias-state-business-primary,#2ea8fb)}
       .dsh-adv-guidelines{display:flex;flex-direction:column;gap:4px}
       .dsh-adv-guidelines-foot{display:flex;justify-content:flex-end;margin-top:4px}
+      .dsh-adv-chips{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-top:2px}
+      .dsh-adv-chips-label{font-size:11px;color:var(--dsw-alias-label-tertiary,#888);margin-right:2px}
+      .dsh-adv-chip{cursor:pointer}
 
       .dsh-adv-search-wrap{padding:10px 20px 6px}
       .dsh-adv-search{width:100%;box-sizing:border-box;border-radius:9px;border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.25));background:var(--dsw-alias-bg-base,transparent);color:inherit;padding:7px 10px;font:inherit;font-size:13px;outline:none}
@@ -1380,6 +1434,27 @@ window.__ModuleLoader__.load({
                       disabled: busy,
                       onClick: () => inheritGuidelines(),
                     }, copy.guidelinesInherit)
+                  : null,
+              ]),
+              h('div', { className: 'dsh-adv-chips', key: 'chips' }, [
+                h('span', { className: 'dsh-adv-chips-label', key: 'lbl' }, copy.guidelinesTemplates),
+                ...reviewTemplates(copy).map(template => h('button', {
+                  key: template.id,
+                  type: 'button',
+                  className: 'dsh-adv-int-btn dsh-adv-chip',
+                  'data-chip': template.id,
+                  'aria-pressed': draftHasRule(guidelinesValue, template.rule),
+                  disabled: busy,
+                  title: template.rule,
+                  onClick: () => {
+                    // Editing the draft (rather than saving at once) keeps the
+                    // existing explicit "save rules" step in charge.
+                    setGuidelinesEditing(true)
+                    setGuidelinesDraft(toggleRuleLine(guidelinesValue, template.rule))
+                  },
+                }, template.label)),
+                state.repoRulesActive === true
+                  ? h('span', { className: 'dsh-adv-badge', key: 'repo', style: { marginLeft: 'auto' } }, copy.repoRulesBadge)
                   : null,
               ]),
               h('textarea', {

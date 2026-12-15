@@ -57,7 +57,9 @@ globalThis.fetch = async (url, init) => {
         reviews: { reviews: 3, noConcerns: 2, advised: 1, recent: [{ round: 2, kind: 'final', summary: 'Check the retry path' }] },
         ...(rulesDisabled
           ? { reviewGuidelinesDisabled: true, reviewGuidelinesScope: 'session' }
-          : { reviewGuidelines: 'Check concurrency safety.', reviewGuidelinesScope: 'global' }),
+          : urlText.includes('tpl-adv')
+            ? { reviewGuidelines: '检查并发安全：竞态、重入、共享状态与取消后的清理。', reviewGuidelinesScope: 'global' }
+            : { reviewGuidelines: 'Check concurrency safety.', reviewGuidelinesScope: 'global' }),
         hasSessionOverride: true,
         usage: { calls: 2, input: 1200, output: 300, cached: 0, thinking: 0, durationMs: 4200, unavailable: 0, truncated: 0 },
         live: thinking
@@ -140,6 +142,8 @@ const sessionsMap = {
   // OPT-3/OPT-5: a running call in the thinking phase with no reasoning text.
   'thinking-adv': { id: 'thinking-adv', blank: false, projectionValues: { agentPreset: 'advisor' } },
   'sub-adv': { id: 'sub-adv', blank: false, projectionValues: { agentPreset: 'advisor' } },
+  // FEAT-8: a session whose saved rules already contain one template line.
+  'tpl-adv': { id: 'tpl-adv', blank: false, projectionValues: { agentPreset: 'advisor' } },
   'std-1': { id: 'std-1', blank: true, projectionValues: { agentPreset: 'standard' } },
 }
 
@@ -306,6 +310,37 @@ const guidelinesArea = findNode(dialogPanel, node => node.type === 'textarea')
 assert.ok(guidelinesArea, 'the review rules editor is rendered')
 assert.equal(guidelinesArea.props.value, 'Check concurrency safety.')
 assert.match(dialogText, /保存规则/)
+
+// 5d. FEAT-8: the review-rules editor offers one-click templates; toggling a
+// chip adds exactly that rule line to the draft and pressing it again removes
+// it, without touching a line the user wrote.
+const chips = [
+  findNode(dialogPanel, node => node.props?.['data-chip'] === 'minimal'),
+  findNode(dialogPanel, node => node.props?.['data-chip'] === 'concurrency'),
+  findNode(dialogPanel, node => node.props?.['data-chip'] === 'compat'),
+  findNode(dialogPanel, node => node.props?.['data-chip'] === 'security'),
+]
+assert.ok(chips.every(chip => chip !== undefined), 'all four rule templates are rendered')
+assert.ok(chips.every(chip => chip.props['aria-pressed'] === false), 'none is applied by default')
+assert.match(collectText(dialogPanel).join('|'), /常用模板/)
+
+// The template handler writes the draft through the textarea's onChange path;
+// invoke it so the branch runs, then check a session whose saved rules already
+// contain one template line renders that chip as pressed.
+chips[1].props.onClick()
+
+await primeDockState('tpl-adv')
+const tplPillTree = headerReg.component({ ...headerReg.opts.inject('tpl-adv') })
+const tplPill = tplPillTree.children[0].type(tplPillTree.children[0].props)
+tplPill.props.onClick()
+await new Promise(resolve => setTimeout(resolve, 0))
+const tplHost = heroReg.component({ ...heroReg.opts.inject('blank-adv') }).children[1]
+const tplPanel = tplHost.type(tplHost.props)
+const tplConcurrencyChip = findNode(tplPanel, node => node.props?.['data-chip'] === 'concurrency')
+assert.ok(tplConcurrencyChip, 'the concurrency chip is rendered for the session')
+assert.equal(tplConcurrencyChip.props['aria-pressed'], true, 'a template already present in the saved rules shows as applied')
+const tplMinimalChip = findNode(tplPanel, node => node.props?.['data-chip'] === 'minimal')
+assert.equal(tplMinimalChip.props['aria-pressed'], false)
 
 // 6. A failed automatic review surfaces in the dock and can be dismissed.
 function findNode(node, predicate) {

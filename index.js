@@ -253,6 +253,16 @@ function applyAdvisorPreset(ctx, config = {}) {
     highRiskCommandPatterns: config.highRiskCommandPatterns,
     maxPreExecuteDenies: config.maxPreExecuteDenies,
   })
+  // FEAT-8: opt-in repository rules file. Off by default, because a repository
+  // the user did not write is where a prompt injection would be planted.
+  const repoRules = config.loadRepoRules === true
+    ? {
+        relPath: typeof config.repoRulesPath === 'string' && config.repoRulesPath.trim().length > 0
+          ? config.repoRulesPath.trim()
+          : '.dsh/advisor-rules.md',
+        maxChars: Number.isFinite(config.repoRulesMaxChars) ? Math.round(config.repoRulesMaxChars) : 4_000,
+      }
+    : undefined
   const ignoreGlobs = Array.isArray(config.ignoreGlobs)
     ? config.ignoreGlobs
       .filter(glob => typeof glob === 'string' && glob.trim().length > 0)
@@ -272,6 +282,7 @@ function applyAdvisorPreset(ctx, config = {}) {
     // hardcoded five minutes.
     timeoutSeconds,
     ...(maxTaskTokens === undefined ? {} : { maxTaskTokens }),
+    ...(repoRules === undefined ? {} : { repoRules: true, repoRulesPath: repoRules.relPath }),
     ...(fallback === undefined ? {} : { fallback }),
     ...(defaultGuidelines !== undefined && defaultGuidelines.length > 0 ? { reviewGuidelines: defaultGuidelines } : {}),
   }
@@ -402,6 +413,7 @@ function applyAdvisorPreset(ctx, config = {}) {
     toolResultMaxChars,
     diffBudgetChars,
     ignoreGlobs,
+    repoRules,
     reasoningEffortByKind,
     maxInputTokensPerCall,
     maxTaskTokens,

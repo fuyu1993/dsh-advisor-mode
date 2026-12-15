@@ -230,6 +230,7 @@ export function apply(ctx) {
         ...(budget === undefined ? {} : { budget }),
         ...(budget?.paused === true ? { budgetPaused: true } : {}),
         ...(typeof defaults?.maxTaskTokens === 'number' ? { maxTaskTokens: defaults.maxTaskTokens } : {}),
+        ...(defaults?.repoRules === true ? { repoRulesActive: true, repoRulesPath: defaults.repoRulesPath } : {}),
         ...(withProviders ? { providers: await readCatalogue(refresh) } : {}),
       })
     },

@@ -26,7 +26,12 @@ import {
 } from './shared.js'
 import { collectRepositoryEvidence } from './git.js'
 import { fitTranscript, transcriptEntries } from './transcript.js'
-import { isNoConcerns, redactSecrets } from './prompts.js'
+import {
+  formatRepoRulesBlock,
+  isNoConcerns,
+  readRepoRules,
+  redactSecrets,
+} from './prompts.js'
 
 /** How long one resolved route's metadata stays reusable. */
 const ROUTE_INFO_TTL_MS = 60_000
@@ -47,6 +52,7 @@ export function createAdvisorRunner(deps) {
     ctx, stateOf, rootIdOf, effectiveFor,
     timeoutSeconds, adviceMaxChars, toolResultMaxChars,
     diffBudgetChars, ignoreGlobs, reasoningEffortByKind, maxInputTokensPerCall, maxTaskTokens,
+    repoRules,
   } = deps
 
   /** Active in-flight advisor calls per root task, so a new user message can interrupt them. */
@@ -381,7 +387,12 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
       const guidelinesBlock = guidelineLines.length === 0
         ? ''
         : `\n\nAdditional review focus set by the user:\n${guidelineLines}`
-      const fullRequest = `${requestText}${guidelinesBlock}${evidence === undefined ? '' : `\n\n${evidence}`}`
+      // FEAT-8: an opt-in repository rules file is appended as untrusted data,
+      // last, so it can never rewrite the framed instructions above it.
+      const repoRulesBlock = repoRules === undefined
+        ? ''
+        : formatRepoRulesBlock(repoRules.relPath, readRepoRules(agent.session?.header?.cwd, repoRules))
+      const fullRequest = `${requestText}${guidelinesBlock}${repoRulesBlock}${evidence === undefined ? '' : `\n\n${evidence}`}`
 
       // The phase-specific effort (FEAT-5) is resolved against the route's own
       // effort list; an unsupported value degrades to the base selection.

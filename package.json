@@ -16,7 +16,7 @@
   ],
   "main": "./index.js",
   "scripts": {
-    "test": "node test/advisor.test.mjs && node test/ui.test.mjs && node test/client.test.mjs && node test/shared.test.mjs && node test/git.test.mjs && node test/gates.test.mjs && node test/controls.test.mjs && node test/v080.test.mjs",
+    "test": "node test/advisor.test.mjs && node test/ui.test.mjs && node test/client.test.mjs && node test/shared.test.mjs && node test/git.test.mjs && node test/gates.test.mjs && node test/controls.test.mjs && node test/rules.test.mjs && node test/v080.test.mjs",
     "check:preset": "ELECTRON_RUN_AS_NODE=1 \"${DSH_NODE_EXECUTABLE:-node}\" scripts/check-preset.mjs"
   },
   "engines": {
