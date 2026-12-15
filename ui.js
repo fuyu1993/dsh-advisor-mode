@@ -15,9 +15,11 @@
 import {
   clearAdvisorSessionOverride,
   getLiveStatus,
+  publishSessionEvent,
   getRuntimeControls,
   getRuntimeDefaults,
   getTaskBudget,
+  getTaskRequirements,
   getTaskReviews,
   getTaskUsage,
   loadStoreCached,
@@ -31,6 +33,8 @@ import {
   writeAdvisorPreference,
 } from './state.js'
 import { readModelCatalogue, rootSessionIdOf } from './shared.js'
+import { loadSessionHistory, savePersistedRequirements } from './history.js'
+import { normalizeUserRequirements, requirementsSnapshot } from './requirements.js'
 
 export const name = 'advisor-mode-api'
 export const inject = ['webServer']
@@ -201,9 +205,17 @@ export function apply(ctx) {
       const defaults = getRuntimeDefaults()
       const effective = resolveEffectiveConfig(store, isBlank ? undefined : rootId, defaults)
       const live = getLiveStatus(rootId)
-      const usage = getTaskUsage(rootId)
+      // FEAT-7: after a Host restart the in-memory registries are empty until
+      // the task runs again, so the persisted lightweight history fills the gap.
+      const saved = isSubagent ? undefined : loadSessionHistory(rootId)
+      const usage = getTaskUsage(rootId) ?? saved?.usage
       const spend = usage === undefined ? undefined : usageLine(usage)
-      const reviews = getTaskReviews(rootId)
+      const reviews = getTaskReviews(rootId) ?? (saved === undefined ? undefined : {
+        ...(saved.reviewStats ?? { reviews: 0, noConcerns: 0, advised: 0 }),
+        ...(saved.adoption === undefined ? {} : { adoption: saved.adoption }),
+        recent: saved.recent ?? [],
+      })
+      const requirements = getTaskRequirements(rootId) ?? (saved?.requirements === undefined ? undefined : requirementsSnapshot(saved.requirements))
       const budget = getTaskBudget(rootId)
 
       return json(res, 200, {
@@ -227,6 +239,7 @@ export function apply(ctx) {
         ...(usage === undefined ? {} : { usage }),
         ...(spend === undefined ? {} : { spend }),
         ...(reviews === undefined ? {} : { reviews }),
+        ...(requirements === undefined ? {} : { requirements }),
         ...(budget === undefined ? {} : { budget }),
         ...(budget?.paused === true ? { budgetPaused: true } : {}),
         ...(typeof defaults?.maxTaskTokens === 'number' ? { maxTaskTokens: defaults.maxTaskTokens } : {}),
@@ -275,6 +288,8 @@ export function apply(ctx) {
           writeSse('usage', { usage: event.usage, ...(spend === undefined ? {} : { spend }) })
         } else if (event.reviews !== undefined) {
           writeSse('reviews', { reviews: event.reviews })
+        } else if (event.requirements !== undefined) {
+          writeSse('requirements', { requirements: event.requirements })
         } else if (event.budget !== undefined) {
           writeSse('budget', { budget: event.budget })
         } else if (event.config === true) {
@@ -364,6 +379,50 @@ export function apply(ctx) {
         : { started: false, sessionId: rootId, error: result.error })
     },
   }), 'advisor-mode: review route')
+
+  // NEXT-3: the user corrects the anchored requirements list from the panel.
+  ctx.effect(() => webServer.register({
+    kind: 'exact',
+    path: '/api/advisor-mode/requirements',
+    handler: async (req, res) => {
+      if (!isLoopback(req)) return json(res, 403, { error: 'forbidden: loopback only' })
+      if (req.method !== 'POST') return json(res, 405, { error: 'method not allowed' })
+      if (!sameOrigin(req)) return json(res, 403, { error: 'forbidden: same-origin JSON writes only' })
+      if (!String(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) {
+        return json(res, 415, { error: 'content-type must be application/json' })
+      }
+      let body
+      try {
+        body = await readJson(req)
+      } catch (error) {
+        return json(res, 400, { error: error instanceof Error ? error.message : String(error) })
+      }
+      if (typeof body !== 'object' || body === null) return json(res, 400, { error: 'JSON object body required' })
+      const sessionId = typeof body.sessionId === 'string' && body.sessionId.length > 0 ? body.sessionId : undefined
+      if (sessionId === undefined) return json(res, 400, { error: 'sessionId is required' })
+      if (!Array.isArray(body.items)) return json(res, 400, { error: 'items must be an array' })
+      const session = ctx.get('sessions')?.get(sessionId)
+      const rootId = rootSessionIdOf(ctx, session) ?? sessionId
+      const items = normalizeUserRequirements(body.items)
+      const controls = getRuntimeControls()
+      if (controls?.updateRequirements !== undefined) {
+        const result = controls.updateRequirements(rootId, items)
+        const current = getTaskRequirements(rootId)
+        return json(res, 200, { requirements: current ?? { items, stale: false, version: 0, updatedAt: Date.now() } })
+      }
+      // Runtime not loaded in this process: persist the edit so it is picked up
+      // when the task resumes, and announce it to open streams.
+      const existing = loadSessionHistory(rootId)?.requirements ?? { items: [], stale: false, version: 0, updatedAt: 0 }
+      const requirements = { items, stale: false, version: (existing.version ?? 0) + 1, updatedAt: Date.now() }
+      try {
+        savePersistedRequirements(rootId, requirements)
+      } catch (error) {
+        return json(res, 500, { error: `could not save the requirements: ${error instanceof Error ? error.message : String(error)}` })
+      }
+      publishSessionEvent({ sessionId: rootId, requirements })
+      return json(res, 200, { requirements })
+    },
+  }), 'advisor-mode: requirements route')
 
   ctx.effect(() => webServer.register({
     kind: 'exact',

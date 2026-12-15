@@ -74,7 +74,7 @@ export function createAdvisorRunner(deps) {
     timeoutSeconds, adviceMaxChars, toolResultMaxChars,
     diffBudgetChars, ignoreGlobs, reasoningEffortByKind, maxInputTokensPerCall, maxTaskTokens,
     repoRules, structuredVerdict, autoVerificationCard, autoFocusByChangeType,
-    anchorRequirements, setTaskRequirements,
+    anchorRequirements, setTaskRequirements, persistHistory, saveSessionHistory,
   } = deps
 
   /** Active in-flight advisor calls per root task, so a new user message can interrupt them. */
@@ -773,6 +773,21 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
         adoption: adoptionSummary(state.adoption),
         recent: state.reviewRecent,
       })
+      // FEAT-7: keep a lightweight durable copy of the task's history so a
+      // Host restart does not clear the ledger, statistics or requirements.
+      if (persistHistory !== false && typeof saveSessionHistory === 'function') {
+        try {
+          saveSessionHistory(rootId, {
+            usage: state.usage,
+            reviewStats: state.reviewStats,
+            adoption: adoptionSummary(state.adoption),
+            recent: state.reviewRecent,
+            requirements: requirementsSnapshot(state.requirements),
+          })
+        } catch {
+          // Persistence is best effort: a failed write must not fail a review.
+        }
+      }
       if (noConcerns) {
         setLiveStatus(rootId, {
           status: 'no_concerns',

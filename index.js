@@ -45,6 +45,7 @@ import {
   setTaskBudget,
   setTaskRequirements,
   setTaskReviews,
+  setTaskUsage,
 } from './state.js'
 import {
   DEFAULT_TIMEOUT_SECONDS,
@@ -74,6 +75,7 @@ import { createAdvisorGates, highRiskCategories, normalizeGateConfig } from './g
 import { adoptionSummary, observeToolCall } from './verdict.js'
 import { clearRiskSignals, createRiskSignalState, formatRiskTriggers, normalizeRiskSignalConfig, observeRiskSignal } from './signals.js'
 import { buildCompactionRequest, createRequirementsState, findCheckpointSummary, findCompactionSummary, formatRequirementsBlock, markRequirementsStale, nextId, replaceUserRequirements, requirementsSnapshot } from './requirements.js'
+import { loadSessionHistory, saveSessionHistory, savePersistedRequirements } from './history.js'
 import { isSubagentAgent, registerAdvisorTools } from './tools.js'
 
 export { redactSecrets } from './prompts.js'
@@ -254,6 +256,8 @@ function applyAdvisorPreset(ctx, config = {}) {
   // by default.
   const anchorRequirements = config.anchorRequirements !== false
   const checkAfterCompaction = config.checkAfterCompaction !== false
+  // FEAT-7: lightweight review history persistence (on by default).
+  const persistHistory = config.persistHistory !== false
   // NEXT-8: early risk signals that feed the stuck review channel. Each can be
   // switched off individually; `riskSignals: false` disables all four.
   const riskSignals = normalizeRiskSignalConfig(config.riskSignals, {
@@ -424,12 +428,55 @@ function applyAdvisorPreset(ctx, config = {}) {
         // FEAT-6: last successfully reviewed working-tree snapshots per cwd.
         reviewedSnapshots: new Map(),
       }
+      // FEAT-7: hydrate from the persisted lightweight history so a Host
+      // restart or a reopened session keeps its usage ledger, review stats and
+      // anchored requirements.
+      let hydrated = false
+      if (persistHistory) {
+        const saved = loadSessionHistory(rootId)
+        if (saved !== undefined) {
+          hydrated = true
+          if (saved.usage !== undefined) state.usage = { ...emptyUsage(), ...saved.usage }
+          if (saved.reviewStats !== undefined) {
+            state.reviewStats = { reviews: 0, noConcerns: 0, advised: 0, blockers: 0, majors: 0, minors: 0, ...saved.reviewStats }
+          }
+          if (Array.isArray(saved.recent)) state.reviewRecent = saved.recent.map(entry => ({ ...entry }))
+          if (saved.requirements !== undefined) {
+            state.requirements = {
+              items: (saved.requirements.items ?? []).map(item => ({ ...item })),
+              stale: saved.requirements.stale === true,
+              version: saved.requirements.version ?? 0,
+              updatedAt: saved.requirements.updatedAt ?? 0,
+            }
+          }
+          // The persisted review count also bounds the consultation quota after
+          // a restart; the budget pause is re-derived from the hydrated ledger.
+          state.consultations = saved.reviewStats?.reviews ?? 0
+          if (typeof maxTaskTokens === 'number') {
+            state.budgetPaused = ((state.usage.input ?? 0) + (state.usage.output ?? 0)) >= maxTaskTokens
+          }
+        }
+      }
       tasks.set(rootId, state)
       // Bounded: a long-lived Host serves many tasks and their history is only
       // useful while the task itself is open.
       if (tasks.size > MAX_TRACKED_TASKS) {
         const oldest = tasks.keys().next().value
         if (oldest !== undefined && oldest !== rootId) tasks.delete(oldest)
+      }
+      // Publish the hydrated state so a panel opened after a restart sees the
+      // restored numbers immediately. A fresh task publishes nothing here: its
+      // registries stay empty until a review actually happens.
+      if (hydrated) {
+        try {
+          if (state.usage.calls > 0) setTaskUsage(rootId, state.usage)
+          state.adoption.summary = adoptionSummary(state.adoption)
+          setTaskReviews(rootId, { ...state.reviewStats, recent: state.reviewRecent })
+          if (state.requirements.items.length > 0) setTaskRequirements(rootId, requirementsSnapshot(state.requirements))
+          if (state.budgetPaused === true && typeof maxTaskTokens === 'number') {
+            setTaskBudget(rootId, { paused: true, spent: (state.usage.input ?? 0) + (state.usage.output ?? 0), limit: maxTaskTokens })
+          }
+        } catch {}
       }
     }
     return state
@@ -461,6 +508,8 @@ function applyAdvisorPreset(ctx, config = {}) {
     autoFocusByChangeType,
     anchorRequirements,
     setTaskRequirements,
+    persistHistory,
+    saveSessionHistory,
   })
   const { describeRoute, executeReview, interruptActiveCalls } = runner
 
@@ -588,6 +637,13 @@ function applyAdvisorPreset(ctx, config = {}) {
     }
     replaceUserRequirements(state.requirements, incoming)
     setTaskRequirements(rootId, requirementsSnapshot(state.requirements))
+    if (persistHistory) {
+      try {
+        savePersistedRequirements(rootId, requirementsSnapshot(state.requirements))
+      } catch {
+        // Best effort.
+      }
+    }
     return { ok: true, status: 200 }
   }
 
