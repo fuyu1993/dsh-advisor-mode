@@ -448,7 +448,7 @@ ctx.tools.register({
 
 const consultTool = {
   name: 'consult_advisor',
-  description: 'Ask the user-chosen advisor model to review the conversation so far. The advisor sees the full conversation including tool results, but it cannot read files, run commands or change anything; it returns advice only. Use it before a multi-step implementation, when stuck, before changing approach, and before reporting completion. When the workspace has unreviewed changes, the runtime also attaches a bounded read-only git diff so the advisor can check what actually landed on disk. Call advisor_select first if no advisor model is chosen.',
+  description: 'Ask the user-chosen advisor model to review the conversation so far. The advisor sees the full conversation including tool results, but it cannot read files, run commands or change anything; it returns advice only. Use it before a multi-step implementation, when stuck, before changing approach, and before reporting completion. When the workspace has unreviewed changes, the runtime also attaches a bounded read-only git diff so the advisor can check what actually landed on disk. If the primary advisor route fails, the runtime may retry on a configured backup route and the result names the route that answered. Call advisor_select first if no advisor model is chosen.',
   parameters: objectSchema({
     question: {
       type: 'string',
@@ -478,6 +478,7 @@ const consultTool = {
       omitted: { type: 'number' },
       unavailable: { type: 'boolean' },
       interrupted: { type: 'boolean' },
+      fallback: { type: 'boolean' },
       spend: { type: 'string' },
       note: { type: 'string' },
     }, ['advice', 'provider', 'model', 'round']),
@@ -511,6 +512,9 @@ const consultTool = {
     const state = stateOf(rootId)
     if (state.consultations >= maxConsultations) {
       throw new Error(`This task already used its ${maxConsultations} advisor consultations. Stop consulting, report the disagreement or unresolved risk to the user, and finish with your own judgement.`)
+    }
+    if (state.budgetPaused === true) {
+      throw new Error(`This task has reached its advisor token budget (${(state.usage?.input ?? 0) + (state.usage?.output ?? 0)} tokens). Automatic and explicit advisor reviews are paused; the user can still trigger a manual review from the advisor panel. Finish with your own judgement and tell the user the budget is used up.`)
     }
     if (state.consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
       throw new Error(`The advisor has failed ${state.consecutiveFailures} times in a row for this task. Stop calling it, continue with your own judgement, and tell the user the advisor is currently unavailable.`)
@@ -547,11 +551,16 @@ const consultTool = {
         || (args.includeDiff !== false && state.dirty === true),
     })
 
+    const answeredProvider = reviewed.provider ?? selection.provider
+    const answeredModel = reviewed.model ?? selection.model
+
     if (reviewed.interrupted) {
       return {
-        advice: 'Advisor consultation was interrupted because the user sent a new message. Read the user\'s new message and decide whether to consult the advisor again.',
-        provider: selection.provider,
-        model: selection.model,
+        advice: reviewed.cancelled === true
+          ? 'Advisor consultation was cancelled by the user. Continue with your own judgement without re-consulting unless the user asks.'
+          : 'Advisor consultation was interrupted because the user sent a new message. Read the user\'s new message and decide whether to consult the advisor again.',
+        provider: answeredProvider,
+        model: answeredModel,
         round: reviewed.round,
         omitted: reviewed.omitted,
         interrupted: true,
@@ -561,8 +570,8 @@ const consultTool = {
     if (reviewed.unavailable) {
       return {
         advice: `Advisor unavailable: ${reviewed.failure}. Continue with your own judgement and say in your reply that the advisor did not answer.`,
-        provider: selection.provider,
-        model: selection.model,
+        provider: answeredProvider,
+        model: answeredModel,
         round: reviewed.round,
         omitted: reviewed.omitted,
         unavailable: true,
@@ -572,6 +581,7 @@ const consultTool = {
     const notes = [
       reviewed.truncated ? 'Truncated: reached advisor output token limit; showing written part.' : undefined,
       reviewed.failure !== undefined ? `partial/timed-out answer: ${reviewed.failure}` : undefined,
+      reviewed.usedFallback === true ? 'The primary advisor route failed; this answer came from the configured backup route.' : undefined,
     ].filter(Boolean)
     const advice = reviewed.text.length === 0
       ? 'The advisor returned no answer. Continue with your own judgement.'
@@ -582,13 +592,14 @@ const consultTool = {
     const spend = usageLine(state.usage)
     return {
       advice,
-      provider: selection.provider,
-      model: selection.model,
+      provider: answeredProvider,
+      model: answeredModel,
       round: reviewed.round,
       omitted: reviewed.omitted,
       ...(usage === undefined ? {} : { usage }),
       ...(spend === undefined ? {} : { spend }),
       ...(notes.length === 0 ? {} : { note: notes.join(' · ') }),
+      ...(reviewed.usedFallback === true ? { fallback: true } : {}),
     }
   },
 }

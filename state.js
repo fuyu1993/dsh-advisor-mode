@@ -351,6 +351,7 @@ if (globalThis[LIVE_LISTENERS_KEY] === undefined) {
 const USAGE_KEY = Symbol.for('dsh-advisor-mode.task-usage')
 const DEFAULTS_KEY = Symbol.for('dsh-advisor-mode.runtime-defaults')
 const REVIEWS_KEY = Symbol.for('dsh-advisor-mode.task-reviews')
+const BUDGET_KEY = Symbol.for('dsh-advisor-mode.task-budget')
 // A process-wide bus for the facts the SSE stream carries: usage updates and
 // preference changes. Live review status keeps its own keyed registry below.
 const EVENTS_KEY = Symbol.for('dsh-advisor-mode.session-events')
@@ -410,6 +411,25 @@ export function setTaskReviews(sessionId, summary) {
     if (oldest !== undefined) map.delete(oldest)
   }
   publishSessionEvent({ sessionId, reviews: snapshot })
+}
+
+/** Task-level token budget state shared with the Host UI (numbers only). */
+export function setTaskBudget(sessionId, budget) {
+  if (typeof sessionId !== 'string' || sessionId.length === 0 || budget === undefined) return
+  if (globalThis[BUDGET_KEY] === undefined) globalThis[BUDGET_KEY] = new Map()
+  const map = globalThis[BUDGET_KEY]
+  const snapshot = { ...budget }
+  map.set(sessionId, snapshot)
+  if (map.size > 200) {
+    const oldest = map.keys().next().value
+    if (oldest !== undefined) map.delete(oldest)
+  }
+  publishSessionEvent({ sessionId, budget: snapshot })
+}
+
+export function getTaskBudget(sessionId) {
+  if (typeof sessionId !== 'string' || sessionId.length === 0) return undefined
+  return globalThis[BUDGET_KEY]?.get(sessionId)
 }
 
 export function getTaskReviews(sessionId) {

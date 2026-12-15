@@ -40,6 +40,7 @@ import {
   resolveEffectiveConfig,
   routeLabel,
   setRuntimeDefaults,
+  setTaskBudget,
 } from './state.js'
 import {
   DEFAULT_TIMEOUT_SECONDS,
@@ -48,10 +49,11 @@ import {
   MAX_TRACKED_DIRTY_CWDS,
   MAX_TRACKED_TASKS,
   clip,
+  normalizeReasoningEffortByKind,
   routeIdentity,
   rootIdOfAgent,
 } from './shared.js'
-import { workspaceFingerprint } from './git.js'
+import { DEFAULT_DIFF_BUDGET_CHARS, workspaceFingerprint } from './git.js'
 import {
   ADVISOR_SYSTEM_PROMPT,
   FINAL_CHECK_REQUEST,
@@ -189,6 +191,24 @@ function applyAdvisorPreset(ctx, config = {}) {
   const toolResultMaxChars = Number.isInteger(config.toolResultMaxChars) ? config.toolResultMaxChars : 6000
   const adviceMaxChars = Number.isInteger(config.adviceMaxChars) ? config.adviceMaxChars : 12000
   const defaultGuidelines = normalizeReviewGuidelines(config.reviewGuidelines)
+  // FEAT-3: optional backup advisor route, tried when the primary route fails
+  // with no answer (timeout, transport error, retired route).
+  const fallback = normalizeSelection(config.fallback) ?? undefined
+  // FEAT-4: optional token guards. `maxInputTokensPerCall` caps the per-call
+  // context budget (useful with very large windows); `maxTaskTokens` pauses
+  // automatic reviews and refuses explicit ones once the task ledger crosses it.
+  const maxInputTokensPerCall = Number.isFinite(config.maxInputTokensPerCall) && config.maxInputTokensPerCall > 0
+    ? Math.max(4_000, Math.round(config.maxInputTokensPerCall))
+    : undefined
+  const maxTaskTokens = Number.isFinite(config.maxTaskTokens) && config.maxTaskTokens > 0
+    ? Math.round(config.maxTaskTokens)
+    : undefined
+  // FEAT-5: per-review-kind reasoning effort (e.g. periodic: 'low', final: 'high').
+  const reasoningEffortByKind = normalizeReasoningEffortByKind(config.reasoningEffortByKind)
+  // FEAT-6: the unified-diff character budget (default 24k).
+  const diffBudgetChars = Number.isFinite(config.diffBudgetChars)
+    ? Math.min(120_000, Math.max(4_000, Math.round(config.diffBudgetChars)))
+    : DEFAULT_DIFF_BUDGET_CHARS
 
   const configDefaults = {
     selection: normalizeSelection(
@@ -201,6 +221,8 @@ function applyAdvisorPreset(ctx, config = {}) {
     // Published so the dock can state the real per-call limit instead of a
     // hardcoded five minutes.
     timeoutSeconds,
+    ...(maxTaskTokens === undefined ? {} : { maxTaskTokens }),
+    ...(fallback === undefined ? {} : { fallback }),
     ...(defaultGuidelines !== undefined && defaultGuidelines.length > 0 ? { reviewGuidelines: defaultGuidelines } : {}),
   }
 
@@ -269,6 +291,16 @@ function applyAdvisorPreset(ctx, config = {}) {
         // model switch or a Web-UI re-enable clears a stale `declined` flag and
         // the failure circuit breaker. `undefined` means "not observed yet".
         lastRouteKey: undefined,
+        // FEAT-3: consecutive primary-route failures this turn and whether the
+        // backup route should now be tried first for the rest of the turn.
+        primaryFailures: 0,
+        useFallbackForTurn: false,
+        // FEAT-4: task token budget reached (automatic reviews pause) and
+        // whether the pause has been announced to the model.
+        budgetPaused: false,
+        budgetNoticed: false,
+        // FEAT-6: last successfully reviewed working-tree snapshots per cwd.
+        reviewedSnapshots: new Map(),
       }
       tasks.set(rootId, state)
       // Bounded: a long-lived Host serves many tasks and their history is only
@@ -296,6 +328,10 @@ function applyAdvisorPreset(ctx, config = {}) {
     timeoutSeconds,
     adviceMaxChars,
     toolResultMaxChars,
+    diffBudgetChars,
+    reasoningEffortByKind,
+    maxInputTokensPerCall,
+    maxTaskTokens,
   })
   const { describeRoute, executeReview, interruptActiveCalls } = runner
 
@@ -339,12 +375,15 @@ function applyAdvisorPreset(ctx, config = {}) {
         state.declined = false
         state.consecutiveFailures = 0
         state.lastUnavailable = false
+        state.primaryFailures = 0
+        state.useFallbackForTurn = false
       }
     }
     return {
       ...resolved,
       rootId,
       activeSelection,
+      ...(fallback === undefined ? {} : { fallback }),
     }
   }
 
@@ -429,7 +468,19 @@ function applyAdvisorPreset(ctx, config = {}) {
   ctx.effect(() => ctx.on('agent/inbox/inserted', ({ agent, message }) => {
     if (agent === undefined) return
     if (message?.role === 'user' && message?.source?.kind === 'user') {
-      interruptActiveCalls(rootIdOf(agent))
+      const rootId = rootIdOf(agent)
+      interruptActiveCalls(rootId)
+      // A new user message starts a new turn: the backup-route stickiness from
+      // the previous turn must not carry over, and any plan approval cache is
+      // stale once the user has spoken again.
+      const state = stateOf(rootId)
+      state.primaryFailures = 0
+      state.useFallbackForTurn = false
+      state.budgetNoticed = false
+      if (state.preExecGate !== undefined) {
+        state.preExecGate.planHash = undefined
+        state.preExecGate.planDenies = 0
+      }
     }
   }), 'advisor-mode.user-interrupt')
 
@@ -526,6 +577,20 @@ function applyAdvisorPreset(ctx, config = {}) {
 
       const state = stateOf(effective.rootId)
       if (state.declined || state.consultations >= maxConsultations) return decision
+      if (state.budgetPaused === true) {
+        // FEAT-4: the task token budget is reached; automatic check-ins stop
+        // and the model is told once, so it knows to finish with its own
+        // judgement instead of waiting for a review that will not come.
+        if (state.budgetNoticed !== true) {
+          state.budgetNoticed = true
+          const runtimeText = RUNTIME_TEXT[detectLanguage(agent.session.deriveMessages())]
+          return {
+            ...decision,
+            messages: [...(decision.messages ?? []), createNoticeMessage(runtimeText.budgetNotice, runtimeText.budgetNoticeSummary)],
+          }
+        }
+        return decision
+      }
       if (state.consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
         // The route is broken this turn; retrying every step burns tokens with
         // no verdict. A new turn resets the streak.
@@ -569,7 +634,7 @@ function applyAdvisorPreset(ctx, config = {}) {
         selection,
         systemPrompt: ADVISOR_SYSTEM_PROMPT,
         requestText: request,
-        kind: 'periodic',
+        kind: stuck ? 'stuck' : 'periodic',
         step: payload.step,
         signal: payload.signal,
       })
@@ -579,9 +644,11 @@ function applyAdvisorPreset(ctx, config = {}) {
       }
 
       const truncNote = reviewed.truncated ? '\n\n[Note: advisor output reached token limit and was truncated.]' : ''
-      const noticeText = `[Advisor periodic review — step ${payload.step} (${routeLabel(selection.provider, selection.model)})]\n\n${clip(reviewed.text, adviceMaxChars)}${truncNote}`
+      const reviewedRoute = routeLabel(reviewed.provider ?? selection.provider, reviewed.model ?? selection.model)
+      const fallbackNote = reviewed.usedFallback === true ? ' — backup route' : ''
+      const noticeText = `[Advisor periodic review — step ${payload.step} (${reviewedRoute}${fallbackNote})]\n\n${clip(reviewed.text, adviceMaxChars)}${truncNote}`
       const runtimeText = RUNTIME_TEXT[detectLanguage(agent.session.deriveMessages())]
-      const summary = runtimeText.periodicSummary(payload.step, selection.model)
+      const summary = runtimeText.periodicSummary(payload.step, reviewed.model ?? selection.model)
       const notice = createNoticeMessage(noticeText, summary)
       return {
         ...decision,
@@ -609,6 +676,22 @@ function applyAdvisorPreset(ctx, config = {}) {
       state.nudges = 0
       // A new turn may reach the advisor through a recovered route.
       state.consecutiveFailures = 0
+      // Backup-route stickiness is per turn: a new turn gives the primary route
+      // a fresh chance.
+      state.primaryFailures = 0
+      state.useFallbackForTurn = false
+      state.budgetNoticed = false
+    }
+
+    // FEAT-4: once the task token budget is reached, automatic pre-delivery
+    // reviews and finish nudges stop. Say so once instead of going silent.
+    if (state.budgetPaused === true) {
+      if (state.budgetNoticed !== true) {
+        state.budgetNoticed = true
+        const runtimeText = RUNTIME_TEXT[detectLanguage(agent.session.deriveMessages())]
+        agent.steer(createNoticeMessage(runtimeText.budgetNotice, runtimeText.budgetNoticeSummary))
+      }
+      return
     }
 
     if (effective.intervention !== 'on_demand') {
@@ -651,9 +734,11 @@ function applyAdvisorPreset(ctx, config = {}) {
         }
 
         const truncNote = reviewed.truncated ? '\n\n[Note: advisor output reached token limit and was truncated.]' : ''
-        const noticeText = `[Advisor pre-delivery review (${routeLabel(selection.provider, selection.model)})]\n\n${clip(reviewed.text, adviceMaxChars)}${truncNote}\n\nAddress any missing requirement or unverified check above before delivering your final answer.`
+        const reviewedRoute = routeLabel(reviewed.provider ?? selection.provider, reviewed.model ?? selection.model)
+        const fallbackNote = reviewed.usedFallback === true ? ' — backup route' : ''
+        const noticeText = `[Advisor pre-delivery review (${reviewedRoute}${fallbackNote})]\n\n${clip(reviewed.text, adviceMaxChars)}${truncNote}\n\nAddress any missing requirement or unverified check above before delivering your final answer.`
         const runtimeText = RUNTIME_TEXT[detectLanguage(agent.session.deriveMessages())]
-        agent.steer(createNoticeMessage(noticeText, runtimeText.finalSummary(selection.model)))
+        agent.steer(createNoticeMessage(noticeText, runtimeText.finalSummary(reviewed.model ?? selection.model)))
       } catch {
         // Never block turn completion on an unexpected advisor error.
       }

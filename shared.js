@@ -259,3 +259,46 @@ async function enrichModels(llm, providerId, models, timeoutMs, concurrency) {
   await Promise.all(workers)
   return out
 }
+
+/** Review kinds that may carry their own reasoning-effort override. */
+export const REVIEW_KINDS = ['consult', 'periodic', 'stuck', 'final', 'plan', 'risk', 'manual']
+
+/**
+ * Normalize the per-phase effort map (`reasoningEffortByKind`).
+ *
+ * Unknown kinds are dropped; `null` or `'default'` means "no explicit effort"
+ * for that phase; any other non-empty string is kept and validated lazily
+ * against the route's own effort list at call time.
+ * @param raw - the preset config value.
+ * @returns a normalized map, or undefined when nothing usable was given.
+ */
+export function normalizeReasoningEffortByKind(raw) {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const out = {}
+  for (const [kind, value] of Object.entries(raw)) {
+    if (!REVIEW_KINDS.includes(kind)) continue
+    if (value === null || value === 'default') {
+      out[kind] = null
+      continue
+    }
+    if (typeof value === 'string' && value.trim().length > 0) out[kind] = value.trim()
+  }
+  return Object.keys(out).length === 0 ? undefined : out
+}
+
+/**
+ * The selection to call for one review kind: the base route, with the phase's
+ * configured reasoning effort applied when the route actually accepts it.
+ * An unknown/unsupported effort falls back to the base selection instead of
+ * failing the call.
+ */
+export function selectionForKind(selection, kind, effortByKind, info) {
+  const override = effortByKind?.[kind]
+  if (override === undefined) return selection
+  if (override === null) {
+    return { provider: selection.provider, model: selection.model }
+  }
+  const allowed = effortIds(info)
+  if (allowed.length > 0 && !allowed.includes(override)) return selection
+  return { provider: selection.provider, model: selection.model, reasoningEffort: override }
+}

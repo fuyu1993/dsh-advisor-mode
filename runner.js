@@ -14,10 +14,16 @@ import {
   recordAdvisorUsage,
   routeLabel,
   setLiveStatus,
+  setTaskBudget,
   setTaskReviews,
   setTaskUsage,
 } from './state.js'
-import { clip } from './shared.js'
+import {
+  MAX_CONSECUTIVE_FAILURES,
+  clip,
+  routeIdentity,
+  selectionForKind,
+} from './shared.js'
 import { collectRepositoryEvidence } from './git.js'
 import { fitTranscript, transcriptEntries } from './transcript.js'
 import { isNoConcerns, redactSecrets } from './prompts.js'
@@ -38,6 +44,7 @@ export function createAdvisorRunner(deps) {
   const {
     ctx, stateOf, rootIdOf, effectiveFor,
     timeoutSeconds, adviceMaxChars, toolResultMaxChars,
+    diffBudgetChars, reasoningEffortByKind, maxInputTokensPerCall, maxTaskTokens,
   } = deps
 
   /** Active in-flight advisor calls per root task, so a new user message can interrupt them. */
@@ -267,191 +274,323 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
   }
 }
 
-/** Build transcript + execute one advisor review while updating live Host status. */
-async function executeReview({ agent, selection, systemPrompt, requestText, kind, step, signal, withEvidence }) {
-  const rootId = rootIdOf(agent)
-  const state = stateOf(rootId)
-  const round = state.advice.length + 1
-  const startedAt = Date.now()
+  /**
+   * Build transcript + execute one advisor review while updating live Host status.
+   *
+   * Returns the route that actually answered (`provider` / `model` /
+   * `reasoningEffort` / `usedFallback`), so callers report the truth even when
+   * the primary route failed over to the backup.
+   */
+  async function executeReview({ agent, selection, systemPrompt, requestText, kind, step, signal, withEvidence }) {
+    const rootId = rootIdOf(agent)
+    const state = stateOf(rootId)
+    const round = state.advice.length + 1
+    const startedAt = Date.now()
+    const effectiveSelection = effectiveFor(agent)
+    const fallbackSelection = effectiveSelection.fallback
 
-  const baseStatus = {
-    kind,
-    provider: selection.provider,
-    model: selection.model,
-    startedAt,
-    round,
-    ...(step === undefined ? {} : { step }),
-  }
-  setLiveStatus(rootId, {
-    status: 'running',
-    ...baseStatus,
-  })
+    // Register the whole review (route info + evidence + model call) before the
+    // first await: a Dock cancel or a new user message can then interrupt it
+    // even while git is still being probed, and "is a review running?" is true
+    // from the moment a caller awaits us.
+    const reviewController = new AbortController()
+    let reviewInterrupt
+    const reviewAbort = () => reviewController.abort()
+    if (signal?.aborted) reviewController.abort()
+    signal?.addEventListener('abort', reviewAbort, { once: true })
+    const untrackReview = rootId === undefined ? () => {} : trackActiveCall(rootId, {
+      interruptByUser: () => {
+        if (reviewInterrupt === undefined) reviewInterrupt = 'user_message'
+        reviewController.abort()
+      },
+    })
+    const reviewSignal = reviewController.signal
 
-  // Two independent reads: the route's context window and the ground truth the
-  // advisor cannot obtain itself. Running them together keeps a cold route
-  // from adding its own latency on top of the git probe; each one degrades on
-  // its own (a fallback window, no evidence) instead of failing the review.
-  const evidenceCwds = state.dirtyCwds instanceof Set && state.dirtyCwds.size > 0
-    ? [...state.dirtyCwds]
-    : [agent.session.header.cwd]
-  // The trees that actually changed come first; the session cwd is only a
-  // fallback for a task whose writes were never observed.
-  const evidenceBudget = Math.max(8_000, Math.round(24_000 / Math.max(1, evidenceCwds.length)))
-  const [info, evidenceParts] = await Promise.all([
-    describeRoute(selection, signal, { cacheKey: rootId, timeoutMs: ROUTE_INFO_TIMEOUT_MS }).catch(() => undefined),
-    withEvidence === true
-      ? Promise.all(evidenceCwds.map(cwd =>
-          collectRepositoryEvidence(cwd, signal, evidenceBudget).catch(() => undefined)))
-      : Promise.resolve([]),
-  ])
-  const contextWindow = info?.context?.contextWindow ?? 128_000
-  // One section per working tree: the review must be able to tell which tree a
-  // change came from when a subagent worked in its own worktree.
-  const evidence = evidenceParts.filter(part => typeof part === 'string').join('\n\n') || undefined
-
-  const messages = agent.session.deriveMessages()
-  const { system, entries } = transcriptEntries(messages, { toolResultMaxChars })
-
-  // Long-lived review focus (from UI preferences or preset config): appended
-  // to the request instead of rewriting the shared system prompt so provider
-  // prefix caching keeps hitting.
-  const activeGuidelines = effectiveFor(agent).reviewGuidelines
-  const guidelineLines = typeof activeGuidelines === 'string' && activeGuidelines.length > 0
-    ? activeGuidelines.split('\n').map(line => line.trim()).filter(Boolean).map(line => `- ${line}`).join('\n')
-    : ''
-  const guidelinesBlock = guidelineLines.length === 0
-    ? ''
-    : `\n\nAdditional review focus set by the user:\n${guidelineLines}`
-  const fullRequest = `${requestText}${guidelinesBlock}${evidence === undefined ? '' : `\n\n${evidence}`}`
-
-  const inputBudget = Math.max(8_000, Math.floor((contextWindow - 8_000) * 0.72))
-  const { body, omitted, images } = fitTranscript(system, entries, inputBudget, fullRequest)
-  // Last line of defence, and the only one that has to be complete: everything
-  // the advisor receives — transcript, tool output, diff, excerpted files and
-  // the caller's own request — passes through here, so one pass over the
-  // assembled body covers them all.
-  const redactedBody = redactSecrets(body)
-
-  const startedCall = Date.now()
-  // A long review otherwise looks frozen in the dock; report the phase and
-  // how much it has produced while it streams.
-  const result = await runAdvisor(selection, systemPrompt, redactedBody, images, signal, rootId, (progress) => {
+    const baseStatus = {
+      kind,
+      provider: selection.provider,
+      model: selection.model,
+      startedAt,
+      round,
+      ...(step === undefined ? {} : { step }),
+    }
     setLiveStatus(rootId, {
       status: 'running',
       ...baseStatus,
-      phase: progress.phase,
-      progress: progress.written,
-      ...(progress.reasoning > 0 ? { reasoning: progress.reasoning } : {}),
     })
-  })
-  const durationMs = Date.now() - startedCall
 
-  recordAdvisorUsage(state.usage, {
-    kind,
-    usage: result.usage,
-    durationMs,
-    truncated: result.truncated,
-    unavailable: result.failure !== undefined && result.text.length === 0,
-  })
-  // Share the ledger with the Host UI: numbers only, never transcript text.
-  setTaskUsage(rootId, state.usage)
+    try {
+      // Two independent reads: the route's context window and the ground truth
+      // the advisor cannot obtain itself. Running them together keeps a cold
+      // route from adding its own latency on top of the git probe; each one
+      // degrades on its own (a fallback window, no evidence) instead of failing
+      // the review.
+      const evidenceCwds = state.dirtyCwds instanceof Set && state.dirtyCwds.size > 0
+        ? [...state.dirtyCwds]
+        : [agent.session.header.cwd]
+      // The trees that actually changed come first; the session cwd is only a
+      // fallback for a task whose writes were never observed.
+      const evidenceBudget = Math.max(8_000, Math.round(diffBudgetChars / Math.max(1, evidenceCwds.length)))
+      const [info, evidenceParts] = await Promise.all([
+        describeRoute(selection, reviewSignal, { cacheKey: rootId, timeoutMs: ROUTE_INFO_TIMEOUT_MS }).catch(() => undefined),
+        withEvidence === true
+          ? Promise.all(evidenceCwds.map(cwd =>
+              collectRepositoryEvidence(cwd, reviewSignal, evidenceBudget).catch(() => undefined)))
+          : Promise.resolve([]),
+      ])
+      // One section per working tree: the review must be able to tell which
+      // tree a change came from when a subagent worked in its own worktree.
+      const evidence = evidenceParts.filter(part => typeof part === 'string').join('\n\n') || undefined
 
-  if (result.interrupted) {
-    // The user sent a message: nothing was reviewed, so the workspace stays
-    // unreviewed and no counter is settled (the turn is over anyway).
-    setLiveStatus(rootId, {
-      status: 'interrupted',
-      ...baseStatus,
-    })
-    return {
-      unavailable: false,
-      interrupted: true,
-      truncated: false,
-      noConcerns: false,
-      text: '',
-      round,
-      omitted,
-      usage: result.usage,
+      const messages = agent.session.deriveMessages()
+      const { system, entries } = transcriptEntries(messages, { toolResultMaxChars })
+
+      // Long-lived review focus (from UI preferences or preset config): appended
+      // to the request instead of rewriting the shared system prompt so provider
+      // prefix caching keeps hitting.
+      const activeGuidelines = effectiveSelection.reviewGuidelines
+      const guidelineLines = typeof activeGuidelines === 'string' && activeGuidelines.length > 0
+        ? activeGuidelines.split('\n').map(line => line.trim()).filter(Boolean).map(line => `- ${line}`).join('\n')
+        : ''
+      const guidelinesBlock = guidelineLines.length === 0
+        ? ''
+        : `\n\nAdditional review focus set by the user:\n${guidelineLines}`
+      const fullRequest = `${requestText}${guidelinesBlock}${evidence === undefined ? '' : `\n\n${evidence}`}`
+
+      // The phase-specific effort (FEAT-5) is resolved against the route's own
+      // effort list; an unsupported value degrades to the base selection.
+      const routeSelection = selectionForKind(selection, kind, reasoningEffortByKind, info)
+
+      /** Fit + redact one request for a given context window. */
+      const buildRequest = (contextWindow) => {
+        const windowBudget = Math.max(8_000, Math.floor((contextWindow - 8_000) * 0.72))
+        const capBudget = typeof maxInputTokensPerCall === 'number' ? maxInputTokensPerCall : Infinity
+        const inputBudget = Math.min(windowBudget, capBudget)
+        const fitted = fitTranscript(system, entries, inputBudget, fullRequest)
+        // Last line of defence, and the only one that has to be complete:
+        // everything the advisor receives — transcript, tool output, diff,
+        // excerpted files and the caller's own request — passes through here,
+        // so one pass over the assembled body covers them all.
+        return { body: redactSecrets(fitted.body), images: fitted.images, omitted: fitted.omitted }
+      }
+
+      let usedFallback = false
+      let callSelection = routeSelection
+      let callInfo = info
+      let request = buildRequest(info?.context?.contextWindow ?? 128_000)
+
+      /** Switch the in-flight call to the backup route (once per review). */
+      const switchToFallback = async () => {
+        const backupInfo = await describeRoute(fallbackSelection, reviewSignal, { cacheKey: rootId, timeoutMs: ROUTE_INFO_TIMEOUT_MS }).catch(() => undefined)
+        const backupSelection = selectionForKind(fallbackSelection, kind, reasoningEffortByKind, backupInfo)
+        const backupWindow = backupInfo?.context?.contextWindow ?? 128_000
+        const primaryWindow = callInfo?.context?.contextWindow ?? 128_000
+        // Re-fit only when the backup window is smaller: a larger one keeps the
+        // primary's body so the cached prefix still matches.
+        if (backupWindow < primaryWindow) request = buildRequest(backupWindow)
+        usedFallback = true
+        callSelection = backupSelection
+        callInfo = backupInfo
+      }
+
+      if (fallbackSelection !== undefined && state.useFallbackForTurn === true
+        && routeIdentity(fallbackSelection) !== routeIdentity(routeSelection)) {
+        await switchToFallback()
+        setLiveStatus(rootId, {
+          status: 'running',
+          ...baseStatus,
+          provider: callSelection.provider,
+          model: callSelection.model,
+          fallback: true,
+        })
+      }
+
+      let startedCall = Date.now()
+      const onProgress = (progress) => {
+        setLiveStatus(rootId, {
+          status: 'running',
+          ...baseStatus,
+          provider: callSelection.provider,
+          model: callSelection.model,
+          ...(usedFallback ? { fallback: true } : {}),
+          phase: progress.phase,
+          progress: progress.written,
+          ...(progress.reasoning > 0 ? { reasoning: progress.reasoning } : {}),
+        })
+      }
+      let result = await runAdvisor(callSelection, systemPrompt, request.body, request.images, reviewSignal, rootId, onProgress)
+
+      // Fallback (FEAT-3): a transport failure or timeout with no text on the
+      // primary route is retried once on the configured backup route. Never on
+      // a user interruption, never when the backup is the same route.
+      if (result.failure !== undefined && result.text.length === 0 && !result.interrupted
+        && !usedFallback && fallbackSelection !== undefined
+        && routeIdentity(fallbackSelection) !== routeIdentity(routeSelection)) {
+        state.primaryFailures = (state.primaryFailures ?? 0) + 1
+        if (state.primaryFailures >= MAX_CONSECUTIVE_FAILURES) state.useFallbackForTurn = true
+        recordAdvisorUsage(state.usage, {
+          kind,
+          usage: result.usage,
+          durationMs: Date.now() - startedCall,
+          truncated: result.truncated,
+          unavailable: true,
+        })
+        setTaskUsage(rootId, state.usage)
+        await switchToFallback()
+        setLiveStatus(rootId, {
+          status: 'running',
+          ...baseStatus,
+          provider: callSelection.provider,
+          model: callSelection.model,
+          fallback: true,
+          summary: clip(String(result.failure), 120),
+        })
+        startedCall = Date.now()
+        result = await runAdvisor(callSelection, systemPrompt, request.body, request.images, reviewSignal, rootId, onProgress)
+      }
+      const durationMs = Date.now() - startedCall
+
+      const finalStatus = {
+        ...baseStatus,
+        provider: callSelection.provider,
+        model: callSelection.model,
+        ...(usedFallback ? { fallback: true } : {}),
+      }
+      const routeFields = {
+        provider: callSelection.provider,
+        model: callSelection.model,
+        ...(callSelection.reasoningEffort === undefined ? {} : { reasoningEffort: callSelection.reasoningEffort }),
+        usedFallback,
+      }
+
+      recordAdvisorUsage(state.usage, {
+        kind,
+        usage: result.usage,
+        durationMs,
+        truncated: result.truncated,
+        unavailable: result.failure !== undefined && result.text.length === 0,
+      })
+      // Share the ledger with the Host UI: numbers only, never transcript text.
+      setTaskUsage(rootId, state.usage)
+      // Task-level token budget (FEAT-4): once the ledger crosses the cap,
+      // automatic reviews pause and explicit consultations are refused; the
+      // pause is published so the selector can say why.
+      if (typeof maxTaskTokens === 'number') {
+        const spent = (state.usage.input ?? 0) + (state.usage.output ?? 0)
+        const paused = spent >= maxTaskTokens
+        if (paused !== state.budgetPaused) {
+          state.budgetPaused = paused
+          setTaskBudget(rootId, { paused, spent, limit: maxTaskTokens })
+        }
+      }
+
+      if (result.interrupted) {
+        const cancelled = reviewInterrupt === 'user_cancel'
+        // The user sent a message or cancelled the consultation: nothing was
+        // reviewed, so the workspace stays unreviewed and no counter is
+        // settled. A Dock cancel says so explicitly instead of pretending the
+        // turn was interrupted.
+        setLiveStatus(rootId, {
+          status: cancelled ? 'cancelled' : 'interrupted',
+          ...finalStatus,
+        })
+        return {
+          unavailable: false,
+          interrupted: true,
+          cancelled,
+          truncated: false,
+          noConcerns: false,
+          text: '',
+          round,
+          omitted: request.omitted,
+          usage: result.usage,
+          ...routeFields,
+        }
+      }
+
+      if (result.failure !== undefined && result.text.length === 0) {
+        // A transport failure or timeout produced no verdict: it must not spend
+        // the task's consultation quota nor make an unreviewed change look
+        // reviewed. The streak stops the runtime from retrying every step.
+        state.lastUnavailable = true
+        state.consecutiveFailures += 1
+        setLiveStatus(rootId, {
+          status: 'unavailable',
+          ...finalStatus,
+          summary: result.failure,
+        })
+        return {
+          unavailable: true,
+          interrupted: false,
+          truncated: false,
+          failure: result.failure,
+          text: '',
+          round,
+          omitted: request.omitted,
+          usage: result.usage,
+          ...routeFields,
+        }
+      }
+
+      state.lastUnavailable = false
+      state.consecutiveFailures = 0
+      state.consultations += 1
+      state.dirty = false
+      // The review looked at every tree that was dirty; a later write re-adds
+      // its own cwd through `markChanged`.
+      if (state.dirtyCwds instanceof Set) state.dirtyCwds.clear()
+      state.nudgedDirty = false
+      state.nudges = 0
+      // The review has just looked at the accumulated drift: whatever triggered
+      // it (weighted steps, a failure streak, or an explicit consult) is settled.
+      state.errorStreak = 0
+      state.stepsSinceReview = 0
+      state.stepsSinceEndCheck = 0
+
+      const noConcerns = kind !== 'consult' && isNoConcerns(result.text) && !result.truncated
+      state.reviewStats.reviews += 1
+      if (noConcerns) state.reviewStats.noConcerns += 1
+      else state.reviewStats.advised += 1
+      if (!noConcerns && result.text.length > 0) {
+        const summaryLine = result.text.split('\n').find(line => line.trim().length > 0) ?? ''
+        state.reviewRecent.push({ round, kind, summary: clip(summaryLine.trim(), 160) })
+        if (state.reviewRecent.length > 5) state.reviewRecent.shift()
+      }
+      setTaskReviews(rootId, { ...state.reviewStats, recent: state.reviewRecent })
+      if (noConcerns) {
+        setLiveStatus(rootId, {
+          status: 'no_concerns',
+          ...finalStatus,
+        })
+      } else {
+        const clipped = clip(result.text.length === 0 ? '(the advisor returned an empty answer)' : result.text, adviceMaxChars)
+        if (result.text.length > 0) {
+          state.advice.push({ round, text: clip(result.text, 2000) })
+        }
+        setLiveStatus(rootId, {
+          status: 'advice',
+          ...finalStatus,
+          ...(result.truncated ? { truncated: true } : {}),
+          summary: clip(clipped.split('\n').find(l => l.trim().length > 0) ?? '', 120),
+        })
+      }
+
+      return {
+        unavailable: false,
+        interrupted: false,
+        truncated: result.truncated,
+        noConcerns,
+        text: result.text,
+        failure: result.failure,
+        round,
+        omitted: request.omitted,
+        usage: result.usage,
+        ...routeFields,
+      }
+    } finally {
+      untrackReview()
+      signal?.removeEventListener('abort', reviewAbort)
     }
   }
-
-  if (result.failure !== undefined && result.text.length === 0) {
-    // A transport failure or timeout produced no verdict: it must not spend
-    // the task's consultation quota nor make an unreviewed change look
-    // reviewed. The streak stops the runtime from retrying every step.
-    state.lastUnavailable = true
-    state.consecutiveFailures += 1
-    setLiveStatus(rootId, {
-      status: 'unavailable',
-      ...baseStatus,
-      summary: result.failure,
-    })
-    return {
-      unavailable: true,
-      interrupted: false,
-      truncated: false,
-      failure: result.failure,
-      text: '',
-      round,
-      omitted,
-      usage: result.usage,
-    }
-  }
-
-  state.lastUnavailable = false
-  state.consecutiveFailures = 0
-  state.consultations += 1
-  state.dirty = false
-  // The review looked at every tree that was dirty; a later write re-adds its
-  // own cwd through `markChanged`.
-  if (state.dirtyCwds instanceof Set) state.dirtyCwds.clear()
-  state.nudgedDirty = false
-  state.nudges = 0
-  // The review has just looked at the accumulated drift: whatever triggered
-  // it (weighted steps, a failure streak, or an explicit consult) is settled.
-  state.errorStreak = 0
-  state.stepsSinceReview = 0
-  state.stepsSinceEndCheck = 0
-
-  const noConcerns = kind !== 'consult' && isNoConcerns(result.text) && !result.truncated
-  state.reviewStats.reviews += 1
-  if (noConcerns) state.reviewStats.noConcerns += 1
-  else state.reviewStats.advised += 1
-  if (!noConcerns && result.text.length > 0) {
-    const summaryLine = result.text.split('\n').find(line => line.trim().length > 0) ?? ''
-    state.reviewRecent.push({ round, kind, summary: clip(summaryLine.trim(), 160) })
-    if (state.reviewRecent.length > 5) state.reviewRecent.shift()
-  }
-  setTaskReviews(rootId, { ...state.reviewStats, recent: state.reviewRecent })
-  if (noConcerns) {
-    setLiveStatus(rootId, {
-      status: 'no_concerns',
-      ...baseStatus,
-    })
-  } else {
-    const clipped = clip(result.text.length === 0 ? '(the advisor returned an empty answer)' : result.text, adviceMaxChars)
-    if (result.text.length > 0) {
-      state.advice.push({ round, text: clip(result.text, 2000) })
-    }
-    setLiveStatus(rootId, {
-      status: 'advice',
-      ...baseStatus,
-      ...(result.truncated ? { truncated: true } : {}),
-      summary: clip(clipped.split('\n').find(l => l.trim().length > 0) ?? '', 120),
-    })
-  }
-
-  return {
-    unavailable: false,
-    interrupted: false,
-    truncated: result.truncated,
-    noConcerns,
-    text: result.text,
-    failure: result.failure,
-    round,
-    omitted,
-    usage: result.usage,
-  }
-}
   return { describeRoute, runAdvisor, executeReview, trackActiveCall, interruptActiveCalls, hasActiveCall }
 }

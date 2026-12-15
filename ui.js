@@ -16,6 +16,7 @@ import {
   clearAdvisorSessionOverride,
   getLiveStatus,
   getRuntimeDefaults,
+  getTaskBudget,
   getTaskReviews,
   getTaskUsage,
   loadStoreCached,
@@ -202,6 +203,7 @@ export function apply(ctx) {
       const usage = getTaskUsage(rootId)
       const spend = usage === undefined ? undefined : usageLine(usage)
       const reviews = getTaskReviews(rootId)
+      const budget = getTaskBudget(rootId)
 
       return json(res, 200, {
         active,
@@ -224,6 +226,9 @@ export function apply(ctx) {
         ...(usage === undefined ? {} : { usage }),
         ...(spend === undefined ? {} : { spend }),
         ...(reviews === undefined ? {} : { reviews }),
+        ...(budget === undefined ? {} : { budget }),
+        ...(budget?.paused === true ? { budgetPaused: true } : {}),
+        ...(typeof defaults?.maxTaskTokens === 'number' ? { maxTaskTokens: defaults.maxTaskTokens } : {}),
         ...(withProviders ? { providers: await readCatalogue(refresh) } : {}),
       })
     },
@@ -268,6 +273,8 @@ export function apply(ctx) {
           writeSse('usage', { usage: event.usage, ...(spend === undefined ? {} : { spend }) })
         } else if (event.reviews !== undefined) {
           writeSse('reviews', { reviews: event.reviews })
+        } else if (event.budget !== undefined) {
+          writeSse('budget', { budget: event.budget })
         } else if (event.config === true) {
           writeSse('config', {})
         }
