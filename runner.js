@@ -40,6 +40,12 @@ import {
   pendingBlockerChecks,
   recordSuggestedChecks,
 } from './verdict.js'
+import {
+  detectChangeFocus,
+  extractVerificationCard,
+  formatChangeFocusBlock,
+  formatVerificationCard,
+} from './signals.js'
 
 /** How long one resolved route's metadata stays reusable. */
 const ROUTE_INFO_TTL_MS = 60_000
@@ -60,7 +66,7 @@ export function createAdvisorRunner(deps) {
     ctx, stateOf, rootIdOf, effectiveFor,
     timeoutSeconds, adviceMaxChars, toolResultMaxChars,
     diffBudgetChars, ignoreGlobs, reasoningEffortByKind, maxInputTokensPerCall, maxTaskTokens,
-    repoRules, structuredVerdict,
+    repoRules, structuredVerdict, autoVerificationCard, autoFocusByChangeType,
   } = deps
 
   /** Active in-flight advisor calls per root task, so a new user message can interrupt them. */
@@ -446,6 +452,13 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
 
       const messages = agent.session.deriveMessages()
       const { system, entries } = transcriptEntries(messages, { toolResultMaxChars })
+      // NEXT-4: a verification evidence card extracted from the transcript.
+      const verificationCard = autoVerificationCard === false ? undefined : extractVerificationCard(messages)
+      // NEXT-5: automatic review focus points from the changed paths of the
+      // evidence collected for this review.
+      const changeFocus = autoFocusByChangeType === false
+        ? []
+        : detectChangeFocus(evidenceParts.flatMap(part => (Array.isArray(part?.changedPaths) ? part.changedPaths : [])))
 
       // Long-lived review focus (from UI preferences or preset config): appended
       // to the request instead of rewriting the shared system prompt so provider
@@ -468,7 +481,9 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
       const blockersBlock = kind === 'final' || kind === 'consult' || kind === 'manual'
         ? pendingBlockersText(state)
         : ''
-      const fullRequest = `${requestText}${guidelinesBlock}${blockersBlock}${repoRulesBlock}${evidence === undefined ? '' : `\n\n${evidence}`}${verdictBlock}`
+      const focusBlock = formatChangeFocusBlock(changeFocus)
+      const verificationBlock = formatVerificationCard(verificationCard)
+      const fullRequest = `${requestText}${guidelinesBlock}${blockersBlock}${focusBlock}${repoRulesBlock}${evidence === undefined ? '' : `\n\n${evidence}`}${verificationBlock}${verdictBlock}`
 
       // The phase-specific effort (FEAT-5) is resolved against the route's own
       // effort list; an unsupported value degrades to the base selection.
@@ -763,6 +778,8 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
         severity: noConcerns ? 'none' : verdict.severity,
         cleanText,
         durationMs,
+        ...(changeFocus.length === 0 ? {} : { changeFocus }),
+        ...(verificationCard === undefined || verificationCard.latest.length === 0 ? {} : { verification: verificationCard }),
         ...routeFields,
       }
     } finally {

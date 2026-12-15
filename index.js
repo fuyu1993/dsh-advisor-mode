@@ -69,6 +69,7 @@ import {
 import { createAdvisorRunner } from './runner.js'
 import { createAdvisorGates, highRiskCategories, normalizeGateConfig } from './gates.js'
 import { adoptionSummary, observeToolCall } from './verdict.js'
+import { clearRiskSignals, createRiskSignalState, formatRiskTriggers, normalizeRiskSignalConfig, observeRiskSignal } from './signals.js'
 import { isSubagentAgent, registerAdvisorTools } from './tools.js'
 
 export { redactSecrets } from './prompts.js'
@@ -242,6 +243,16 @@ function applyAdvisorPreset(ctx, config = {}) {
   // NEXT-1: structured <verdict> blocks are requested by default; set
   // `structuredVerdict: false` to keep the old plain-text-only behaviour.
   const structuredVerdict = config.structuredVerdict !== false
+  // NEXT-4/NEXT-5: verification cards and change-type focus are on by default.
+  const autoVerificationCard = config.autoVerificationCard !== false
+  const autoFocusByChangeType = config.autoFocusByChangeType !== false
+  // NEXT-8: early risk signals that feed the stuck review channel. Each can be
+  // switched off individually; `riskSignals: false` disables all four.
+  const riskSignals = normalizeRiskSignalConfig(config.riskSignals, {
+    thrashEdits: config.riskThrashEdits,
+    repeatedCommands: config.riskRepeatedCommands,
+    largeDeletionLines: config.riskLargeDeletionLines,
+  })
   // FEAT-5: per-review-kind reasoning effort (e.g. periodic: 'low', final: 'high').
   const reasoningEffortByKind = normalizeReasoningEffortByKind(config.reasoningEffortByKind)
   // FEAT-6: the unified-diff character budget (default 24k).
@@ -369,6 +380,8 @@ function applyAdvisorPreset(ctx, config = {}) {
         adoption: { checks: [] },
         // NEXT-1: round of the latest blocker verdict still awaiting resolution.
         unresolvedBlockerRound: undefined,
+        // NEXT-8: early risk-signal history and pending triggers for the stuck channel.
+        riskSignals: createRiskSignalState(),
         // Whether the finish reminder was already sent for the current change:
         // the reminder no longer clears `dirty`, so this keeps it from nagging
         // while still letting a follow-up consultation carry repository evidence.
@@ -430,6 +443,8 @@ function applyAdvisorPreset(ctx, config = {}) {
     maxInputTokensPerCall,
     maxTaskTokens,
     structuredVerdict,
+    autoVerificationCard,
+    autoFocusByChangeType,
   })
   const { describeRoute, executeReview, interruptActiveCalls } = runner
 
@@ -791,6 +806,14 @@ function applyAdvisorPreset(ctx, config = {}) {
       const summary = adoptionSummary(state.adoption)
       if (summary.total > 0) setTaskReviews(rootId, { ...state.reviewStats, adoption: summary, recent: state.reviewRecent })
     }
+    // NEXT-8: record risk signals on the same completed call (thrash, repeated
+    // commands, a large deletion, or a critical-path modification).
+    observeRiskSignal(state.riskSignals, riskSignals, {
+      name: execution.name,
+      arguments: execution.arguments,
+      isError: result?.isError === true,
+      at: Date.now(),
+    })
 
     if (result?.isError === true) {
       // A failing call repeats the same mistake until something interrupts the
@@ -880,11 +903,13 @@ function applyAdvisorPreset(ctx, config = {}) {
       // cost less, writes and failures cost more); this only decides whether the
       // accumulated drift is enough to interrupt.
       const failedStreak = state.errorStreak
-      const stuck = failedStreak >= ERROR_STREAK_TRIGGER
+      const triggeredRisks = state.riskSignals.pendingTriggers
+      const riskTriggered = triggeredRisks.length > 0
+      const stuck = failedStreak >= ERROR_STREAK_TRIGGER || riskTriggered
       if (!stuck && state.stepsSinceReview < effective.reviewEverySteps) return decision
       // Planning explores before acting: keep the step counter from firing
-      // during it, while a real failure streak still gets caught. The plan is
-      // reviewed at the pre-delivery check before it is presented.
+      // during it, while a real failure streak or a risk signal still gets caught.
+      // The plan is reviewed at the pre-delivery check before it is presented.
       if (!stuck && planModeActive(agent)) return decision
 
       // The counters are NOT cleared here: a review that is interrupted or
@@ -893,11 +918,15 @@ function applyAdvisorPreset(ctx, config = {}) {
       // (`executeReview`); until then the next step retries within the failure
       // budget instead of silently dropping the check.
       const cwd = agent.session.header.cwd
+      const stuckReason = failedStreak >= ERROR_STREAK_TRIGGER
+        ? `${failedStreak} consecutive tool calls have failed`
+        : formatRiskTriggers(triggeredRisks).replace(/^Early-review triggers detected by the runtime: /, '').replace(/\.$/, '')
       const request = [
         stuck
-          ? `[mid-task periodic review at step ${payload.step}: ${failedStreak} consecutive tool calls have failed]`
+          ? `[mid-task periodic review at step ${payload.step}: ${stuckReason}]`
           : `[mid-task periodic review at step ${payload.step}]`,
         ...cwd === undefined ? [] : [`Working directory: ${cwd}`],
+        ...(riskTriggered ? ['', formatRiskTriggers(triggeredRisks)] : []),
         ...state.advice.length === 0 ? [] : [
           '',
           'Earlier advice in this task:',
@@ -915,7 +944,11 @@ function applyAdvisorPreset(ctx, config = {}) {
         kind: stuck ? 'stuck' : 'periodic',
         step: payload.step,
         signal: payload.signal,
+        trigger: stuck ? (failedStreak >= ERROR_STREAK_TRIGGER ? `failure streak: ${failedStreak}` : `risk: ${triggeredRisks.map(item => item.kind).join(', ')}`) : undefined,
       })
+      // A real verdict settles the risk signals; an interrupted or failed review
+      // keeps them so the next step retries within the breaker budget.
+      if (!reviewed.interrupted && !reviewed.unavailable) clearRiskSignals(state.riskSignals)
 
       if (reviewed.interrupted || reviewed.unavailable || reviewed.noConcerns || reviewed.text.length === 0) {
         return decision

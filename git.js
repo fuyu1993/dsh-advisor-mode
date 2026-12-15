@@ -577,9 +577,20 @@ export async function collectRepositoryEvidence(cwd, signal, options = {}) {
     sections.push('', '(no tracked diff; untracked files above are the change)')
   }
   const text = sections.join('\n')
+  // NEXT-5: the paths the change actually touches (ignored and noise-filtered
+  // paths excluded), used to pick review focus points by change type.
+  const changedPaths = [...new Set([
+    ...body.split(/^(?=diff --git )/m)
+      .filter(chunk => chunk.startsWith('diff --git '))
+      .map(diffHeaderPath),
+    ...statusEntries
+      .map(entry => entry.path.replace(/\/$/, ''))
+      .filter(path => !UNTRACKED_NOISE_RE.test(path) && !isIgnoredPath(path, ignoreMatchers)),
+  ])].slice(0, 200)
   return {
     text,
     incremental,
+    changedPaths,
     snapshot: { head: headKey, files: shownFiles, at: Date.now() },
   }
 }
