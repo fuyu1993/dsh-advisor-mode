@@ -1,8 +1,8 @@
 # @fuyu1993/dsh-advisor-mode 优化清单
 
-> 基线版本：`v0.8.0`（本次迭代，历史基线 `v0.7.3` / `d563cb3`、`v0.7.2` / `f31e6e1`、`v0.7.0` / `bfeaabc`、`v0.5.0` / `161b1de`）  
+> 基线版本：`v0.9.0`（本次迭代，历史基线 `v0.8.0` / `91ed963`、`v0.7.3` / `d563cb3`、`v0.7.2` / `f31e6e1`、`v0.7.0` / `bfeaabc`、`v0.5.0` / `161b1de`）  
 > 最近更新：2026-12-15  
-> 进度：**已完成 `P0-1 ~ P0-5`（v0.5.1）、`P1-1 ~ P1-4`（v0.6.0）、`P2-1 ~ P2-4`（v0.7.0）、`FIX-1 ~ FIX-7`（v0.7.1）、`ADAPT-1 ~ ADAPT-4`（v0.7.2）、`OPT-1 ~ OPT-8` + `P3-1` + `P3-3` + `NEXT-19`（v0.7.3）、`P3-2` + `FEAT-1 ~ FEAT-6` + `FEAT-8`（v0.8.0）；待办 `FEAT-7`、剩余 `NEXT-*`**
+> 进度：**已完成 `P0-1 ~ P0-5`（v0.5.1）、`P1-1 ~ P1-4`（v0.6.0）、`P2-1 ~ P2-4`（v0.7.0）、`FIX-1 ~ FIX-7`（v0.7.1）、`ADAPT-1 ~ ADAPT-4`（v0.7.2）、`OPT-1 ~ OPT-8` + `P3-1` + `P3-3` + `NEXT-19`（v0.7.3）、`P3-2` + `FEAT-1 ~ FEAT-6` + `FEAT-8`（v0.8.0）、`NEXT-1 ~ NEXT-5` + `NEXT-8` + `NEXT-9` + `FEAT-7`（v0.9.0）；待办 `NEXT-6 ~ NEXT-7` + `NEXT-10 ~ NEXT-18` + `NEXT-20 ~ NEXT-24`**
 
 ---
 
@@ -291,9 +291,45 @@
   - **方案**：规则编辑区上方提供常用一键标签；可选读取仓库级规则文件（默认关闭，严格隔离为非指令数据）。
   - **实现补充**：四个模板（最小改动 / 并发安全 / 向后兼容 / 安全边界）**按行**切换草稿，不覆盖用户自己写的规则，保存仍由原有的显式「保存规则」按钮负责；已保存的模板行会显示为已选中。`loadRepoRules` 默认关闭，读取时拒绝绝对路径与 `..`、逐段 `lstat` 拒绝符号链接（含被链接的 `.dsh` 目录）、`realpath` 必须在工作区内、跳过二进制与 >64 KB 文件、裁剪到 `repoRulesMaxChars`；内容以 `<repo-rules>` 与「UNTRUSTED REPOSITORY DATA」信封**追加在请求末尾**（不进系统提示词，保持前缀缓存），面板显示「仓库规则」标识。
 
+## v0.9.0 · 审阅质量内核升级
+
+目标：把顾问从「纯文本提建议」升级为「有级别、有验证证据、可追踪需求与采纳闭环」。全部新逻辑落在零依赖的 `verdict.js` / `signals.js` / `requirements.js` / `history.js` 四个新模块里，`index.js` 只做编排。
+
+- [x] **NEXT-1 分级的结构化审阅结论**（v0.9.0）
+  - **位置**：[`verdict.js`](../verdict.js)、[`prompts.js`](../prompts.js)、[`runner.js`](../runner.js)、[`index.js`](../index.js)、[`gates.js`](../gates.js)、[`tools.js`](../tools.js)
+  - **实现补充**：请求末尾（系统提示词不变）附 `<verdict>{"severity":"blocker|major|minor","checks":[...]}</verdict>`，只认最后一个且在末尾的块；解析成功才把 `<verdict>` 块从正文剥离，缺失 / 格式错误 / 被截断时退回旧的纯文本行为并视为 `major`；`none` / `no_concerns` 清空 checks。`minor` 只记录不打断主模型（周期 / 终审 / 手动均如此），且不会把计划标记为已批准；`blocker` 的手动提醒、周期提醒带 `[BLOCKER]` 前缀，交付复核的 notice 以 `[BLOCKER — advisor pre-delivery review …]` 开头并明确要求不要交付、先修复再重新咨询，方案 / 风险前检则直接打回。`structuredVerdict: false` 可关闭。新增 `test/verdict.test.mjs`。
+
+- [x] **NEXT-2 跟踪建议是否被采纳**（v0.9.0）
+  - **位置**：[`verdict.js`](../verdict.js)（adoption 部分）、[`runner.js`](../runner.js)、[`index.js`](../index.js)、[`client.js`](../client.js)、[`state.js`](../state.js)
+  - **实现补充**：`checks[]` 每条带稳定 id（单轮上限 8；字符串简写按路径样 / 命令样归类为 `file` / `command`），`tools/execute` 记录后续工具调用并匹配——`command` 按 `&&`/`||`/`;`/`|` 拆段匹配、忽略 `echo`/`printf`，`file` 按路径段后缀匹配，`grep` 按模式与目标子串；失败的执行也算采纳。状态 `pending` → `executed` / `failed` / `matchedTool`。交付前把未执行的 blocker checks 列进后续 `consult` / `manual` / `final` 请求末尾重点追问；审阅统计新增 `adoption`（total / executed / pending / pendingBlockers / rate），面板显示采纳率。
+
+- [x] **NEXT-3 锚定需求清单**（v0.9.0）
+  - **位置**：[`requirements.js`](../requirements.js)、[`runner.js`](../runner.js)、[`index.js`](../index.js)、[`state.js`](../state.js)、[`ui.js`](../ui.js)、[`client.js`](../client.js)
+  - **实现补充**：首次审阅或清单被标记过期（用户发出新消息）时请顾问在 `<verdict>` 之前附 `<requirements>` 清单（编号 + 原文引用 + 状态），解析后存入任务状态并发布 SSE；之后每次审阅都附带这份清单要求逐条核对，清单为空或过期才重新请求抽取。上限 25 条、单条 240 字；解析失败静默忽略。`POST /api/advisor-mode/requirements`（loopback + same-origin JSON，16 KB 上限）保存面板里的用户修正：提交项固定为 `source: 'user'`，之后的顾问合并永远不会覆盖它们，id 冲突的顾问条目被忽略；空白提交不清空原清单。面板「锚定需求清单」可查看与编辑。`anchorRequirements: false` 可关闭。
+
+- [x] **NEXT-4 自动附带验证证据**（v0.9.0）
+  - **位置**：[`signals.js`](../signals.js)（extractVerificationCard / formatVerificationCard）、[`runner.js`](../runner.js)
+  - **实现补充**：从 `deriveMessages()` 中识别最近的测试 / 类型检查 / lint / 构建命令（`npm/pnpm/yarn/bun test`、`node --test`、`vitest`、`jest`、`pytest`、`cargo/go/dotnet test`、`tsc`、`eslint`、`npm run lint`、`npm run build` 等，按类别取最近最多 3 条不同命令），抽出命令、退出码（读输出里的 `Exit code` / `exit status` 或工具错误标志）和末尾非空输出，整理成「验证证据卡」追加在 diff 之后，并明确写出「最近一次验证是否在最近一次文件改动之后运行」。长驻命令（`dev` / `serve` / `--watch`）不计入。新增 `test/signals.test.mjs`；`autoVerificationCard: false` 可关闭。
+
+- [x] **NEXT-5 按改动类型选审阅侧重点**（v0.9.0）
+  - **位置**：[`git.js`](../git.js)、[`signals.js`](../signals.js)（detectChangeFocus / formatChangeFocusBlock）、[`runner.js`](../runner.js)
+  - **实现补充**：`collectRepositoryEvidence` 新增返回 `changedPaths`（已跟踪 diff 路径 + 过滤后的未跟踪 / 状态路径）。`detectChangeFocus` 按路径与扩展名映射侧重点：前端 UI（`*.tsx/jsx/vue/svelte/css/html`、`components/`、`pages/` 等）要求先看最新截图或 DOM 证据；`migrations/`、`*.sql` 看回滚与数据安全；`auth*`、`security/`、`crypto/` 看安全边界；`.github/`、`Dockerfile`、`docker-compose*`、`deploy/` 等看 CI / 部署影响；依赖清单（`package.json`、`Cargo.toml`、`pyproject.toml` 等）看版本固定与 lockfile 一致性（lockfile 不计）。每类取最多 3 个匹配路径，作为请求末尾的自动侧重点块追加。`autoFocusByChangeType: false` 可关闭。
+
+- [x] **NEXT-8 更多风险信号提前触发**（v0.9.0）
+  - **位置**：[`signals.js`](../signals.js)（createRiskSignalState / normalizeRiskSignalConfig / observeRiskSignal / clearRiskSignals / formatRiskTriggers）、[`index.js`](../index.js)
+  - **实现补充**：四类信号——`thrash`（10 分钟内同一文件被改 3 次）、`repeated_command`（10 分钟内同一条非平凡命令 3 次；`git status/diff/log`、`ls`、`pwd`、`echo` 等忽略）、`large_deletion`（单次编辑净删除 ≥ 80 行，支持 `old_string/new_string` 与 patch 文本）、`critical_path`（`.github/`、migrations/SQL、`auth*`、依赖清单，lockfile 除外，每条路径只触发一次）。每类可单独开关（`riskSignals: { thrash: false, … }` 或 `riskSignals: false`），阈值可配（`riskThrashEdits` / `riskRepeatedCommands` / `riskLargeDeletionLines`）。命中后在下一步走现有 `stuck` 通道（不受步数间隔与计划模式探索豁免影响），请求里写明触发原因（`Early-review triggers detected by the runtime: …`），结果历史记录 `trigger`；只有拿到真实结论才清空信号，被中断或不可用时保留并在熔断预算内重试。
+
+- [x] **NEXT-9 上下文压缩后检查需求有没有丢**（v0.9.0）
+  - **位置**：[`requirements.js`](../requirements.js)（buildCompactionRequest / findCompactionSummary / findCheckpointSummary）、[`index.js`](../index.js)、[`prompts.js`](../prompts.js)、[`shared.js`](../shared.js)
+  - **实现补充**：确认 DSH 0.3 压缩插件（`@deepseek-ai/dsh-compaction-basic`）发出的 `session/event` 为 `compaction/summary` 与 `compaction/end`。`index.js` 监听二者：`compaction/summary` 缓存摘要载荷，`compaction/end` 且未失败时以 `kind: 'compaction'` 后台调用 `executeReview`（detached、`.catch(() => {})`，不阻塞事件总线），对照锚定需求清单检查摘要是否遗漏或扭曲。摘要回退链：缓存的 `compaction/summary` 载荷 → `session.snapshotEvents()` 反向找最近的 `compaction/summary` → 转录稿里的 `compact-checkpoint` 消息；没有摘要则跳过。跳过条件：子代理会话（`parentSession`）、失败 / 中止的压缩（`error` / `ok:false` / `status:error|failed` / `aborted`）、无需求清单、`declined`、预算暂停、`maxConsultations` 已用尽、连续失败熔断、已有 in-flight 调用。无问题静默；有 major / blocker 遗漏时以 `createNoticeMessage` 通过 `agent.steer` 推回主模型（`compactionSummary` 中英文文案）；`minor` 只记录。`checkAfterCompaction: false` 可关闭。
+
+- [x] **FEAT-7 审阅历史全文展开与轻量持久化**（v0.9.0，由 v0.8.0 顺延）
+  - **位置**：[`history.js`](../history.js)、[`runner.js`](../runner.js)、[`index.js`](../index.js)、[`ui.js`](../ui.js)、[`client.js`](../client.js)、[`state.js`](../state.js)
+  - **实现补充**：内存中的审阅历史条目保留触发类型（`consult/periodic/stuck/final/plan/risk/manual/compaction`）、结论级别、checks、provider/model、输入/输出 token、耗时与最长 4000 字正文（最多 20 条）；面板每条可展开全文并显示元数据，统计新增 blocker/major/minor 与采纳率。`$DSH_HOME/advisor-history.json` 原子写入（临时文件 + rename）每任务轻量记录：usage 台账、reviewStats、adoption 总数、历史条目元数据（kind / trigger / severity / 单行 summary / token / 耗时，**绝不写回复正文**，每任务最多 10 条，`redactSecrets` 脱敏）与需求清单；总任务数上限 100（按更新时间保留最新），读取带 `mtime:size` 校验的缓存，文件损坏时退化为空。`stateOf` 首次触达任务时从磁盘水合用量 / 统计 / 历史 / 需求清单并重算预算暂停；`/state` 在内存注册表为空时回退读盘并下发。`persistHistory: false` 可关闭。新增 `test/history.test.mjs`，并在 `test/ui.test.mjs`、`test/client.test.mjs` 补测。
+
 ## 版本排期路线（v0.7.3 ~ v1.0.0）
 
-> `v0.7.3` 已完成（`OPT-1 ~ OPT-8`、`P3-1`、`P3-3`、`NEXT-19`），`v0.8.0` 已完成（`P3-2`、`FEAT-1 ~ FEAT-6`、`FEAT-8`），下列路线从 `v0.9.0` 起继续。剩余待办：`FEAT-7`、`NEXT-1 ~ NEXT-18`、`NEXT-20 ~ NEXT-24`。原则：**风险先清、先拆模块再堆功能、先质量内核再做交互**。
+> `v0.7.3` 已完成（`OPT-1 ~ OPT-8`、`P3-1`、`P3-3`、`NEXT-19`），`v0.8.0` 已完成（`P3-2`、`FEAT-1 ~ FEAT-6`、`FEAT-8`），`v0.9.0` 已完成（`NEXT-1 ~ NEXT-5`、`NEXT-8`、`NEXT-9`、`FEAT-7`），下列路线从 `v0.10.0` 起继续。剩余待办：`NEXT-6 ~ NEXT-7`、`NEXT-10 ~ NEXT-18`、`NEXT-20 ~ NEXT-24`。原则：**风险先清、先拆模块再堆功能、先质量内核再做交互**。
 
 ```text
 v0.7.3 收口与安全底线 (OPT-1~8, P3-1/3, NEXT-19)  ✅ 已完成
@@ -302,7 +338,7 @@ v0.7.3 收口与安全底线 (OPT-1~8, P3-1/3, NEXT-19)  ✅ 已完成
 v0.8.0 拆分底座 + 控制力 (P3-2, FEAT-1~6, FEAT-8)  ✅ 已完成
   │
   ▼
-v0.9.0 审阅质量内核 (NEXT-1→2/4, NEXT-3→9, NEXT-5, NEXT-8, FEAT-7)
+v0.9.0 审阅质量内核 (NEXT-1~5, NEXT-8, NEXT-9, FEAT-7)  ✅ 已完成
   │
   ▼
 v0.10.0 提速降本 + 人机交互 (NEXT-11/12/7/14, NEXT-16→15, NEXT-17/18)
@@ -330,18 +366,18 @@ v1.0.0 解耦开放 + 评测基建 (NEXT-21/22/20/24/23/13)
 | 2.1 先重构 | `P3-2` ✅ | 拆分 `index.js`（→ `shared` / `prompts` / `transcript` / `git` / `runner` / `tools` / `gates`）并抽离与 `ui.js` 的重复逻辑。已在 `FEAT-*` 改动前完成。 |
 | 2.2 核心干预 | `FEAT-1` ✅ `FEAT-2` ✅ `FEAT-3` ✅ | Dock 取消与手动审阅、`exit_plan_mode` 与高风险操作前检、备用路由自动降级。 |
 | 2.3 预算与规则 | `FEAT-4` ✅ `FEAT-5` ✅ `FEAT-6` ✅ `FEAT-8` ✅ | Token 预算护栏、按阶段分层推理强度、增量 Diff 与可配预算/忽略、规则模板与可选仓库规则。 |
-| 2.4 顺延 | `FEAT-7` | 审阅历史全文展开与轻量持久化顺延到 `v0.9.0` 与质量内核一起做（历史需要 `NEXT-1` 的结论级别字段）。 |
+| 2.4 顺延 | `FEAT-7` ✅ | 审阅历史全文展开与轻量持久化顺延到 `v0.9.0` 与质量内核一起做（历史需要 `NEXT-1` 的结论级别字段）。**已在 v0.9.0 完成。** |
 
-### Phase 3 · `v0.9.0`：审阅质量内核升级（建议 6~8 人天）
+### Phase 3 · `v0.9.0`：审阅质量内核升级 ✅ 已完成
 
-目标：把顾问从「纯文本提建议」升级为「有级别、有验证证据、可追踪需求与采纳闭环」。
+目标：把顾问从「纯文本提建议」升级为「有级别、有验证证据、可追踪需求与采纳闭环」。逐条实现与验证记录见上文 [v0.9.0 一节](#v090--审阅质量内核升级)。
 
 | 顺序 | 条目 | 关键依赖 / 说明 |
 |---|---|---|
-| 3.1 结构化结论 | `NEXT-1` → `NEXT-2` | 先定 `<verdict>` 分级结构（`blocker/major/minor`）和 `checks[]`，再做工具执行的采纳匹配跟踪。 |
-| 3.2 证据与触发 | `NEXT-4` `NEXT-5` `NEXT-8` | 自动附带测试/lint 退出码证据卡；按改动类型追加侧重点（复用 `FEAT-8` 模板）；补充更多风险提前触发信号。 |
-| 3.3 需求防丢 | `NEXT-3` → `NEXT-9` | 先实现需求清单锚定，再做压缩后检查。`NEXT-9` 开工前需先确认 DSH `0.3.0-rc.1` 压缩插件触发的 hook 名称。 |
-| 3.4 历史底座 | `FEAT-7` | 审阅历史全文展开与轻量持久化，为下一阶段交互卡片和报告导出打底（`v0.8.0` 顺延至此）。 |
+| 3.1 结构化结论 | `NEXT-1` ✅ → `NEXT-2` ✅ | 先定 `<verdict>` 分级结构（`blocker/major/minor`）和 `checks[]`，再做工具执行的采纳匹配跟踪。 |
+| 3.2 证据与触发 | `NEXT-4` ✅ `NEXT-5` ✅ `NEXT-8` ✅ | 自动附带测试/lint 退出码证据卡；按改动类型追加侧重点（复用 `FEAT-8` 模板）；补充更多风险提前触发信号。 |
+| 3.3 需求防丢 | `NEXT-3` ✅ → `NEXT-9` ✅ | 先实现需求清单锚定，再做压缩后检查。`NEXT-9` 开工前需先确认 DSH `0.3.0-rc.1` 压缩插件触发的 hook 名称（已确认：`compaction/summary`、`compaction/end`）。 |
+| 3.4 历史底座 | `FEAT-7` ✅ | 审阅历史全文展开与轻量持久化，为下一阶段交互卡片和报告导出打底（`v0.8.0` 顺延至此）。 |
 
 ### Phase 4 · `v0.10.0`：体验提速与人机交互（建议 5~7 人天）
 
@@ -401,9 +437,9 @@ v1.0.0 解耦开放 + 评测基建 (NEXT-21/22/20/24/23/13)
   - 记录上次已审阅的 working-tree / snapshot 标识，连续多轮审阅时优先附带「自上一轮以来的新增变更」并配合完整 `diff --stat`，减少重复 token。
   - 将硬编码的 `24_000` 字符 diff 预算（现 `diffBudgetChars`）与自定义忽略 glob（`ignoreGlobs`，如 `*.pb.go`、`*.generated.ts`）暴露为预设配置项。
 
-- [ ] **FEAT-7 审阅历史全文展开与轻量持久化**
-  - 将设置面板中的近期建议从 5 条 160 字首行摘要升级为可展开全文，附带触发原因（`consult` / `step` / `stuck` / `final`）、结论标签及单次 token/耗时。
-  - 可选将轻量审阅统计与用量账本持久化，避免 Host 重启或重开会话后清零。
+- [x] **FEAT-7 审阅历史全文展开与轻量持久化**（v0.9.0）
+  - 将设置面板中的近期建议从 5 条 160 字首行摘要升级为可展开全文，附带触发原因（`consult` / `step` / `stuck` / `final` / `compaction`）、结论标签及单次 token/耗时。
+  - 轻量审阅统计、用量账本与需求清单持久化到 `~/.dsh/advisor-history.json`（原子写、有界、脱敏、不写回复正文），避免 Host 重启或重开会话后清零。
 
 - [x] **FEAT-8 自定义审阅规则快捷模板与可选仓库级规则文件**
   - 在规则编辑区上方提供常用一键标签（如最小改动、并发安全、向后兼容、安全边界）。
@@ -415,31 +451,31 @@ v1.0.0 解耦开放 + 评测基建 (NEXT-21/22/20/24/23/13)
 
 > 来源：2026-12-14 方向评审。以下条目与上方 `OPT` / `P3` / `FEAT` 不重复；涉及同一区域时在条目内注明关联项，排期见上方「[版本排期路线](#版本排期路线v073--v100)」。
 >
-> 已完成：`NEXT-19`（外发前脱敏，v0.7.3，见上方 [v0.7.3 一节](#v073--收口修复安全底线与-ci)）。
+> 已完成：`NEXT-19`（外发前脱敏，v0.7.3，见上方 [v0.7.3 一节](#v073--收口修复安全底线与-ci)）；`NEXT-1 ~ NEXT-5`、`NEXT-8`、`NEXT-9`（审阅质量内核，v0.9.0，见上方 [v0.9.0 一节](#v090--审阅质量内核升级)）。
 
 ### A · 审阅质量
 
-- [ ] **NEXT-1 分级的结构化审阅结论**
+- [x] **NEXT-1 分级的结构化审阅结论**（v0.9.0，见 [v0.9.0 一节](#v090--审阅质量内核升级)）
   - **位置**：[`index.js`](../index.js#L160-L195)（`ADVISOR_SYSTEM_PROMPT` / `MIDTASK_CHECK_REQUEST` / `FINAL_CHECK_REQUEST`）、[`index.js`](../index.js#L346)（`isNoConcerns`）、[`index.js`](../index.js#L1390)（`executeReview`）
   - **问题**：现在只有 `NO_CONCERNS` 和「有意见」两种结果，运行时无法区分「必须先修」和「顺手一提」，所有意见都以同样的力度注入。
   - **方案**：要求顾问在回答末尾附一个机器可读块（如 `<verdict>{"severity":"blocker|major|minor","checks":[...]}</verdict>`），解析失败时退回现有的纯文本行为。运行时按级别处理：`blocker` 拦住交付并要求主模型先处理，`minor` 只记录不打断。格式说明放在请求末尾，保持系统提示词前缀稳定（不破坏 P1-1）。
 
-- [ ] **NEXT-2 跟踪建议是否被采纳**
+- [x] **NEXT-2 跟踪建议是否被采纳**（v0.9.0）
   - **位置**：[`index.js`](../index.js#L697)（`transcriptEntries`）、[`index.js`](../index.js#L2174)（`tools/execute`）、[`state.js`](../state.js#L402)（`setTaskReviews`）
   - **问题**：系统提示词第 4 条只靠顾问自己读文本判断「采纳 / 合理拒绝 / 忽略」，运行时没有任何记录。
   - **方案**：基于 `NEXT-1` 的 `checks[]` 记下建议执行的命令或要读的文件，在 `tools/execute` 中匹配主模型后续有没有真的执行；交付复核时把未执行的 blocker 列进请求末尾重点追问；面板展示采纳率。
 
-- [ ] **NEXT-3 锚定需求清单**
+- [x] **NEXT-3 锚定需求清单**（v0.9.0）
   - **位置**：[`index.js`](../index.js#L779)（`fitTranscript`）、[`index.js`](../index.js#L1390)（`executeReview`）、[`client.js`](../client.js#L898)（`AdvisorDialogHost`）
   - **问题**：长任务里用户需求散在多条消息中，裁剪或压缩后容易丢；每次审阅都要顾问重新从全量转录稿里归纳需求。
   - **方案**：第一次审阅时让顾问额外输出需求清单（编号 + 原文引用），存入任务状态；之后每次审阅都附带这份清单，交付复核逐条核对；面板里可以查看，用户也能手动修正。用户发出新消息时标记清单「可能过期」，下次审阅时增量更新。
 
-- [ ] **NEXT-4 自动附带验证证据**
+- [x] **NEXT-4 自动附带验证证据**（v0.9.0）
   - **位置**：[`index.js`](../index.js#L697)（`transcriptEntries`）、[`index.js`](../index.js#L1154)（`collectRepositoryEvidence`）
   - **问题**：顾问只能依赖主模型复述「测试已通过」，或者在很长的转录稿里自己去找命令输出。
   - **方案**：从转录稿中识别最近一次测试 / lint / 类型检查命令（如 `npm test`、`pytest`、`tsc`、`cargo test`），抽出命令、退出码和末尾 N 行输出，整理成一张「验证证据卡」放在 diff 旁边；同时注明「这一轮改动之后有没有再跑过验证」。
 
-- [ ] **NEXT-5 按改动类型选审阅侧重点**
+- [x] **NEXT-5 按改动类型选审阅侧重点**（v0.9.0）
   - **位置**：[`index.js`](../index.js#L1056)（`prioritizeDiff`）、`reviewGuidelines` 注入处
   - **问题**：`reviewGuidelines` 是静态的，不同类型的改动需要的关注点不一样。
   - **方案**：根据 diff 涉及的路径和扩展名自动追加侧重点：前端 UI 要求先看最新截图，`migrations/` 看能否回滚和数据安全，鉴权 / 加密代码看安全边界，`.github/`、`Dockerfile` 看对 CI 和部署的影响。侧重点模板可以和 `FEAT-8` 的快捷模板共用。
@@ -456,12 +492,12 @@ v1.0.0 解耦开放 + 评测基建 (NEXT-21/22/20/24/23/13)
   - **问题**：固定每 10 个加权步巡检一次，方向一直正确时浪费钱，出过问题后又太稀疏。
   - **方案**：连续 K 次 `NO_CONCERNS` 后逐步拉长间隔（如 ×1.5，设上限），出现 major / blocker 后收紧到基础值的一半；`reviewEverySteps` 作为基准值，新增可选开关 `adaptiveInterval`。
 
-- [ ] **NEXT-8 更多风险信号提前触发**
+- [x] **NEXT-8 更多风险信号提前触发**（v0.9.0）
   - **位置**：[`index.js`](../index.js#L2174-L2240)（`tools/execute`）、[`index.js`](../index.js#L123)（`ERROR_STREAK_TRIGGER`）
   - **问题**：目前提前触发只看连续失败，主模型陷入「能跑通但在原地打转」时发现不了。
   - **方案**：新增几种信号：同一个文件在短时间内被反复改（thrash）、同一条命令重复执行、单次删除大量行、动了关键路径（`.github/`、`migrations/`、`auth*`、`*.lock` 以外的依赖清单）。每种信号可单独开关，统一走现有的 `stuck` 提前巡检通道，并在请求末尾说明触发原因。
 
-- [ ] **NEXT-9 上下文压缩后检查需求有没有丢**
+- [x] **NEXT-9 上下文压缩后检查需求有没有丢**（v0.9.0）
   - **位置**：`agent/*` 压缩事件监听（需确认 DSH 0.3 的压缩 hook 名称）、`NEXT-3` 需求清单
   - **问题**：预设里有压缩插件，长任务压缩后，早期需求和约束容易在摘要里丢掉，主模型自己察觉不到。
   - **方案**：压缩完成后让顾问拿压缩摘要对照需求清单检查一次，发现遗漏时以提醒的形式补回去；计入配额，并受 `maxConsultations` 约束。
