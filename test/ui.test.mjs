@@ -421,4 +421,81 @@ setRuntimeDefaults({ intervention: 'on_demand', reviewEverySteps: 10, timeoutSec
 const invalidTimeout = await call('/api/advisor-mode/state', request({ url: '/api/advisor-mode/state?sessionId=session-active&providers=0' }))
 assert.equal(invalidTimeout.json.timeoutSeconds, 300, 'an unusable configured value falls back')
 
+
+// 14. FEAT-1: the cancel and review routes exist, are loopback-only, require a
+// same-origin JSON POST, and delegate to the runtime's control surface.
+const { setRuntimeControls } = await import('../state.js')
+const controlCalls = []
+setRuntimeControls({
+  cancelReview: (rootId) => { controlCalls.push(['cancel', rootId]); return { ok: true, status: 200 } },
+  triggerManualReview: (rootId, options) => { controlCalls.push(['review', rootId, options]); return { ok: true, status: 202 } },
+})
+assert.ok(routes.has('/api/advisor-mode/cancel'))
+assert.ok(routes.has('/api/advisor-mode/review'))
+
+const noControls = await call('/api/advisor-mode/cancel', request({
+  method: 'POST',
+  remote: '10.0.0.8',
+  body: JSON.stringify({ sessionId: 'session-active' }),
+}))
+assert.equal(noControls.status, 403, 'cancel is loopback only')
+
+const cancelOk = await call('/api/advisor-mode/cancel', request({
+  method: 'POST',
+  body: JSON.stringify({ sessionId: 'session-active' }),
+}))
+assert.equal(cancelOk.status, 200)
+assert.equal(cancelOk.json.cancelled, true)
+// A subagent resolves to the root session, so the Dock of either window works.
+const cancelSub = await call('/api/advisor-mode/cancel', request({
+  method: 'POST',
+  body: JSON.stringify({ sessionId: 'session-sub' }),
+}))
+assert.equal(cancelSub.status, 200)
+assert.deepEqual(controlCalls.slice(-1)[0], ['cancel', 'session-active'])
+
+const cancelMissing = await call('/api/advisor-mode/cancel', request({
+  method: 'POST',
+  body: JSON.stringify({}),
+}))
+assert.equal(cancelMissing.status, 400)
+
+const cancelGet = await call('/api/advisor-mode/cancel', request({ url: '/api/advisor-mode/cancel' }))
+assert.equal(cancelGet.status, 405)
+
+const reviewOk = await call('/api/advisor-mode/review', request({
+  method: 'POST',
+  body: JSON.stringify({ sessionId: 'session-active', question: '  Is the retry sound?  ' }),
+}))
+assert.equal(reviewOk.status, 202)
+assert.equal(reviewOk.json.started, true)
+assert.deepEqual(controlCalls.slice(-1)[0], ['review', 'session-active', { question: '  Is the retry sound?  ' }])
+
+const reviewBlank = await call('/api/advisor-mode/review', request({
+  method: 'POST',
+  body: JSON.stringify({ sessionId: 'session-blank' }),
+}))
+assert.equal(reviewBlank.status, 400, 'a blank conversation cannot be reviewed')
+
+const reviewCrossOrigin = await call('/api/advisor-mode/review', request({
+  method: 'POST',
+  origin: 'https://evil.example',
+  body: JSON.stringify({ sessionId: 'session-active' }),
+}))
+assert.equal(reviewCrossOrigin.status, 403)
+
+const reviewWrongType = await call('/api/advisor-mode/review', request({
+  method: 'POST',
+  contentType: 'text/plain',
+  body: 'nope',
+}))
+assert.equal(reviewWrongType.status, 415)
+
+// 15. FEAT-4: the budget pause reaches the selector and its live stream.
+const { setTaskBudget } = await import('../state.js')
+setTaskBudget('session-active', { paused: true, spent: 5000, limit: 4000 })
+const budgetState = await call('/api/advisor-mode/state', request({ url: '/api/advisor-mode/state?sessionId=session-active&providers=0' }))
+assert.equal(budgetState.json.budgetPaused, true)
+assert.equal(budgetState.json.budget.limit, 4000)
+
 console.log('advisor-mode UI tests passed')

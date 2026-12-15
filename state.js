@@ -413,6 +413,33 @@ export function setTaskReviews(sessionId, summary) {
   publishSessionEvent({ sessionId, reviews: snapshot })
 }
 
+// ---------------------------------------------------------------------------
+// Runtime controls: the Host UI half asks the preset half to do something
+// ---------------------------------------------------------------------------
+//
+// The two halves are separate plugin rows and share nothing but this process.
+// A Dock button therefore publishes an intent here and the preset runtime,
+// which owns the in-flight calls, executes it.
+
+const CONTROLS_KEY = Symbol.for('dsh-advisor-mode.runtime-controls')
+
+/**
+ * Publish the runtime's control surface.
+ *
+ * @param controls - `{ cancelReview(rootId), triggerManualReview(rootId, options) }`.
+ * @returns a disposer that clears the slot only while it still holds `controls`.
+ */
+export function setRuntimeControls(controls) {
+  globalThis[CONTROLS_KEY] = controls
+  return () => {
+    if (globalThis[CONTROLS_KEY] === controls) globalThis[CONTROLS_KEY] = undefined
+  }
+}
+
+export function getRuntimeControls() {
+  return globalThis[CONTROLS_KEY]
+}
+
 /** Task-level token budget state shared with the Host UI (numbers only). */
 export function setTaskBudget(sessionId, budget) {
   if (typeof sessionId !== 'string' || sessionId.length === 0 || budget === undefined) return

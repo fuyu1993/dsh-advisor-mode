@@ -70,7 +70,22 @@ window.__ModuleLoader__.load({
           waitedPrefix: '已等待',
           interruptHint: duration => `单次最长 ${duration}，发送消息或点击停止可打断`,
           noConcerns: '顾问定期巡检：没有发现问题',
+          noConcernsManual: '顾问手动审阅：没有发现问题',
+          noConcernsPlan: '顾问方案把关：方案可以提交',
+          noConcernsRisk: '顾问风险前检：命令可以执行',
           unavailableHint: '顾问暂不可用',
+          cancelledHint: '已取消本次顾问咨询',
+          fallbackSuffix: ' · 备用路由',
+          budgetPausedHint: '本任务顾问 Token 预算已达上限，自动审阅已暂停；手动审阅仍可用。',
+          cancelAction: '取消咨询',
+          reviewNow: '立即审阅',
+          reviewNowHint: '让顾问现在审阅当前进展',
+          cancelRunningHint: '中断正在进行的顾问咨询',
+          planWaiting: '顾问方案把关中',
+          riskWaiting: '顾问风险前检中',
+          manualWaiting: '顾问手动审阅中',
+          stuckWaiting: '顾问异常巡检中',
+          manualDone: '顾问手动审阅完成',
           progressSuffix: '字',
           thinking: '思考中',
           writing: '生成中',
@@ -145,7 +160,22 @@ window.__ModuleLoader__.load({
           waitedPrefix: 'waiting',
           interruptHint: duration => `up to ${duration}; send a message or stop to interrupt`,
           noConcerns: 'Advisor periodic check: no concerns found',
+          noConcernsManual: 'Advisor manual review: no concerns found',
+          noConcernsPlan: 'Advisor plan review: the plan may be submitted',
+          noConcernsRisk: 'Advisor risk pre-check: the command may run',
           unavailableHint: 'Advisor unavailable',
+          cancelledHint: 'Advisor consultation cancelled',
+          fallbackSuffix: ' · backup route',
+          budgetPausedHint: 'This task reached its advisor token budget: automatic reviews are paused, manual review still works.',
+          cancelAction: 'Cancel',
+          reviewNow: 'Review now',
+          reviewNowHint: 'Ask the advisor to review the current progress',
+          cancelRunningHint: 'Interrupt the running advisor consultation',
+          planWaiting: 'Advisor reviewing the plan',
+          riskWaiting: 'Advisor risk pre-check',
+          manualWaiting: 'Advisor reviewing on request',
+          stuckWaiting: 'Advisor stuck check',
+          manualDone: 'Advisor manual review done',
           progressSuffix: ' chars',
           thinking: 'thinking',
           writing: 'writing',
@@ -203,6 +233,10 @@ window.__ModuleLoader__.load({
       .dsh-adv-dock-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       .dsh-adv-dock-close{border:0;background:transparent;color:inherit;cursor:pointer;font-size:14px;padding:0 4px;border-radius:6px;opacity:.75}
       .dsh-adv-dock-close:hover{opacity:1;background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12))}
+      .dsh-adv-dock-cancel{border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.3));background:transparent;color:inherit;border-radius:7px;padding:1px 8px;font:inherit;font-size:11px;cursor:pointer;flex:none}
+      .dsh-adv-dock-cancel:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12))}
+      .dsh-adv-dock[data-state=cancelled]{border-color:var(--dsw-alias-border-l2,rgba(127,127,127,.22));color:var(--dsw-alias-label-tertiary,#888)}
+      .dsh-adv-review-now{flex:none}
 
       .dsh-adv-overlay{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;background:rgba(0,0,0,.38);padding:16px}
       .dsh-adv-dialog{width:min(520px,calc(100vw - 32px));max-height:min(82vh,680px);display:flex;flex-direction:column;overflow:hidden;border-radius:16px;background:var(--dsw-alias-bg-module-platform,#fff);color:var(--dsw-alias-label-primary,#111);box-shadow:0 24px 64px rgba(0,0,0,.32);border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.22))}
@@ -347,6 +381,25 @@ window.__ModuleLoader__.load({
         return `${prefix}${live.progress}${copy.progressSuffix}`
       }
       return undefined
+    }
+
+    /** The dock/pill label for one running review kind. */
+    function waitingLabel(kind) {
+      if (kind === 'periodic') return copy.periodicWaiting
+      if (kind === 'stuck') return copy.stuckWaiting
+      if (kind === 'final') return copy.finalWaiting
+      if (kind === 'plan') return copy.planWaiting
+      if (kind === 'risk') return copy.riskWaiting
+      if (kind === 'manual') return copy.manualWaiting
+      return copy.waiting
+    }
+
+    /** The quiet-banner label for one settled review kind. */
+    function noConcernsLabel(kind) {
+      if (kind === 'manual') return copy.noConcernsManual
+      if (kind === 'plan') return copy.noConcernsPlan
+      if (kind === 'risk') return copy.noConcernsRisk
+      return copy.noConcerns
     }
 
     /** The configured single-call timeout, rendered for the "up to N" hint. */
@@ -720,6 +773,18 @@ window.__ModuleLoader__.load({
               emit()
             } catch {}
           })
+          es.addEventListener('budget', (event) => {
+            try {
+              const payload = JSON.parse(event.data)
+              const prev = bySession.get(sessionId) ?? {}
+              bySession.set(sessionId, {
+                ...prev,
+                ...(payload.budget === undefined ? {} : { budget: payload.budget }),
+                ...(payload.budget?.paused === true ? { budgetPaused: true } : {}),
+              })
+              emit()
+            } catch {}
+          })
           es.addEventListener('config', () => {
             void load(sessionId, false, false).catch(() => {})
           })
@@ -768,6 +833,9 @@ window.__ModuleLoader__.load({
                   reviewGuidelinesScope: next.reviewGuidelinesScope,
                   mainModel: next.mainModel,
                   mainProvider: next.mainProvider,
+                  budget: next.budget,
+                  budgetPaused: next.budgetPaused,
+                  maxTaskTokens: next.maxTaskTokens,
                   providers: prev.providers,
                 }
             bySession.set(key, merged)
@@ -802,6 +870,34 @@ window.__ModuleLoader__.load({
         emit()
         await load(sessionId, false, false).catch(() => {})
         return res
+      }
+
+      /** FEAT-1: ask the runtime to abort the running review. */
+      async function cancelReview(sessionId) {
+        const response = await fetch('/api/advisor-mode/cancel', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ ...(sessionId ? { sessionId } : {}) }),
+        })
+        const payload = await response.json().catch(() => ({}))
+        await load(sessionId, false, false).catch(() => {})
+        if (!response.ok) throw new Error(payload.error ?? `HTTP ${response.status}`)
+        return payload
+      }
+
+      /** FEAT-1: ask the runtime for a review right now. */
+      async function triggerReview(sessionId) {
+        const response = await fetch('/api/advisor-mode/review', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ ...(sessionId ? { sessionId } : {}) }),
+        })
+        const payload = await response.json().catch(() => ({}))
+        if (!response.ok) throw new Error(payload.error ?? `HTTP ${response.status}`)
+        await load(sessionId, false, false).catch(() => {})
+        return payload
       }
 
       function openDialog(sessionId, triggerEl = null) {
@@ -866,6 +962,8 @@ window.__ModuleLoader__.load({
         getDialog: () => ({ open: dialogOpen, sessionId: dialogSessionId }),
         getDismissedAt,
         dismissNoConcerns,
+        cancelReview,
+        triggerReview,
         ensureStyle,
         emit,
       }
@@ -1250,6 +1348,9 @@ window.__ModuleLoader__.load({
             spendLine === undefined
               ? null
               : h('div', { className: 'dsh-adv-spend', key: 'spend' }, `${copy.spendLabel}: ${spendLine}`),
+            state.budgetPaused === true || state.budget?.paused === true
+              ? h('div', { className: 'dsh-adv-warn', key: 'budget' }, copy.budgetPausedHint)
+              : null,
             state.reviews === undefined || state.reviews.reviews === 0
               ? null
               : h('div', { className: 'dsh-adv-spend', key: 'reviews' },
@@ -1418,6 +1519,28 @@ window.__ModuleLoader__.load({
                   ),
           ]),
           h('div', { className: 'dsh-adv-foot', key: 'foot' }, [
+            // FEAT-1: a review the user asks for, without changing the mode.
+            !isBlank && current !== null && current !== undefined
+              ? h('button', {
+                  key: 'review',
+                  type: 'button',
+                  className: 'dsh-adv-btn dsh-adv-review-action',
+                  disabled: busy || state.live?.status === 'running',
+                  title: copy.reviewNowHint,
+                  onClick: async () => {
+                    setBusy(true)
+                    setError(undefined)
+                    try {
+                      await store.triggerReview(sessionId)
+                      store.closeDialog()
+                    } catch (cause) {
+                      setError(cause instanceof Error ? cause.message : String(cause))
+                    } finally {
+                      setBusy(false)
+                    }
+                  },
+                }, copy.reviewNow)
+              : null,
             h('button', {
               key: 'refresh',
               type: 'button',
@@ -1464,7 +1587,7 @@ window.__ModuleLoader__.load({
 
       let textLabel
       if (running) {
-        const prefix = live.kind === 'periodic' ? copy.periodicWaiting : live.kind === 'final' ? copy.finalWaiting : copy.waiting
+        const prefix = waitingLabel(live.kind)
         textLabel = elapsedSec >= 2 ? `${prefix} · ${elapsedSec}s` : prefix
       } else if (modelName === undefined) {
         textLabel = copy.pick
@@ -1496,6 +1619,35 @@ window.__ModuleLoader__.load({
       h('span', { className: 'dsh-adv-pill-name' }, textLabel),
       isProactive && !running ? h('span', { className: 'dsh-adv-pill-tag' }, copy.proactiveTag) : null,
       isHybrid && !running ? h('span', { className: 'dsh-adv-pill-tag' }, copy.hybrid) : null)
+    }
+
+    /**
+     * FEAT-1: one-click "review now" beside the header pill.
+     *
+     * Visible only when the advisor is configured for an active conversation
+     * and nothing is running; the click starts a review without changing the
+     * intervention mode, and the result arrives through the dock.
+     */
+    function AdvisorReviewButton({ store, ctx, sessionId }) {
+      const state = useAdvisorSession(store, ctx, sessionId)
+      const [busy, setBusy] = useState(false)
+      if (!state.active || state.isBlank === true) return null
+      if (state.selection === undefined || state.selection === null) return null
+      if (state.live?.status === 'running') return null
+
+      return h('button', {
+        type: 'button',
+        className: 'dsh-adv-pill dsh-adv-review-now',
+        title: copy.reviewNowHint,
+        disabled: busy,
+        'data-running': busy,
+        onClick: () => {
+          setBusy(true)
+          void store.triggerReview(sessionId).catch(() => {}).finally(() => setBusy(false))
+        },
+      },
+      busy ? h('span', { className: 'dsh-adv-dot', 'aria-hidden': true }) : h(AdvisorGlyph),
+      h('span', { className: 'dsh-adv-pill-name' }, copy.reviewNow))
     }
 
     function AdvisorModelMenuOption({ store, ctx, sessionId, locked, dismiss }) {
@@ -1544,9 +1696,9 @@ window.__ModuleLoader__.load({
       const liveUpdatedAt = typeof live?.updatedAt === 'number' ? live.updatedAt : undefined
       useEffect(() => {
         if (running) return
-        if (liveStatus !== 'no_concerns' && liveStatus !== 'unavailable') return
+        if (liveStatus !== 'no_concerns' && liveStatus !== 'unavailable' && liveStatus !== 'cancelled') return
         if (liveUpdatedAt === undefined) return
-        const ttl = liveStatus === 'unavailable' ? 20_000 : 15_000
+        const ttl = liveStatus === 'unavailable' ? 20_000 : liveStatus === 'cancelled' ? 8_000 : 15_000
         const remaining = ttl - (Date.now() - liveUpdatedAt)
         if (remaining <= 0) return
         const id = window.setTimeout(() => setNow(Date.now()), remaining + 100)
@@ -1557,12 +1709,9 @@ window.__ModuleLoader__.load({
 
       if (running) {
         const secs = typeof live.startedAt === 'number' ? Math.max(0, Math.floor((now - live.startedAt) / 1000)) : 0
-        const head = live.kind === 'periodic'
-          ? copy.periodicWaiting
-          : live.kind === 'final'
-            ? copy.finalWaiting
-            : copy.waiting
+        const head = waitingLabel(live.kind)
         let line = `${head} (${live.model})`
+        if (live.fallback === true) line += copy.fallbackSuffix
         // One formatter for the dock and the in-flight card, so the two can
         // never describe the same call differently.
         const progressLine = formatLiveProgress(live)
@@ -1572,6 +1721,33 @@ window.__ModuleLoader__.load({
         return h('div', { className: 'dsh-adv-dock', role: 'status' }, [
           h('span', { className: 'dsh-adv-dot', key: 'd', 'aria-hidden': true }),
           h('span', { className: 'dsh-adv-dock-text', key: 't' }, line),
+          // FEAT-1: cancel the running consultation without sending a message.
+          h('button', {
+            key: 'cancel',
+            type: 'button',
+            className: 'dsh-adv-dock-cancel',
+            title: copy.cancelAction,
+            onClick: () => {
+              void store.cancelReview(sessionId).catch(() => {})
+            },
+          }, copy.cancelAction),
+        ])
+      }
+
+      // FEAT-1: the consultation was cancelled from here; say so briefly.
+      if (live.status === 'cancelled' && typeof live.updatedAt === 'number'
+        && live.updatedAt > store.getDismissedAt(sessionId)
+        && Date.now() - live.updatedAt < 8_000) {
+        return h('div', { className: 'dsh-adv-dock', role: 'status', 'data-state': 'cancelled' }, [
+          h(AdvisorGlyph, { key: 'g' }),
+          h('span', { className: 'dsh-adv-dock-text', key: 't' }, copy.cancelledHint),
+          h('button', {
+            key: 'x',
+            type: 'button',
+            className: 'dsh-adv-dock-close',
+            'aria-label': copy.close,
+            onClick: () => store.dismissNoConcerns(sessionId, live.updatedAt),
+          }, '×'),
         ])
       }
 
@@ -1600,7 +1776,7 @@ window.__ModuleLoader__.load({
         const stepPart = live.step !== undefined ? ` (${copy.stepPrefix}${live.step}${copy.stepSuffix})` : ''
         return h('div', { className: 'dsh-adv-dock', role: 'status' }, [
           h(AdvisorGlyph, { key: 'g' }),
-          h('span', { className: 'dsh-adv-dock-text', key: 't' }, `${copy.noConcerns}${stepPart}`),
+          h('span', { className: 'dsh-adv-dock-text', key: 't' }, `${noConcernsLabel(live.kind)}${stepPart}`),
           h('button', {
             key: 'x',
             type: 'button',
@@ -1779,7 +1955,10 @@ window.__ModuleLoader__.load({
           order: -20,
           inject: sessionId => ({ sessionId }),
         }, props => h(React.Fragment, null,
+          // children[0] stays the pill: the widget contract other code (and the
+          // tests) relies on.
           h(AdvisorPill, { store, ctx, sessionId: props.sessionId, placement: 'header' }),
+          h(AdvisorReviewButton, { store, ctx, sessionId: props.sessionId }),
           h(AdvisorDialogHost, { store, ctx, hostId: `header:${props.sessionId ?? ''}` }),
         )))
 
@@ -1832,12 +2011,18 @@ window.__ModuleLoader__.load({
                 const sid = session?.sessionId
                 const st = await store.load(sid, false)
                 const cur = st.selection
+                const runningReview = st.live?.status === 'running'
                 const rows = [
                   {
                     id: '__open_dialog__',
                     label: copy.cmdAdvanced,
                     detail: copy.cmdAdvancedDetail,
                   },
+                  // FEAT-1: the dock's two actions are reachable from the command.
+                  ...(st.isBlank === true || cur === null || cur === undefined
+                    ? []
+                    : [{ id: '__review_now__', label: copy.reviewNow, detail: copy.reviewNowHint }]),
+                  ...(runningReview ? [{ id: '__cancel_review__', label: copy.cancelAction, detail: copy.cancelRunningHint }] : []),
                   {
                     id: '__none__',
                     label: copy.noneRow,
@@ -1865,6 +2050,14 @@ window.__ModuleLoader__.load({
                 const sid = session?.sessionId
                 if (option.id === '__open_dialog__') {
                   store.openDialog(sid, null)
+                  return
+                }
+                if (option.id === '__review_now__') {
+                  await store.triggerReview(sid)
+                  return
+                }
+                if (option.id === '__cancel_review__') {
+                  await store.cancelReview(sid)
                   return
                 }
                 const st = store.sessionStatus(sid)

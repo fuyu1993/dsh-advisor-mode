@@ -132,6 +132,12 @@ export const PLAN_CHECK_REQUEST = `Additional rules for this plan review:
 - Name the concrete gap and the exact file, command or check that settles it. Do not rewrite the plan.
 - Reply with ONLY the exact token NO_CONCERNS when the plan is sound and may be approved as it stands.`
 
+/** Appended when the user asks for a review from the advisor panel. */
+export const MANUAL_CHECK_REQUEST = `Additional rules for this user-requested review:
+- The user pressed "review now": they want a fresh second opinion on the current state of the work, not a status report.
+- Focus on concrete requirement gaps, bugs and risks in what has been done so far, and name the exact check that settles each one.
+- Reply with ONLY the exact token NO_CONCERNS when the work is on a good track with no meaningful concern.`
+
 /** Appended to the opt-in pre-check of one high-risk shell command. */
 export const RISK_CHECK_REQUEST = `Additional rules for this command pre-check:
 - The main model is about to run the command below. Judge whether running it right now is safe and reversible in this repository's current state.

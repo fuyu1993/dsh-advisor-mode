@@ -65,16 +65,27 @@ export function createAdvisorRunner(deps) {
     }
   }
 
-  function interruptActiveCalls(rootId) {
+  /**
+   * Abort every in-flight review of one task.
+   *
+   * `reason` distinguishes a new user message (the normal turn interruption)
+   * from an explicit Dock cancel, so the live banner and the model-facing text
+   * can tell them apart.
+   * @returns whether anything was actually aborted.
+   */
+  function interruptActiveCalls(rootId, reason = 'user_message') {
     const set = activeCalls.get(rootId)
-    if (set === undefined) return
+    if (set === undefined) return false
+    let aborted = false
     for (const entry of set) {
       try {
-        entry.interruptByUser()
+        entry.interruptByUser(reason)
+        aborted = true
       } catch {
         // Ignore individual abort errors.
       }
     }
+    return aborted
   }
 
   function hasActiveCall(rootId) {
@@ -157,6 +168,7 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
   const controller = new AbortController()
   let timedOut = false
   let interruptedByUser = false
+  let interruptReason
   const timer = setTimeout(() => {
     timedOut = true
     controller.abort()
@@ -165,8 +177,9 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
   if (signal?.aborted) controller.abort()
   signal?.addEventListener('abort', abort, { once: true })
   const untrack = rootId === undefined ? () => {} : trackActiveCall(rootId, {
-    interruptByUser: () => {
+    interruptByUser: (reason) => {
       interruptedByUser = true
+      if (reason === 'user_cancel' && interruptReason === undefined) interruptReason = 'user_cancel'
       controller.abort()
     },
   })
@@ -301,8 +314,8 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
     if (signal?.aborted) reviewController.abort()
     signal?.addEventListener('abort', reviewAbort, { once: true })
     const untrackReview = rootId === undefined ? () => {} : trackActiveCall(rootId, {
-      interruptByUser: () => {
-        if (reviewInterrupt === undefined) reviewInterrupt = 'user_message'
+      interruptByUser: (reason) => {
+        if (reviewInterrupt === undefined) reviewInterrupt = reason ?? 'user_message'
         reviewController.abort()
       },
     })

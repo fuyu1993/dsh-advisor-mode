@@ -39,6 +39,7 @@ import {
   publishSessionEvent,
   resolveEffectiveConfig,
   routeLabel,
+  setRuntimeControls,
   setRuntimeDefaults,
   setTaskBudget,
 } from './state.js'
@@ -57,6 +58,7 @@ import { DEFAULT_DIFF_BUDGET_CHARS, workspaceFingerprint } from './git.js'
 import {
   ADVISOR_SYSTEM_PROMPT,
   FINAL_CHECK_REQUEST,
+  MANUAL_CHECK_REQUEST,
   MIDTASK_CHECK_REQUEST,
   MODE_PROTOCOL,
   RUNTIME_TEXT,
@@ -304,6 +306,28 @@ function applyAdvisorPreset(ctx, config = {}) {
    */
   const tasks = new Map()
 
+  /**
+   * Root session id → its live root Agent.
+   *
+   * A review the user triggers from the Dock needs an Agent to read the
+   * conversation from, and the Host's own `agents.list()` is not guaranteed on
+   * every version, so the runtime remembers the last root Agent it saw.
+   */
+  const agentsByRoot = new Map()
+
+  function rememberAgent(agent) {
+    if (agent === undefined || agent === null) return
+    if (agent.session?.header?.parentSession !== undefined) return
+    const id = agent.session?.header?.id
+    if (typeof id !== 'string' || id.length === 0) return
+    agentsByRoot.set(id, agent)
+    while (agentsByRoot.size > MAX_TRACKED_TASKS) {
+      const oldest = agentsByRoot.keys().next().value
+      if (oldest === undefined) break
+      agentsByRoot.delete(oldest)
+    }
+  }
+
   const stateOf = (rootId) => {
     let state = tasks.get(rootId)
     if (state === undefined) {
@@ -409,6 +433,97 @@ function applyAdvisorPreset(ctx, config = {}) {
     executeReview,
     gateConfig,
   })
+
+  /** The live root Agent for a task, needed to run a review the user asked for. */
+  function agentForRoot(rootId) {
+    if (typeof rootId !== 'string' || rootId.length === 0) return undefined
+    for (const candidate of liveAgents()) {
+      if (candidate === undefined || candidate === null) continue
+      if (isSubagentAgent(candidate)) continue
+      try {
+        if (rootIdOf(candidate) === rootId) return candidate
+      } catch {
+        // An Agent disposed mid-walk simply does not match.
+      }
+    }
+    return agentsByRoot.get(rootId)
+  }
+
+  /**
+   * FEAT-1: run one review because the user asked for it.
+   *
+   * Works in every intervention mode without switching it, and is a human
+   * override: it bypasses `declined`, the failure breaker and a paused token
+   * budget (only the task's consultation limit still applies).
+   */
+  function triggerManualReview(rootId, options = {}) {
+    const agent = agentForRoot(rootId)
+    if (agent === undefined) {
+      return { ok: false, status: 409, error: 'no live session is available to review' }
+    }
+    const effective = effectiveFor(agent)
+    const selection = effective.activeSelection
+    if (selection === undefined) {
+      return { ok: false, status: 400, error: 'no advisor model is selected for this session' }
+    }
+    const state = stateOf(effective.rootId ?? rootId)
+    if (runner.hasActiveCall(effective.rootId ?? rootId)) {
+      return { ok: false, status: 409, error: 'an advisor review is already running' }
+    }
+    if (state.consultations >= maxConsultations) {
+      return { ok: false, status: 429, error: `this task already used its ${maxConsultations} advisor consultations` }
+    }
+
+    const question = typeof options.question === 'string' && options.question.trim().length > 0
+      ? clip(options.question.trim(), 1_000)
+      : undefined
+    const cwd = agent.session?.header?.cwd
+    const request = [
+      '[review requested by the user from the advisor panel]',
+      ...cwd === undefined ? [] : [`Working directory: ${cwd}`],
+      question ?? 'The user asked for a review of the current progress. Check the work so far against their request.',
+      '',
+      MANUAL_CHECK_REQUEST,
+    ].join('\n')
+
+    // Start the review and answer immediately: the browser dismisses its busy
+    // state and the result arrives through the live status, SSE and reviews.
+    void executeReview({
+      agent,
+      selection,
+      systemPrompt: ADVISOR_SYSTEM_PROMPT,
+      requestText: request,
+      kind: 'manual',
+      signal: undefined,
+      withEvidence: true,
+    }).then((reviewed) => {
+      if (reviewed.interrupted || reviewed.unavailable || reviewed.noConcerns || reviewed.text.length === 0) return
+      try {
+        const runtimeText = RUNTIME_TEXT[detectLanguage(agent.session.deriveMessages())]
+        agent.steer(createNoticeMessage(
+          `[Advisor manual review (${routeLabel(reviewed.provider ?? selection.provider, reviewed.model ?? selection.model)})]
+
+${clip(reviewed.text, adviceMaxChars)}`,
+          runtimeText.manualSummary(reviewed.model ?? selection.model),
+        ))
+      } catch {
+        // Steering is best effort: the live banner already carries the advice.
+      }
+    }).catch(() => {
+      // The live status reports the failure; a detached review never rejects.
+    })
+    return { ok: true, status: 202 }
+  }
+
+  /** FEAT-1: abort the in-flight advisor review because the user clicked cancel. */
+  function cancelReview(rootId) {
+    if (typeof rootId !== 'string' || rootId.length === 0) return { ok: false, status: 400, error: 'sessionId is required' }
+    const cancelled = interruptActiveCalls(rootId, 'user_cancel')
+    return cancelled ? { ok: true, status: 200 } : { ok: false, status: 409, error: 'no advisor review is running' }
+  }
+
+  // Publish the controls for the Host UI half, which owns the buttons.
+  ctx.effect(() => setRuntimeControls({ cancelReview, triggerManualReview }), 'advisor-mode.controls')
 
   function effectiveFor(agent) {
     const rootId = rootIdOf(agent)
@@ -526,7 +641,7 @@ function applyAdvisorPreset(ctx, config = {}) {
     if (agent === undefined) return
     if (message?.role === 'user' && message?.source?.kind === 'user') {
       const rootId = rootIdOf(agent)
-      interruptActiveCalls(rootId)
+      interruptActiveCalls(rootId, 'user_message')
       // A new user message starts a new turn: the backup-route stickiness from
       // the previous turn must not carry over, and any plan approval cache is
       // stale once the user has spoken again.
@@ -540,6 +655,12 @@ function applyAdvisorPreset(ctx, config = {}) {
       }
     }
   }), 'advisor-mode.user-interrupt')
+
+  // Remember the live root Agent per task so a user-triggered review can find
+  // the conversation to read (FEAT-1).
+  ctx.effect(() => ctx.on('agent/created', ({ agent }) => {
+    rememberAgent(agent)
+  }), 'advisor-mode.agent-index')
 
   // FEAT-2: review a plan before it is submitted to the user, and (opt-in)
   // pre-check a high-risk shell command. Both fail open: a missing, failing or
@@ -671,6 +792,7 @@ function applyAdvisorPreset(ctx, config = {}) {
     // The mode lives in preferences the UI can change at any time, so every
     // proposed step re-derives this Agent's consultation tool set.
     offerConsultation(payload?.agent)
+    rememberAgent(payload?.agent)
     const decision = await next()
     if (!decision || decision.kind !== 'enter') return decision
     const agent = payload?.agent
@@ -772,6 +894,7 @@ function applyAdvisorPreset(ctx, config = {}) {
 
   ctx.effect(() => ctx.on('agent/turn-stopping', async ({ agent, turn, signal }) => {
     if (agent === undefined || agent.session?.header?.parentSession !== undefined) return
+    rememberAgent(agent)
     const effective = effectiveFor(agent)
     const selection = effective.activeSelection
     if (selection === undefined) return

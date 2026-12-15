@@ -15,6 +15,7 @@
 import {
   clearAdvisorSessionOverride,
   getLiveStatus,
+  getRuntimeControls,
   getRuntimeDefaults,
   getTaskBudget,
   getTaskReviews,
@@ -297,6 +298,71 @@ export function apply(ctx) {
       res.on?.('close', cleanup)
     },
   }), 'advisor-mode: events route')
+
+  // FEAT-1: the Dock's cancel button. Loopback + same-origin, like every other
+  // write route here; the runtime owns the in-flight call and does the aborting.
+  ctx.effect(() => webServer.register({
+    kind: 'exact',
+    path: '/api/advisor-mode/cancel',
+    handler: async (req, res) => {
+      if (!isLoopback(req)) return json(res, 403, { error: 'forbidden: loopback only' })
+      if (req.method !== 'POST') return json(res, 405, { error: 'method not allowed' })
+      if (!sameOrigin(req)) return json(res, 403, { error: 'forbidden: same-origin JSON writes only' })
+      if (!String(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) {
+        return json(res, 415, { error: 'content-type must be application/json' })
+      }
+      let body
+      try {
+        body = await readJson(req)
+      } catch (error) {
+        return json(res, 400, { error: error instanceof Error ? error.message : String(error) })
+      }
+      const sessionId = typeof body?.sessionId === 'string' && body.sessionId.length > 0 ? body.sessionId : undefined
+      if (sessionId === undefined) return json(res, 400, { error: 'sessionId is required' })
+      const session = ctx.get('sessions')?.get(sessionId)
+      const rootId = rootSessionIdOf(ctx, session) ?? sessionId
+      const controls = getRuntimeControls()
+      if (controls === undefined) return json(res, 503, { error: 'the advisor runtime is not loaded in this Host' })
+      const result = controls.cancelReview(rootId)
+      return json(res, result.ok ? 200 : 409, result.ok
+        ? { cancelled: true, sessionId: rootId }
+        : { cancelled: false, sessionId: rootId, error: result.error })
+    },
+  }), 'advisor-mode: cancel route')
+
+  // FEAT-1: "review now" from the panel. The review runs in the background and
+  // reports through the live status and SSE, so the answer is 202 at once.
+  ctx.effect(() => webServer.register({
+    kind: 'exact',
+    path: '/api/advisor-mode/review',
+    handler: async (req, res) => {
+      if (!isLoopback(req)) return json(res, 403, { error: 'forbidden: loopback only' })
+      if (req.method !== 'POST') return json(res, 405, { error: 'method not allowed' })
+      if (!sameOrigin(req)) return json(res, 403, { error: 'forbidden: same-origin JSON writes only' })
+      if (!String(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) {
+        return json(res, 415, { error: 'content-type must be application/json' })
+      }
+      let body
+      try {
+        body = await readJson(req)
+      } catch (error) {
+        return json(res, 400, { error: error instanceof Error ? error.message : String(error) })
+      }
+      const sessionId = typeof body?.sessionId === 'string' && body.sessionId.length > 0 ? body.sessionId : undefined
+      if (sessionId === undefined) return json(res, 400, { error: 'sessionId is required' })
+      const session = ctx.get('sessions')?.get(sessionId)
+      const { isBlank } = inspectSession(session)
+      if (isBlank) return json(res, 400, { error: 'this conversation has not started yet' })
+      const rootId = rootSessionIdOf(ctx, session) ?? sessionId
+      const controls = getRuntimeControls()
+      if (controls === undefined) return json(res, 503, { error: 'the advisor runtime is not loaded in this Host' })
+      const question = typeof body?.question === 'string' && body.question.trim().length > 0 ? body.question : undefined
+      const result = controls.triggerManualReview(rootId, question === undefined ? {} : { question })
+      return json(res, result.ok ? 202 : (result.status ?? 409), result.ok
+        ? { started: true, sessionId: rootId }
+        : { started: false, sessionId: rootId, error: result.error })
+    },
+  }), 'advisor-mode: review route')
 
   ctx.effect(() => webServer.register({
     kind: 'exact',
