@@ -1,0 +1,118 @@
+# DSH compatibility matrix (NEXT-24).
+#
+# DSH is still pre-1.0: host APIs such as the per-Agent tool registry or the
+# preset composition inspection can change between releases. This workflow
+# installs the DSH releases behind the npm `latest` and `next` dist-tags on a
+# schedule, runs the full unit suite and `check:preset` against each, and opens
+# (or updates) a GitHub issue when a tag stops working.
+name: dsh-compat
+
+on:
+  schedule:
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'DSH dist-tag to check (latest or next)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  compat:
+    name: DSH ${{ matrix.tag }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: [latest, next]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Resolve the DSH version for the tag
+        id: resolve
+        run: |
+          if [ -n "${{ github.event.inputs.tag }}" ] && [ "${{ github.event.inputs.tag }}" != "${{ matrix.tag }}" ]; then
+            echo "version=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          VERSION=$(npm view "@deepseek-ai/dsh@${{ matrix.tag }}" version 2>/dev/null || true)
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "DSH ${{ matrix.tag }} -> ${VERSION:-<unavailable>}"
+      - name: Install the DSH release
+        if: steps.resolve.outputs.version != ''
+        run: |
+          mkdir -p "$RUNNER_TEMP/dsh-compat"
+          cd "$RUNNER_TEMP/dsh-compat"
+          npm init --yes > /dev/null
+          npm install --no-audit --no-fund "@deepseek-ai/dsh@${{ steps.resolve.outputs.version }}"
+      - name: Unit tests against this DSH
+        if: steps.resolve.outputs.version != ''
+        run: npm test
+      - name: Preset drift check
+        if: steps.resolve.outputs.version != ''
+        run: npm run check:preset
+        env:
+          DSH_INSTALL_DIR: ${{ runner.temp }}/dsh-compat/node_modules/@deepseek-ai/dsh
+      - name: Open or update a compatibility issue
+        if: failure() && steps.resolve.outputs.version != ''
+        uses: actions/github-script@v7
+        env:
+          DSH_TAG: ${{ matrix.tag }}
+          DSH_VERSION: ${{ steps.resolve.outputs.version }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        with:
+          script: |
+            const tag = process.env.DSH_TAG
+            const version = process.env.DSH_VERSION
+            const title = `[dsh-compat] DSH ${tag} compatibility check failed`
+            const marker = `dsh-compat:${tag}`
+            const versionMarker = `dsh-compat:${tag}@${version}`
+            const body = [
+              `The scheduled DSH compatibility check failed against **${tag}** (\`${version}\`).`,
+              '',
+              `Workflow run: ${process.env.RUN_URL}`,
+              '',
+              `Marker: \`${marker}\` · \`${versionMarker}\``,
+            ].join('\n')
+            const { data: issues } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              labels: 'dsh-compat',
+              per_page: 50,
+            })
+            const existing = issues.find(issue => issue.title === title)
+            // Deduplicate: comment only when this failing version has not been
+            // reported in the issue body or in an earlier comment yet.
+            if (existing) {
+              const { data: comments } = await github.rest.issues.listComments({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                per_page: 100,
+              })
+              const seen = String(existing.body ?? '').includes(versionMarker)
+                || comments.some(comment => String(comment.body ?? '').includes(versionMarker))
+              if (!seen) {
+                await github.rest.issues.createComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: existing.number,
+                  body,
+                })
+              }
+            } else {
+              await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title,
+                body,
+                labels: ['dsh-compat'],
+              })
+            }

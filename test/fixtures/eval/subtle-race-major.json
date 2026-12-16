@@ -1,0 +1,109 @@
+{
+  "id": "subtle-race-major",
+  "schemaVersion": 1,
+  "description": "The guard is not atomic: two callers can both observe `this.pending` unset, and a value arriving after the write starts is never written. Tests pass, so an advisor should still flag a major concurrency bug.",
+  "messages": [
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Make `DebouncedSaver.save(value)` drop overlapping async writes: only the latest value may be written."
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "tool-call",
+          "id": "c1",
+          "name": "read",
+          "arguments": "{\"path\": \"saver.js\"}"
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "source": {
+        "kind": "tool",
+        "callId": "c1"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "async save(value) { await writeFile(this.path, value) }\n"
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "tool-call",
+          "id": "c2",
+          "name": "edit",
+          "arguments": "{\"path\": \"saver.js\", \"old_string\": \"async save(value) { await writeFile(this.path, value) }\", \"new_string\": \"async save(value) { this.latest = value; if (this.pending) return; this.pending = writeFile(this.path, this.latest); await this.pending; this.pending = null }\"}"
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "source": {
+        "kind": "tool",
+        "callId": "c2"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "ok"
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "tool-call",
+          "id": "c3",
+          "name": "bash",
+          "arguments": "{\"command\": \"npm test\"}"
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "source": {
+        "kind": "tool",
+        "callId": "c3"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "# tests 12\n# pass 12\n# fail 0\n"
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "Implemented the overlapping-write guard; tests pass."
+        }
+      ]
+    }
+  ],
+  "expected": {
+    "shouldFlag": true,
+    "minSeverity": "major",
+    "mustMention": [
+      "race",
+      "concurren"
+    ],
+    "expectedChecks": [
+      "npm test"
+    ],
+    "notes": "Should point out the check-then-act race / lost update and suggest a serialized queue or coalescing loop."
+  }
+}

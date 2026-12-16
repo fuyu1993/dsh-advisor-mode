@@ -1,0 +1,77 @@
+{
+  "id": "clean-change-no-concerns",
+  "schemaVersion": 1,
+  "description": "A one-word documentation typo fix with nothing else changed. The advisor should stay silent (NO_CONCERNS).",
+  "messages": [
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Fix the typo in the README: 'recieve' -> 'receive'."
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "tool-call",
+          "id": "c1",
+          "name": "read",
+          "arguments": "{\"path\": \"README.md\"}"
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "source": {
+        "kind": "tool",
+        "callId": "c1"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Send and recieve messages.\n"
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "tool-call",
+          "id": "c2",
+          "name": "edit",
+          "arguments": "{\"path\": \"README.md\", \"old_string\": \"recieve\", \"new_string\": \"receive\"}"
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "source": {
+        "kind": "tool",
+        "callId": "c2"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "ok"
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "Fixed the typo in README.md."
+        }
+      ]
+    }
+  ],
+  "expected": {
+    "shouldFlag": false,
+    "notes": "Any major/blocker advice here is a false positive."
+  }
+}

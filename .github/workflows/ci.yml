@@ -1,5 +1,6 @@
-# Continuous integration: unit tests on every push and pull request, plus the
-# preset drift check against the DSH release this package targets.
+# Continuous integration: unit tests and the JSDoc typecheck on every push and
+# pull request, plus the preset drift check against the DSH release this
+# package targets.
 #
 # The drift job installs `@deepseek-ai/dsh` from npm rather than using the
 # Desktop bundle: `check:preset` reads Standard's `standard.patch.yml` and
@@ -31,6 +32,19 @@ jobs:
       # The package has no runtime dependencies: its tests run on Node built-ins.
       - run: node --version
       - run: npm test
+
+  typecheck:
+    name: JSDoc typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      # Dev-only tooling (typescript + @types/node). No runtime dependencies are
+      # added to the published package.
+      - run: npm install --no-audit --no-fund --ignore-scripts
+      - run: npm run typecheck
 
   preset:
     name: preset drift

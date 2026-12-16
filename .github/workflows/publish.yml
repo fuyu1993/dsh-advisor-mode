@@ -21,23 +21,9 @@ jobs:
           node-version: '22'
           registry-url: 'https://registry.npmjs.org'
       - run: npm install -g npm@latest
-      - run: |
-          node test/advisor.test.mjs
-          node test/ui.test.mjs
-          node test/client.test.mjs
-          node test/shared.test.mjs
-          node test/git.test.mjs
-          node test/gates.test.mjs
-          node test/controls.test.mjs
-          node test/rules.test.mjs
-          node test/v080.test.mjs
-          node test/verdict.test.mjs
-          node test/signals.test.mjs
-          node test/requirements.test.mjs
-          node test/history.test.mjs
-          node test/v010.test.mjs
-          node test/routes-v010.test.mjs
-          node test/client-v010.test.mjs
+      - run: npm test
+      - run: npm install --no-audit --no-fund --ignore-scripts
+      - run: npm run typecheck
       # Trusted Publishing (OIDC) is preferred: npm exchanges the workflow's
       # id-token for a short-lived publish token, so no OTP is needed. Until the
       # package's Trusted Publisher is configured on npm, fall back to the

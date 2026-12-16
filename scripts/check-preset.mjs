@@ -25,6 +25,9 @@ import { fileURLToPath } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SELF = '@fuyu1993/dsh-advisor-mode'
+// v1.0.0 (NEXT-21): the runtime is also exported as the standalone subpath
+// `@fuyu1993/dsh-advisor-mode/core`, which is what the preset row mounts.
+const SELF_NAMES = new Set([SELF, `${SELF}/core`])
 const INSTALL_DIR = process.env.DSH_INSTALL_DIR
   ?? '/Applications/DeepSeek Harness.app/Contents/Resources/app.asar/dsh/node_modules/@deepseek-ai/dsh'
 
@@ -126,7 +129,7 @@ for (const entry of standard) {
 }
 for (const entry of ours) {
   // The advisor row is the one intentional addition to Standard's inventory.
-  if (entry.name === SELF) continue
+  if (SELF_NAMES.has(entry.name)) continue
   const twin = standardById.get(entry.id)
   if (standard.length > 0 && twin === undefined) {
     console.error(`extra row: advisor has id "${entry.id}" (${entry.name}), Standard does not.`)
@@ -147,13 +150,36 @@ try {
 }
 
 for (const entry of ours) {
-  if (entry.name === SELF) continue
+  if (SELF_NAMES.has(entry.name)) continue
   try {
     resolvePackage(requireFrom, entry.name)
   } catch {
     console.error(`unresolved package: row "${entry.id}" names ${entry.name}, which this DSH installation does not ship.`)
     failures++
   }
+}
+
+// v1.0.0: the package's own exports must point at existing files, so a rename
+// of the core / UI entry points cannot silently break the preset row.
+try {
+  const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+  for (const key of ['./core', '.']) {
+    const target = manifest.exports?.[key]
+    if (typeof target !== 'string') {
+      console.error(`package exports: missing "${key}" entry in package.json.`)
+      failures++
+      continue
+    }
+    try {
+      readFileSync(join(root, target))
+    } catch {
+      console.error(`package exports: "${key}" points at ${target}, which does not exist.`)
+      failures++
+    }
+  }
+} catch (error) {
+  console.error(`check:preset: cannot read package.json (${error.message}).`)
+  failures++
 }
 
 if (failures > 0) {

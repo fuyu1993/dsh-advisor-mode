@@ -17,7 +17,11 @@
 window.__ModuleLoader__.load({
   id: '@fuyu1993/dsh-advisor-mode',
   factory(require) {
+    // The browser bundle is injected by DSH at runtime; the JSDoc `tsc --checkJs`
+    // pass (NEXT-24) does not ship React typings, so these two handles are any.
+    /** @type {any} */
     const React = require('react')
+    /** @type {any} */
     const ReactDOM = require('react-dom')
     const h = React.createElement
     const { useEffect, useMemo, useRef, useState } = React
@@ -89,6 +93,9 @@ window.__ModuleLoader__.load({
           thinking: '思考中',
           writing: '生成中',
           sameModelHint: '与当前主模型相同，建议换一个不同或更强的模型以获得交叉视角。',
+          restrictedBadge: '受限',
+          restrictedHint: '受限模式：该顾问供应商被标记为不可信，只发送脱敏后的对话，不附带仓库 Diff、仓库规则、未跟踪文件摘录与图片。',
+          chatRestrictedHint: '受限模式：该顾问只看到脱敏后的对话，不会附带仓库 Diff 或图片。',
           intervalCustom: '当前',
           intervalApply: '应用',
           followDefault: '跟随全局默认',
@@ -245,6 +252,9 @@ window.__ModuleLoader__.load({
           thinking: 'thinking',
           writing: 'writing',
           sameModelHint: 'Same model as the main agent — pick a different one for a real second opinion.',
+          restrictedBadge: 'Restricted',
+          restrictedHint: 'Restricted mode: this advisor provider is marked untrusted. Only the redacted conversation is sent — no repository diff, repository rules, untracked file excerpts or images.',
+          chatRestrictedHint: 'Restricted mode: this advisor only sees the redacted conversation, without the repository diff or images.',
           intervalCustom: 'current',
           intervalApply: 'Apply',
           followDefault: 'Follow the global default',
@@ -382,6 +392,7 @@ window.__ModuleLoader__.load({
       .dsh-adv-pill[data-running=true]{border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary,#2ea8fb) 55%,transparent)}
       .dsh-adv-pill-name{overflow:hidden;text-overflow:ellipsis}
       .dsh-adv-pill-tag{font-size:10px;padding:1px 5px;border-radius:999px;background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#2ea8fb) 14%,transparent);color:var(--dsw-alias-state-business-primary,#2ea8fb);flex:none}
+      .dsh-adv-pill-tag[data-warn=true]{background:color-mix(in srgb,var(--dsw-alias-state-warning-primary,#d97706) 15%,transparent);color:var(--dsw-alias-state-warning-primary,#d97706)}
       .dsh-adv-dot{width:6px;height:6px;border-radius:999px;background:var(--dsw-alias-state-business-primary,#2ea8fb);flex:none;animation:dsh-adv-pulse 1.2s ease-in-out infinite}
       @keyframes dsh-adv-pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.82)}}
 
@@ -804,6 +815,11 @@ window.__ModuleLoader__.load({
         return false
       }
 
+      // NEXT-21: presets whose composition mounts the advisor runtime. The Host
+      // reports them in /state; `advisor` stays the default for older Hosts and
+      // before the first load settles.
+      let knownAdvisorPresets = new Set(['advisor'])
+
       function sessionStatus(sessionId) {
         const key = sessionId ?? '__global__'
         const fetched = bySession.get(key)
@@ -812,7 +828,9 @@ window.__ModuleLoader__.load({
         const reactivePreset = summary?.projectionValues?.agentPreset
         const active = !subagent && (
           typeof reactivePreset === 'string'
-            ? reactivePreset === 'advisor'
+            ? (fetched !== undefined && fetched.preset === reactivePreset && typeof fetched.active === 'boolean'
+                ? fetched.active
+                : knownAdvisorPresets.has(reactivePreset))
             : (fetched?.active ?? false)
         )
         const isBlank = typeof summary?.blank === 'boolean'
@@ -1056,10 +1074,18 @@ window.__ModuleLoader__.load({
               const payload = JSON.parse(event.data)
               const prev = bySession.get(sessionId) ?? {}
               const live = payload.live === null ? undefined : payload.live
-              bySession.set(sessionId, {
+              // NEXT-20: the running status carries whether the call that is
+              // actually answering is restricted, which may differ from the
+              // selected route after a fallback switch.
+              // Derive the in-flight restriction from the latest live status on
+              // every event so a trusted call after a restricted fallback clears
+              // the badge (the runner omits `restricted` when false).
+              const merged = {
                 ...prev,
                 live,
-              })
+                liveRestricted: live !== undefined && live.restricted === true,
+              }
+              bySession.set(sessionId, merged)
               maybeNotify(sessionId, live)
               emit()
             } catch {}
@@ -1162,6 +1188,7 @@ window.__ModuleLoader__.load({
                   // A response omits a field when it is now absent; the merge
                   // must not resurrect the previous value.
                   live: next.live,
+                  liveRestricted: next.live !== undefined && next.live.restricted === true,
                   usage: next.usage,
                   spend: next.spend,
                   reviews: next.reviews,
@@ -1183,6 +1210,10 @@ window.__ModuleLoader__.load({
                   adaptiveInterval: next.adaptiveInterval,
                   interval: next.interval ?? prev.interval,
                   requirements: next.requirements,
+                  active: next.active ?? prev.active,
+                  restricted: next.restricted,
+                  preset: next.preset ?? prev.preset,
+                  advisorPresets: next.advisorPresets ?? prev.advisorPresets,
                   providers: prev.providers,
                 }
             // A local stance / requirement edit happened while this GET was in
@@ -1196,6 +1227,9 @@ window.__ModuleLoader__.load({
             if (prev !== undefined) {
               if (prev.chatMessages !== undefined) merged.chatMessages = prev.chatMessages
               if (prev.chatBusy !== undefined) merged.chatBusy = prev.chatBusy
+            }
+            if (Array.isArray(merged.advisorPresets) && merged.advisorPresets.length > 0) {
+              knownAdvisorPresets = new Set(merged.advisorPresets.map(String))
             }
             bySession.set(key, merged)
             emit()
@@ -1224,6 +1258,8 @@ window.__ModuleLoader__.load({
             reviewGuidelines: res.reviewGuidelines,
             reviewGuidelinesDisabled: res.reviewGuidelinesDisabled,
             reviewGuidelinesScope: res.reviewGuidelinesScope,
+            restricted: res.restricted,
+            liveRestricted: false,
           })
         }
         emit()
@@ -1424,6 +1460,7 @@ window.__ModuleLoader__.load({
           if (typeof Blob !== 'undefined' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' && typeof document !== 'undefined' && typeof document.createElement === 'function') {
             const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' })
             const url = URL.createObjectURL(blob)
+            /** @type {any} */
             const anchor = document.createElement('a')
             anchor.href = url
             anchor.download = filename
@@ -1454,7 +1491,7 @@ window.__ModuleLoader__.load({
       return {
         // Test seam: deliver a live status without an EventSource.
         injectLive(sessionId, live) {
-          bySession.set(sessionId, { ...(bySession.get(sessionId) ?? {}), live })
+          bySession.set(sessionId, { ...(bySession.get(sessionId) ?? {}), live, liveRestricted: live !== undefined && live.restricted === true })
           maybeNotify(sessionId, live)
           emit()
         },
@@ -1912,6 +1949,7 @@ window.__ModuleLoader__.load({
       }
       const chatPane = h('div', { className: 'dsh-adv-chat', key: 'chat' }, [
         h('div', { className: 'dsh-adv-hint', key: 'hint' }, copy.chatHint),
+        state.restricted === true ? h('div', { className: 'dsh-adv-warn dsh-adv-restricted-hint', key: 'restricted' }, copy.chatRestrictedHint) : null,
         h('div', { className: 'dsh-adv-chat-list', key: 'list' }, chatMessages.length === 0
           ? h('div', { className: 'dsh-adv-hint', key: 'empty' }, copy.chatEmpty)
           : chatMessages.map((item, index) => h('div', {
@@ -2107,6 +2145,7 @@ window.__ModuleLoader__.load({
                 : intervention === 'proactive' ? copy.proactiveHint
                   : copy.onDemandHint),
             sameAsMain ? h('div', { className: 'dsh-adv-warn', key: 'same' }, copy.sameModelHint) : null,
+            state.restricted === true ? h('div', { className: 'dsh-adv-warn dsh-adv-restricted-hint', key: 'restricted' }, copy.restrictedHint) : null,
             showAdaptive && typeof copy.adaptiveInterval === 'function'
               ? h('div', { className: 'dsh-adv-hint dsh-adv-adaptive', key: 'adaptive' }, copy.adaptiveInterval(intervalInfo.effective))
               : null,
@@ -2359,6 +2398,7 @@ window.__ModuleLoader__.load({
                                   ? h('span', { className: 'dsh-adv-badge', 'data-warn': true, key: 'lctx' }, copy.largeCtxBadge)
                                   : null,
                                 model.supportsImages ? h('span', { className: 'dsh-adv-badge', key: 'vis' }, copy.visionBadge) : null,
+                                model.restricted ? h('span', { className: 'dsh-adv-badge', 'data-warn': true, key: 'restricted', title: copy.restrictedHint }, copy.restrictedBadge) : null,
                               ]),
                               h('span', { className: 'dsh-adv-id', key: 'id' }, `${provider.provider} / ${model.model}`),
                             ]),
@@ -2475,6 +2515,10 @@ window.__ModuleLoader__.load({
 
       const modelName = resolveDisplayName(state)
       const effort = state.selection && state.selection.reasoningEffort
+      // A running call reports the route that is actually answering (which may
+      // be a restricted fallback); once it settles, the badge follows the
+      // currently selected route again.
+      const restrictedNow = state.restricted === true || (state.live?.status === 'running' && state.live?.restricted === true)
       const isProactive = state.intervention === 'proactive'
       const isHybrid = state.intervention === 'hybrid'
       const elapsedSec = running && typeof live.startedAt === 'number'
@@ -2499,6 +2543,7 @@ window.__ModuleLoader__.load({
         copy.title,
         modelName === undefined ? copy.pick : `${copy.seat}: ${modelName}${effort ? ` (${effort})` : ''}`,
         `${copy.interventionLabel}: ${modeLabel}`,
+        ...(restrictedNow ? [copy.restrictedHint] : []),
         ...(spendText === undefined ? [] : [spendText]),
       ].join(' · ')
 
@@ -2513,6 +2558,7 @@ window.__ModuleLoader__.load({
       },
       running ? h('span', { className: 'dsh-adv-dot', 'aria-hidden': true }) : h(AdvisorGlyph),
       h('span', { className: 'dsh-adv-pill-name' }, textLabel),
+      restrictedNow && !running ? h('span', { className: 'dsh-adv-pill-tag', 'data-warn': 'true', title: copy.restrictedHint }, copy.restrictedBadge) : null,
       isProactive && !running ? h('span', { className: 'dsh-adv-pill-tag' }, copy.proactiveTag) : null,
       isHybrid && !running ? h('span', { className: 'dsh-adv-pill-tag' }, copy.hybrid) : null)
     }
@@ -2608,6 +2654,7 @@ window.__ModuleLoader__.load({
         const head = waitingLabel(live.kind)
         let line = `${head} (${live.model})`
         if (live.fallback === true) line += copy.fallbackSuffix
+        if (live.restricted === true) line += ` · ${copy.restrictedBadge}`
         // One formatter for the dock and the in-flight card, so the two can
         // never describe the same call differently.
         const progressLine = formatLiveProgress(live)
@@ -3039,13 +3086,14 @@ window.__ModuleLoader__.load({
                     ...(cur === null ? { active: true } : {}),
                   },
                 ]
+                const modelRows = []
                 for (const p of st.providers ?? []) {
                   if (p.error !== undefined) continue
                   const gLabel = p.name ?? p.provider
                   for (const m of p.models ?? []) {
                     const active = cur !== null && cur !== undefined
                       && cur.provider === p.provider && cur.model === m.model
-                    rows.push({
+                    modelRows.push({
                       id: `${p.provider}/${m.model}`,
                       label: m.name ?? m.model,
                       group: { name: p.provider, label: gLabel },
@@ -3053,7 +3101,7 @@ window.__ModuleLoader__.load({
                     })
                   }
                 }
-                return rows
+                return [...rows, ...modelRows]
               },
               onSelect: async (option, session) => {
                 const sid = session?.sessionId

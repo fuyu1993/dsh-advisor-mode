@@ -432,12 +432,23 @@ export function collectUntrackedExcerpts(cwd, entries, charBudget, options = {})
 }
 
 /**
+ * @typedef {object} RepositoryEvidenceOptions
+ * @property {number} [charBudget] per-tree character budget.
+ * @property {string[]} [ignoreGlobs] extra path globs to skip.
+ * @property {{ head?: string, files?: Map<string, string> }} [previousSnapshot] snapshot from the last successful review of this tree.
+ */
+
+/**
  * Collect a bounded, ground-truth change summary for a review.
  *
  * The advisor has no filesystem, so a review of "the work" that only sees the
  * main model's own retelling can miss what actually landed on disk — exactly
  * through the scripted edits that no tool result shows verbatim. This is
  * read-only, budgeted, and returns undefined whenever git cannot answer.
+ *
+ * @param {string} cwd working tree to inspect.
+ * @param {AbortSignal | undefined} signal cancellation signal.
+ * @param {RepositoryEvidenceOptions | number} [options] budget / ignore / snapshot options.
  */
 export async function collectRepositoryEvidence(cwd, signal, options = {}) {
   if (typeof cwd !== 'string' || cwd.length === 0) return undefined

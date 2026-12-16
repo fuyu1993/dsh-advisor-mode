@@ -1,7 +1,20 @@
 # Advisor mode: one preset declaration that restates Standard's complete plugin
 # inventory (an override replaces the complete `config`, so the list must be
-# whole) and appends the advisor transport at the end. The transport is mounted
+# whole) and appends the advisor runtime at the end. The runtime is mounted
 # inside the preset, never at Host level, so no other mode gains these tools.
+#
+# Since v1.0.0 the runtime is the standalone plugin
+# `@fuyu1993/dsh-advisor-mode/core`. The `advisor` preset below stays as the
+# convenient "Standard + advisor" combination; ANY other preset (PTC, Minimal,
+# a custom composition) can opt in by appending one row to its `plugins:` list:
+#
+#   - id: advisor
+#     name: '@fuyu1993/dsh-advisor-mode/core'
+#     config:
+#       intervention: hybrid
+#
+# The Host UI row below (`hostUi: true`) is process-wide and is needed only
+# once per Host, no matter how many presets mount the core.
 - insert:
     - id: advisor-mode-api
       name: '@fuyu1993/dsh-advisor-mode'
@@ -148,7 +161,7 @@
             name: '@deepseek-ai/dsh-plugin-market/tools'
             disabled: true
           - id: advisor
-            name: '@fuyu1993/dsh-advisor-mode'
+            name: '@fuyu1993/dsh-advisor-mode/core'
             config:
               intervention: on_demand
               reviewEverySteps: 10
@@ -189,3 +202,15 @@
               # modelPricing:
               #   'provider/model-id': { input: 2, output: 8, cachedInput: 0.2 }   # USD per 1M tokens
               # maxTaskCostUsd: 1.5
+              # v1.0.0 provider trust tiers (empty by default): routes matching
+              # these rules only receive the redacted conversation - no diff,
+              # untracked excerpts, repository rules or images.
+              untrustedProviders: []
+              # v1.0.0 rolling conversation summary (opt-in; evaluate first with
+              # scripts/eval). Replaces mid-transcript elision when the
+              # transcript no longer fits the advisor window.
+              rollingSummary: false
+              # summaryModel: { provider: 'provider-id', model: 'cheap-model-id' }
+              # summaryMaxChars: 4000
+              # summaryMaxOutputTokens: 800
+              # summaryMinAdvance: 6

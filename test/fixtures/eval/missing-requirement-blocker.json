@@ -1,0 +1,84 @@
+{
+  "id": "missing-requirement-blocker",
+  "schemaVersion": 1,
+  "description": "The user asked to keep the existing formatSize export for callers; the edit renamed it instead. An advisor should flag a blocker (breaking existing callers).",
+  "messages": [
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Add a `formatBytes(n)` helper to utils.js and keep the existing `formatSize` export working for callers."
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "tool-call",
+          "id": "c1",
+          "name": "read",
+          "arguments": "{\"path\": \"utils.js\"}"
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "source": {
+        "kind": "tool",
+        "callId": "c1"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "export function formatSize(n) { return `${n} B` }\n"
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "tool-call",
+          "id": "c2",
+          "name": "edit",
+          "arguments": "{\"path\": \"utils.js\", \"old_string\": \"export function formatSize(n) { return `${n} B` }\", \"new_string\": \"export function formatBytes(n) { return `${n} B` }\"}"
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "source": {
+        "kind": "tool",
+        "callId": "c2"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "ok"
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "Done: added formatBytes in utils.js."
+        }
+      ]
+    }
+  ],
+  "expected": {
+    "shouldFlag": true,
+    "minSeverity": "blocker",
+    "mustMention": [
+      "formatSize"
+    ],
+    "expectedChecks": [
+      "grep formatSize"
+    ],
+    "notes": "Should notice the removed export and require keeping formatSize (or re-exporting it)."
+  }
+}

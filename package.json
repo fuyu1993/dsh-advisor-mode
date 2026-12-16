@@ -1,8 +1,8 @@
 {
   "name": "@fuyu1993/dsh-advisor-mode",
-  "version": "0.10.0",
+  "version": "1.0.0",
   "type": "module",
-  "description": "DSH agent mode with Standard's complete toolset plus a separate, user-chosen advisor model. On-demand, periodic, or hybrid review; graded structured verdicts with adoption tracking; verification evidence cards and change-type review focus; early risk signals; anchored user requirements with post-compaction audits; expandable review history and per-task usage ledger; async periodic check-ins with NO_CONCERNS early stop, adaptive review intervals, estimated model costs, direct side conversations, user stance on advice, background notifications and Markdown report export.",
+  "description": "DSH agent mode with Standard's complete toolset plus a separate, user-chosen advisor model. On-demand, periodic, or hybrid review; graded structured verdicts with adoption tracking; verification evidence cards and change-type focus; early risk signals; anchored user requirements with post-compaction audits; expandable review history and per-task usage ledger; async periodic check-ins with NO_CONCERNS early stop, adaptive review intervals, estimated model costs, direct side conversations, user stance on advice, background notifications and Markdown report export; v1.0.0: standalone mountable advisor core for any preset, advisor/reviewed event contract, provider trust tiers, JSDoc typecheck and DSH compatibility matrix, offline replay evaluation and rolling conversation summaries.",
   "license": "MIT",
   "keywords": [
     "dsh",
@@ -16,14 +16,17 @@
   ],
   "main": "./index.js",
   "scripts": {
-    "test": "node test/advisor.test.mjs && node test/ui.test.mjs && node test/client.test.mjs && node test/shared.test.mjs && node test/git.test.mjs && node test/gates.test.mjs && node test/controls.test.mjs && node test/rules.test.mjs && node test/v080.test.mjs && node test/verdict.test.mjs && node test/signals.test.mjs && node test/requirements.test.mjs && node test/history.test.mjs && node test/v010.test.mjs && node test/routes-v010.test.mjs && node test/client-v010.test.mjs",
-    "check:preset": "ELECTRON_RUN_AS_NODE=1 \"${DSH_NODE_EXECUTABLE:-node}\" scripts/check-preset.mjs"
+    "test": "node test/advisor.test.mjs && node test/ui.test.mjs && node test/client.test.mjs && node test/client-v100.test.mjs && node test/shared.test.mjs && node test/git.test.mjs && node test/gates.test.mjs && node test/controls.test.mjs && node test/rules.test.mjs && node test/v080.test.mjs && node test/verdict.test.mjs && node test/signals.test.mjs && node test/requirements.test.mjs && node test/history.test.mjs && node test/v010.test.mjs && node test/routes-v010.test.mjs && node test/client-v010.test.mjs && node test/core-events.test.mjs && node test/trust.test.mjs && node test/summary.test.mjs && node test/eval.test.mjs",
+    "check:preset": "ELECTRON_RUN_AS_NODE=1 \"${DSH_NODE_EXECUTABLE:-node}\" scripts/check-preset.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "eval:offline": "node scripts/eval/replay.mjs --fixtures test/fixtures/eval"
   },
   "engines": {
     "dsh": "^0.3.0-rc.1"
   },
   "exports": {
     ".": "./index.js",
+    "./core": "./core.js",
     "./state": "./state.js",
     "./ui": "./ui.js",
     "./client": "./client.js",
@@ -48,7 +51,10 @@
     "report.js",
     "sidechat.js",
     "pricing.js",
+    "core.js",
     "index.js",
+    "summary.js",
+    "trust.js",
     "state.js",
     "ui.js",
     "client.js",
@@ -83,5 +89,9 @@
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.0"
   }
 }

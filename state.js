@@ -437,8 +437,66 @@ export function setRuntimeControls(controls) {
   }
 }
 
-export function getRuntimeControls() {
-  return globalThis[CONTROLS_KEY]
+// NEXT-21: several presets may mount the advisor core in one Host (the built-in
+// `advisor` preset plus, say, PTC with a core row). Each mounted core registers
+// itself here with a `hasSession(rootId)` probe, so the Host UI routes ask the
+// instance that actually owns the session instead of whichever loaded last.
+const INSTANCES_KEY = Symbol.for('dsh-advisor-mode.runtime-instances')
+if (globalThis[INSTANCES_KEY] === undefined) globalThis[INSTANCES_KEY] = new Set()
+
+/**
+ * Register one mounted advisor core instance.
+ *
+ * @param instance - `{ controls, defaults, hasSession(rootId): boolean }`.
+ * @returns a disposer removing exactly this registration.
+ */
+export function registerRuntimeInstance(instance) {
+  if (instance === undefined || instance === null) return () => {}
+  globalThis[INSTANCES_KEY].add(instance)
+  return () => {
+    globalThis[INSTANCES_KEY].delete(instance)
+  }
+}
+
+function runtimeInstances() {
+  return [...globalThis[INSTANCES_KEY]]
+}
+
+/**
+ * Resolve the runtime controls for one task (or the legacy single slot).
+ * Prefers the instance that owns `rootId`, then the legacy slot, then the most
+ * recently registered instance.
+ */
+export function getRuntimeControls(rootId) {
+  if (typeof rootId === 'string' && rootId.length > 0) {
+    for (const instance of runtimeInstances()) {
+      try {
+        if (instance.hasSession?.(rootId) === true && instance.controls !== undefined) return instance.controls
+      } catch {}
+    }
+  }
+  // The legacy single slot wins over a generic instance when no rootId was
+  // given (existing callers/tests expect setRuntimeControls/undefined), and is
+  // the fallback for a task no mounted instance claims.
+  if (globalThis[CONTROLS_KEY] !== undefined) return globalThis[CONTROLS_KEY]
+  const instances = runtimeInstances()
+  if (rootId !== undefined) {
+    for (const instance of instances) {
+      if (instance.controls !== undefined) return instance.controls
+    }
+  }
+  return undefined
+}
+
+/** Whether any mounted advisor core owns state for this task. */
+export function hasActiveRuntimeSession(rootId) {
+  if (typeof rootId !== 'string' || rootId.length === 0) return false
+  for (const instance of runtimeInstances()) {
+    try {
+      if (instance.hasSession?.(rootId) === true) return true
+    } catch {}
+  }
+  return false
 }
 
 /**
@@ -537,10 +595,31 @@ export function clearAdvisorSessionOverride(sessionId) {
  */
 export function setRuntimeDefaults(defaults) {
   globalThis[DEFAULTS_KEY] = defaults
+  return () => {
+    if (globalThis[DEFAULTS_KEY] === defaults) globalThis[DEFAULTS_KEY] = undefined
+  }
 }
 
-export function getRuntimeDefaults() {
-  return globalThis[DEFAULTS_KEY]
+export function getRuntimeDefaults(rootId) {
+  if (typeof rootId === 'string' && rootId.length > 0) {
+    for (const instance of runtimeInstances()) {
+      try {
+        if (instance.hasSession?.(rootId) === true && instance.defaults !== undefined) return instance.defaults
+      } catch {}
+    }
+  }
+  // The legacy slot can be stale once the instance that published it was
+  // disposed (NEXT-21 review fix); without a live instance it is ignored when
+  // a disposer left it in place.
+  const legacy = globalThis[DEFAULTS_KEY]
+  if (legacy !== undefined && legacy.disposed !== true) return legacy
+  const instances = runtimeInstances()
+  if (instances.length > 0) {
+    for (let index = instances.length - 1; index >= 0; index -= 1) {
+      if (instances[index].defaults !== undefined) return instances[index].defaults
+    }
+  }
+  return undefined
 }
 
 function liveMap() {

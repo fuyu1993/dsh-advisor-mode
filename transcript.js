@@ -144,6 +144,62 @@ export function foldEntry(entry) {
  * A user message is never dropped: a mid-task correction is exactly the thing
  * an advisor exists to catch, and it is also the smallest thing in the log.
  */
+/**
+ * NEXT-13: fit the transcript with a rolling summary replacing the oldest
+ * entries.
+ *
+ * `summary` is `{ text, coveredCount, coveredHash }` produced by `summary.js`
+ * for the leading `coveredCount` entries of `entries`. Those entries are
+ * replaced by one synthetic `rolling summary` entry; the remaining tail is
+ * fitted with the normal fold/elide rules against the reduced budget. When no
+ * valid summary is supplied this is exactly `fitTranscript`.
+ *
+ * @param {string | undefined} system
+ * @param {any[]} entries
+ * @param {number} tokenBudget
+ * @param {string} request
+ * @param {{ text: string, coveredCount: number, coveredHash: string } | undefined} summary
+ */
+export function fitTranscriptWithSummary(system, entries, tokenBudget, request, summary) {
+  if (summary === undefined || summary === null || typeof summary.text !== 'string' || summary.text.trim().length === 0) {
+    return fitTranscript(system, entries, tokenBudget, request)
+  }
+  const covered = Math.min(entries.length, Math.max(1, Math.floor(summary.coveredCount)))
+  const summaryEntry = {
+    label: 'rolling summary',
+    text: `[summary of the earlier conversation — entries 1-${covered} were condensed]\n${summary.text}`,
+    // Images stay attached to the synthetic entry so a vision-capable trusted
+    // advisor still sees the most recent screenshots (within the existing
+    // MAX_FORWARDED_IMAGES cap, applied later by the fitter). Restricted
+    // routes drop images at the runner boundary as usual.
+    images: entries.slice(0, covered).flatMap(entry => entry.images ?? []),
+    summaryEntry: true,
+  }
+  summaryEntry.cost = estimateTokens(`[${summaryEntry.label}]\n${summaryEntry.text}`)
+  const tail = entries.slice(covered)
+  // Force the fitter to treat the tail as over budget if needed: pass the same
+  // budget, the synthetic entry is included in the cost of the list.
+  const result = fitTranscript(system, [summaryEntry, ...tail], tokenBudget, request)
+  return { ...result, summarized: covered }
+}
+
+/**
+ * Compute the transcript token budget for one request, exactly as
+ * `fitTranscript` does. Exposed so the rolling-summary planner (NEXT-13) and
+ * the fitter agree on the number.
+ *
+ * @param {string | undefined} system
+ * @param {number} tokenBudget
+ * @param {string} request
+ * @returns {number}
+ */
+export function transcriptBudgetOf(system, tokenBudget, request) {
+  const header = 'The conversation between the user and the main coding agent follows.\n\n'
+  const systemText = system === undefined ? '' : `[system prompt]\n${clip(system, 12000)}\n\n`
+  const footer = `\n\n${request}`
+  return Math.max(0, tokenBudget - estimateTokens(header) - estimateTokens(systemText) - estimateTokens(footer))
+}
+
 export function fitTranscript(system, entries, tokenBudget, request) {
   const header = 'The conversation between the user and the main coding agent follows.\n\n'
   const renderText = list => list.map(entry => `[${entry.label}]\n${entry.text}`).join('\n\n')
@@ -156,10 +212,7 @@ export function fitTranscript(system, entries, tokenBudget, request) {
   // Header, system prompt and request are charged exactly once. Only the
   // transcript is folded and elided to fit what is left, so a large diff in
   // `request` cannot silently eat the conversation a second time.
-  const transcriptBudget = Math.max(
-    0,
-    tokenBudget - estimateTokens(header) - estimateTokens(systemText) - estimateTokens(footer),
-  )
+  const transcriptBudget = transcriptBudgetOf(system, tokenBudget, request)
   const separatorCost = estimateTokens('\n\n')
   const costOf = entry => (typeof entry.cost === 'number' ? entry.cost : estimateTokens(`[${entry.label}]\n${entry.text}`))
   const totalCost = list => list.reduce(
@@ -219,7 +272,10 @@ export function fitTranscript(system, entries, tokenBudget, request) {
   // the review cover the work in progress rather than its opening moves.
   const pinned = new Set()
   kept.forEach((entry, index) => {
-    if (entry.role === 'user' && entry.notice !== true) pinned.add(index)
+    // The synthetic rolling-summary entry (NEXT-13) represents the opening
+    // requirements as well as the covered history: like a user message it is
+    // never dropped by the passage-3 fallback.
+    if ((entry.role === 'user' && entry.notice !== true) || entry.summaryEntry === true) pinned.add(index)
   })
 
   const chosen = new Set(pinned)

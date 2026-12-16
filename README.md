@@ -2,14 +2,29 @@
 
 给 DSH 加一个**顾问模式**：它在**标准模式的全部工具与能力**之上，增加一个由你选择的**顾问模型**。主模型照常读代码、改文件、跑命令、做测试；顾问模型**没有工具、不能读文件、不能跑命令、不能修改任何东西**，只负责在关键节点审阅完整对话并给出纠偏建议，最终结果仍由主模型交付给你。
 
-> 兼容性：本版本适配 **DSH 0.3.0-rc.1**（`package.json` 的 `engines.dsh` 为 `^0.3.0-rc.1`），0.2.x 会明确拒绝加载。适配内容见 [`docs/DETAIL.md`](docs/DETAIL.md) 与优化清单的 v0.7.2 一节；v0.7.3 的收口与安全改动（外发脱敏、逐会话横幅、CI 门禁）见优化清单的 v0.7.3 一节；v0.8.0 的模块拆分与基础控制力（取消与手动审阅、计划与风险前检、备用路由、Token 预算、分阶段推理强度、增量 Diff、规则模板与仓库规则）见优化清单的 v0.8.0 一节；v0.9.0 的审阅质量内核（分级结论与采纳跟踪、验证证据卡、改动类型侧重点、提前风险信号、锚定需求清单、压缩后核对、可展开的审阅历史与轻量持久化）见优化清单的 v0.9.0 一节；v0.10.0 的体验提速与人机交互（后台定期巡检与 `NO_CONCERNS` 早停、自适应巡检间隔、单价与费用预算、侧边对话「追问顾问」、建议卡片采纳 / 忽略 / 追问、后台系统通知、Markdown 审阅报告导出）见优化清单的 v0.10.0 一节。
+> 兼容性：本版本适配 **DSH 0.3.0-rc.1 及以上的 0.3.x**（已在 0.3.0-rc.1 / 0.3.0-rc.2 上验证，`package.json` 的 `engines.dsh` 为 `^0.3.0-rc.1`），0.2.x 会明确拒绝加载。适配内容见 [`docs/DETAIL.md`](docs/DETAIL.md) 与优化清单的 v0.7.2 一节；v0.7.3 的收口与安全改动（外发脱敏、逐会话横幅、CI 门禁）见优化清单的 v0.7.3 一节；v0.8.0 的模块拆分与基础控制力（取消与手动审阅、计划与风险前检、备用路由、Token 预算、分阶段推理强度、增量 Diff、规则模板与仓库规则）见优化清单的 v0.8.0 一节；v0.9.0 的审阅质量内核（分级结论与采纳跟踪、验证证据卡、改动类型侧重点、提前风险信号、锚定需求清单、压缩后核对、可展开的审阅历史与轻量持久化）见优化清单的 v0.9.0 一节；v0.10.0 的体验提速与人机交互（后台定期巡检与 `NO_CONCERNS` 早停、自适应巡检间隔、单价与费用预算、侧边对话「追问顾问」、建议卡片采纳 / 忽略 / 追问、后台系统通知、Markdown 审阅报告导出）见优化清单的 v0.10.0 一节；v1.0.0 的解耦开放与工程化（`@fuyu1993/dsh-advisor-mode/core` 独立运行时、`advisor/reviewed` 事件、供应商分级信任、JSDoc 类型检查与 DSH 兼容性矩阵、离线回放评测、滚动摘要）见优化清单的 v1.0.0 一节。
 
 设计参考 MiniMax Code 的顾问（Advisor）模式：快模型干活、强模型把关，同时支持**按需咨询**、**定期审阅**与**混合**三种介入方式，并支持在**对话前**和**对话过程中**随时选择与切换顾问模型、推理强度和介入模式。
 
 ## 和标准模式的关系
 
-- 预设 `advisor` 原样保留标准模式的全部 24 条插件清单（persona、文件/搜索/终端、计划模式、压缩、子代理、workflow、文档与办公、Cordis 自检、插件管理等），再追加 1 条顾问插件 `@fuyu1993/dsh-advisor-mode`，**功能不减少**。
+- 预设 `advisor` 原样保留标准模式的全部 24 条插件清单（persona、文件/搜索/终端、计划模式、压缩、子代理、workflow、文档与办公、Cordis 自检、插件管理等），再追加 1 条顾问运行时插件 `@fuyu1993/dsh-advisor-mode/core`，**功能不减少**；该运行时也可单独挂载到任意其他预设（见下节）。
 - 模式出现在模式选择器中，与标准、PTC、极简等并列。
+
+## 在任何预设中启用顾问（v1.0.0 · NEXT-21）
+
+运行时已拆成独立插件，不再绑定 `advisor` 预设。除内置的 `advisor` 预设外，任何预设（PTC、极简、自定义组合）只需在 `plugins:` 末尾追加一行即可获得完整顾问能力：
+
+```yaml
+- id: advisor
+  name: '@fuyu1993/dsh-advisor-mode/core'
+  config:
+    intervention: hybrid      # 其余配置键与下方表格完全相同
+```
+
+- 内置 `advisor` 预设仍然保留，作为「Standard + 顾问」的一键组合；它挂载的也是同一个 `./core` 入口。
+- 进程级的 Host UI 行（`hostUi: true`）只需在每个 Host 安装一次，与有多少个预设挂载了 core 无关；面板的 `/api/advisor-mode/state` 通过 DSH 的 `agentPresets.inspectCompositions()` 识别所有挂载了 core 的预设，并在 `advisorPresets` 中返回。
+- 同一 Host 同时启用多个挂载了 core 的预设时，每个会话的取消、立即审阅、追问、表态与报告请求会路由到拥有该会话的运行时实例。
 
 ## 选择顾问模型的入口（对话前 & 对话过程中）
 
@@ -88,6 +103,12 @@
 | `adaptiveIntervalExpandAfter` | `2` | 连续多少次 `NO_CONCERNS` 后开始拉长间隔（1 ~ 10） |
 | `modelPricing` | `undefined` | 模型单价表（美元 / 每百万 token），如 `{ "provider/model": { input: 2, output: 8, cachedInput: 0.2 } }`；匹配顺序 `provider/model` → `model` → `provider/*` → `*`；未配置价格的调用不估算金额（账本显示 `*` 标示部分计价） |
 | `maxTaskCostUsd` | `undefined` | 任务级预估费用上限（美元，兼容别名 `maxTaskCost`）：达到后自动审阅暂停并提示一次、`consult_advisor` 拒绝，手动「立即审阅」与侧边对话仍可用；未计价任务不会被此阈值暂停 |
+| `untrustedProviders` | `[]` | 按供应商分级信任（大小写不敏感）：命中的路由只收到脱敏后的对话，不附带仓库 Diff、未跟踪文件摘录、仓库规则文件、改动类型侧重点与图片。规则：`'openrouter'` / `'openrouter/*'` / `'openrouter:*'`（该供应商全部模型）、`'openrouter/deepseek-r1'`（精确 `provider/model`，按第一个 `/` 切分，支持模型 id 含 `/`）、`'acme/deepseek-*'`（模型前缀通配）、`'*'`（全部受限） |
+| `rollingSummary` | `false` | 滚动摘要（NEXT-13）：超上下文时用「最早若干条对话的增量滚动摘要」替代中间省略标记，裁剪边界只在必要时向前推进以稳定前缀缓存；摘要调用只发脱敏对话文本、绝不附带 diff 或图片，失败自动降级回原有省略标记。建议先跑 `scripts/eval` 对比后再开启 |
+| `summaryModel` | `undefined` | 生成滚动摘要使用的路由 `{ provider, model, reasoningEffort }`；省略时使用当前顾问路由的基础模型（不继承分阶段推理强度） |
+| `summaryMaxChars` | `4000` | 滚动摘要正文上限（1000 ~ 12000） |
+| `summaryMaxOutputTokens` | `800` | 单次摘要更新输出上限（128 ~ 4096） |
+| `summaryMinAdvance` | `6` | 裁剪边界至少新覆盖多少条后才触发一次增量摘要更新（不到则复用旧摘要） |
 
 ## 行为细节
 
@@ -109,6 +130,9 @@
 - **对建议表态（v0.10.0）**：已结算的 `consult_advisor` 卡片、弹窗里的审阅历史以及输入框上方的建议横幅都提供「采纳 / 忽略 / 追问」。「采纳」会把「请按顾问第 N 轮的建议处理：…」作为**你发出的用户消息**写入对话，让主模型照着执行；「忽略」同样写入一条用户消息告诉主模型不必修改，同时解除该轮未处理阻断的强制交付复检、把该轮待处理的检查标为已忽略（不再计入采纳率分母）；「追问」切换到侧边对话并预填针对该轮的提问。表态会记录在审阅历史与持久化的轻量元数据中。
 - **后台系统通知（v0.10.0）**：配置面板里可开启「后台系统通知」（默认开启；仅在浏览器已授予通知权限且窗口处于后台时生效，开关状态保存在浏览器本地）。当你切到别的窗口时，若顾问给出 `blocker` 结论、因连续失败进入熔断或单次咨询超时，会发送一条系统通知（同一事件只通知一次，已读/重复状态按会话隔离）；浏览器通知权限只在点击开关时申请，通知摘要同样经过脱敏。
 - **导出审阅报告（v0.10.0）**：配置面板底部「导出报告」一键把本任务导出为 Markdown：锚定需求清单（含状态与用户固定标记）、各轮审阅记录（触发原因、结论级别、用户表态、token / 耗时、摘要）、建议采纳情况与最终工作区 `diff --stat`（含未跟踪文件清单）。报告内容经过脱敏并按 64 KB 截断，可当作 PR 描述附录；`advisor_models` 传入 `includeReport: true` 也能把同一份报告返回给主模型。
+- **独立运行时与多预设（v1.0.0）**：`@fuyu1993/dsh-advisor-mode/core` 可单独挂载到任意预设；`state.js` 维护已挂载实例的注册表，按会话把 Host UI 的操作路由到真正拥有该会话的实例；根入口 `@fuyu1993/dsh-advisor-mode` 保持兼容。
+- **供应商分级信任（v1.0.0）**：`untrustedProviders` 命中的受限路由（含 `fallback` 切换后的实际调用路由）只收到脱敏对话与用户规则 / 需求 / 结论格式指令：不运行 git 探测、不附带 diff / 未跟踪摘录 / 仓库规则 / 改动侧重点 / 图片，历史快照也不会被它推进；主备路由信任等级不同时按新路由重新组装请求（可信主路由 → 受限备用会剥掉已采集的证据，受限主路由 → 可信备用会惰性补采证据）。侧边对话「追问顾问」同样遵守该策略。胶囊、模型列表、设置弹窗、侧边对话与运行中状态条会显示「受限 / Restricted」标识；`/api/advisor-mode/state`、`/select`、`/chat`、`advisor_models` 与 `consult_advisor` 输出均带 `restricted` 标记与说明。
+- **滚动摘要（v1.0.0）**：开启 `rollingSummary` 后，当转录稿超出预算需要裁剪时，系统会让摘要模型把「最早被裁掉的若干条」增量并入一份滚动摘要，并用它替代原来的「N 条消息已省略」标记；只要旧摘要仍足够就不重复调用，边界每次至少推进 `summaryMinAdvance` 条才更新。滚动摘要只存在于任务内存中、不落盘；摘要请求只发送脱敏后的对话文本，不收图片与仓库证据，按 `summary` 类型计入用量台账与费用预算，但不计为审阅次数、不触发 `advisor/reviewed` 事件；连续失败 2 次进入 5 分钟冷却，期间与预算暂停时都自动退回原有省略路径。
 - **失败不阻塞**：顾问不可用、超时或被用户发消息/停止打断时不会卡住主任务；自动巡检失败会在输入框上方短暂提示，不再完全静默。失败与被中断的调用不消耗任务咨询配额，也不会把未审阅的改动标记为已复核；同一回合连续 2 次失败即停止重试，下一回合再尝试。
 - **实时状态条**：顾问运行期间在输入框上方显示等待状态、当前阶段（思考中 / 生成中）与已生成字数（超过 15 秒显示耗时，超过 35 秒提示**预设里配置的单次超时**与可随时打断）；`consult_advisor` 在对话里有专属卡片，呈现同样的阶段与进度。状态、用量、审阅统计与配置变更都由 SSE 实时推送，流断开时自动退回轮询，切回标签页立即重新同步。横幅的关闭状态按会话隔离，多个对话并行时互不影响。
 - **仓库证据**：交付前复核，以及**工作区已有未审阅改动时的按需咨询**，都会自动附带一份只读、受预算控制的 `git diff`（过滤 lockfile 与构建产物），让顾问核对「磁盘上真实改了什么」，而不只是主模型自己的复述；新建的未跟踪文本文件没有 diff，会以预算内的正文摘录一并附上（中文/空格文件名可正确识别，符号链接与疑似凭据文件一律不读取正文，已跟踪的敏感文件只保留路径占位）。diff 超出预算时会区分「首个文件被截断」与「文件完全未展示」。同一任务改动多个工作树（如子代理在自己的 worktree 里动手）时，每个改动树都会各附一份证据。
@@ -119,14 +143,57 @@
 - **子代理隔离**：子代理共享根任务的顾问配额与用量台账，但不能自行调用 `consult_advisor`——顾问审阅的是主会话历史，若由子代理驱动会误清根任务的门禁并覆盖实时状态。
 - **跟随 DSH 语言**：界面文案跟随 DSH 的界面语言设置实时切换；运行时提醒与模型选择器文案按对话语言（用户最新一条消息）选择中英文。计划模式的纯探索阶段不会触发步数巡检，交付前复核仍然生效。
 
+## 对外事件契约（v1.0.0 · NEXT-22）
+
+每次审阅**真正结算**后，运行时通过 Cordis 的 `ctx.emit` 同步发出 `advisor/reviewed` 事件，供 workflow、看板、审计等第三方插件编排使用。被中断、被取代、顾问不可用、空截断的调用不发事件；侧边对话（`kind: 'summary'`/`sidechat`）不是正式审阅，也不发事件。
+
+```js
+ctx.on('advisor/reviewed', (event) => {
+  // event.sessionId  根任务会话 id
+  // event.kind       'consult' | 'periodic' | 'stuck' | 'final' | 'plan' | 'risk' | 'manual' | 'compaction'
+  // event.severity   'blocker' | 'major' | 'minor' | 'none'
+  // event.checks     Array<{ id, type: 'command'|'file'|'grep', target, path?, lines?, reason? }>（自由文本已脱敏）
+  // event.usage      { inputTokens?, outputTokens?, cacheReadTokens?, cacheWriteTokens?, reasoningTokens?, costUsd? }
+  // event.round, event.noConcerns, event.provider, event.model, event.usedFallback, event.restricted?
+  // event.trigger?   （卡死巡检的触发原因）  event.durationMs   event.at
+})
+```
+
+**安全保证**：载荷只含元数据，**绝不包含**对话正文、工具输出、Diff、需求原文、顾问回复正文或其摘要；`checks[].target / path / reason` 先经 `redactSecrets` 脱敏并裁剪长度，监听器拿到的数组/对象是副本；事件监听器抛出的异常会被吞掉，不会影响审阅结算或工具返回。
+
 ## 验证
 
 ```bash
-npm test               # advisor / ui / client / shared / git / gates / controls / rules / v080 / verdict / signals / requirements / history / v010 / routes-v010 / client-v010
+npm test               # 21 个测试文件（含 v1.0.0 新增 core-events / trust / summary / eval / client-v100）
+npm run typecheck      # JSDoc + tsc --checkJs --noEmit（TypeScript 5.9，无运行时依赖）
 npm run check:preset   # 对照本机 DSH 的 Standard 预设核对工具清单并检查每个包可解析
+npm run eval:offline   # 离线回放评测（mock 后端，确定性、零网络）
 ```
 
-`npm test` 与 `npm run check:preset` 由 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 在每次 push / PR 时自动执行；CI 会从 npm 安装 `engines.dsh` 范围内的 DSH，再用它的 Standard 预设核对本仓库的 `cordis.patch.yml`，因此宿主重命名或移除插件时会在 CI 先行失败，而不是等到用户会话里才暴露。
+- `npm test`、`npm run typecheck` 与 `npm run check:preset` 由 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 在每次 push / PR 时自动执行；CI 会从 npm 安装 `engines.dsh` 范围内的 DSH，再用它的 Standard 预设核对本仓库的 `cordis.patch.yml`，因此宿主重命名或移除插件时会在 CI 先行失败，而不是等到用户会话里才暴露。
+- `typecheck` 使用 `devDependencies` 中的 `typescript` 与 `@types/node`（不会进入发布包，运行时仍然零依赖）。
+- [`.github/workflows/dsh-compat.yml`](.github/workflows/dsh-compat.yml) 每天定时把 npm 上 DSH 的 `latest` 与 `next` 两个发布标签对应的版本装进临时目录，跑 `npm test` 与 `check:preset`；任一标签失败时会自动创建（或按版本去重更新）带 `dsh-compat` 标签的 issue。
+
+### 离线回放评测（v1.0.0 · NEXT-23）
+
+`scripts/eval/` 提供录制与回放两条命令：
+
+```bash
+# 1) 录制：必须带 --consent，自动脱敏（密钥、本机用户路径），默认移除图片
+node scripts/eval/record.mjs --input <session-export.json> --out test/fixtures/eval/<id>.json --id <id> --consent
+
+# 2) 回放：使用真实请求组装（转录稿 → 脱敏 → 裁剪）与真实结论解析
+node scripts/eval/replay.mjs --fixtures test/fixtures/eval --out report.json
+node scripts/eval/replay.mjs --fixtures test/fixtures/eval --compare baseline.json --fail-on-regression
+node scripts/eval/replay.mjs --fixtures test/fixtures/eval --prompt-mode plain --rolling-summary --out variant.json
+# 可选：--context-window <n> 指定顾问窗口；--summary-covered <n> 强制滚动摘要边界固定在 N 条
+```
+
+- 样本（`test/fixtures/eval/*.json`）是经脱敏的会话 `messages` + 人工标注 `expected`（`shouldFlag`、`minSeverity`、`mustMention`、`expectedChecks`、`notes`）。
+- 回放默认使用 **16k 上下文窗口**（`DEFAULT_REPLAY_CONTEXT_WINDOW`），这样内置的长上下文样本才会真正触发裁剪与滚动摘要；用 `--context-window <n>` 可按你的顾问窗口对比。
+- 报告指标：检出率（recall）、误放行率（missRate）、静默误放行率（silentMissRate，本应报问题却回了 `NO_CONCERNS`）、误报率（falsePositiveRate，`--strict-minor` 时把干净样本上的 minor 也计为误报）、`verdictParseRate`、token（输入 / 输出 / 缓存命中率）、耗时（总 / 平均 / p50 / p95）以及多轮样本的前缀稳定度（`prefixStability`）。
+- 默认的 `mock` 后端是确定性的离线替身（总是回 `NO_CONCERNS`，只用于冒烟与单测）；单测还用脚本化后端验证了「能检出 / 会漏报 / 会误报 / 回归检测」各条路径。真实模型评测需要显式传 `--backend openai-compat --live --model <id>` 并设置 `EVAL_API_BASE` / `EVAL_API_KEY`，不会在 `npm test` 中触发任何网络调用。
+- 样本中内置了长上下文样本 `long-context-elided.json`（关键约束在开头，后接大量工具输出），用于对比中间省略与 `--rolling-summary` 的差异。
 
 ## License
 

@@ -1,8 +1,8 @@
 # @fuyu1993/dsh-advisor-mode 优化清单
 
 > 基线版本：`v0.10.0`（历史基线 `v0.9.0` / `e398953`、`v0.8.0` / `91ed963`、`v0.7.3` / `d563cb3`、`v0.7.2` / `f31e6e1`、`v0.7.0` / `bfeaabc`、`v0.5.0` / `161b1de`）  
-> 最近更新：2026-12-15  
-> 进度：**已完成 `P0-1 ~ P0-5`（v0.5.1）、`P1-1 ~ P1-4`（v0.6.0）、`P2-1 ~ P2-4`（v0.7.0）、`FIX-1 ~ FIX-7`（v0.7.1）、`ADAPT-1 ~ ADAPT-4`（v0.7.2）、`OPT-1 ~ OPT-8` + `P3-1` + `P3-3` + `NEXT-19`（v0.7.3）、`P3-2` + `FEAT-1 ~ FEAT-6` + `FEAT-8`（v0.8.0）、`NEXT-1 ~ NEXT-5` + `NEXT-8` + `NEXT-9` + `FEAT-7`（v0.9.0）、`NEXT-7` + `NEXT-11` + `NEXT-12` + `NEXT-14 ~ NEXT-18`（v0.10.0）；待办 `NEXT-6` + `NEXT-10` + `NEXT-13` + `NEXT-20 ~ NEXT-24`**
+> 最近更新：2026-12-16  
+> 进度：**已完成 `P0-1 ~ P0-5`（v0.5.1）、`P1-1 ~ P1-4`（v0.6.0）、`P2-1 ~ P2-4`（v0.7.0）、`FIX-1 ~ FIX-7`（v0.7.1）、`ADAPT-1 ~ ADAPT-4`（v0.7.2）、`OPT-1 ~ OPT-8` + `P3-1` + `P3-3` + `NEXT-19`（v0.7.3）、`P3-2` + `FEAT-1 ~ FEAT-6` + `FEAT-8`（v0.8.0）、`NEXT-1 ~ NEXT-5` + `NEXT-8` + `NEXT-9` + `FEAT-7`（v0.9.0）、`NEXT-7` + `NEXT-11` + `NEXT-12` + `NEXT-14 ~ NEXT-18`（v0.10.0）、`NEXT-13` + `NEXT-20 ~ NEXT-24`（v1.0.0）；待办（暂缓 / 按需评估）：`NEXT-6` + `NEXT-10`**
 
 ---
 
@@ -364,11 +364,39 @@
   - **位置**：[`report.js`](../report.js)（`buildReviewReport`、`buildReportData`、`safeReportFilename`）、[`git.js`](../git.js)（`collectDiffStat`）、[`ui.js`](../ui.js)（`GET /api/advisor-mode/report`）、[`index.js`](../index.js)（`exportReport`）、[`tools.js`](../tools.js)（`advisor_models({ includeReport: true })`）、[`client.js`](../client.js)（弹窗底部「导出报告」）
   - **实现补充**：报告含基本信息、锚定需求清单（复选框、状态、用户固定标记）、审阅记录表（轮次、触发/类型、级别、用户表态、Token、耗时、摘要）、采纳统计与检查明细、工作区 `diff --stat`（未跟踪文件清单）。全部内容经 `redactSecrets` 并按 64 KB 截断；采纳率直接由实时 `checks[]` 计算（忽略项不进入分母），并列出每条检查的处理状态；代码围栏会按 diff 中出现的反引号长度自动加长。站点侧文件名清洗，防目录穿越。运行时加载时实时采集各改动工作树的 `diff --stat`（5 秒超时），未加载时回退到持久化轻量历史；输出 `text/markdown` 或 `format=json`，`download=1` 时附 `content-disposition`。前端按当前界面语言请求报告并在浏览器支持时触发 `.md` 下载；`advisor_models` 未传 `includeReport` 时输出保持不变。
 
+## v1.0.0 · 解耦开放与工程化基建
+
+目标：脱离 `advisor` 单一预设绑定，建立可量化的提示词评测与宿主兼容性防护，并用滚动摘要替代中间省略。新增/拆出的模块：`core.js`（独立运行时）、`trust.js`（供应商分级信任）、`summary.js`（滚动摘要）、`scripts/eval/`（离线评测）及 `types/ambient.d.ts`（类型检查环境声明）。
+
+- [x] **NEXT-21 顾问能力不再绑定 advisor 预设**（v1.0.0）
+  - **位置**：[`core.js`](../core.js)、[`index.js`](../index.js)、[`state.js`](../state.js)、[`ui.js`](../ui.js)、[`client.js`](../client.js)、[`package.json`](../package.json)、[`cordis.patch.yml`](../cordis.patch.yml)、[`scripts/check-preset.mjs`](../scripts/check-preset.mjs)
+  - **实现补充**：运行时拆为独立插件 `core.js`（`name = 'advisor-core'`、`inject = ['tools']`），经 `package.json` 的 `exports["./core"]` 导出为 `@fuyu1993/dsh-advisor-mode/core` 并列入 `files`；任意预设只需在 `plugins:` 末尾追加一行 `name: '@fuyu1993/dsh-advisor-mode/core'` 即可启用顾问。`index.js` 保留为向后兼容入口（`name = 'advisor-mode'`、`inject = []`：`hostUi: true` 时挂 Host UI，否则委派给 core）。`cordis.patch.yml` 的 `advisor` 预设保留为「Standard + 顾问」，其顾问行改挂 `./core`；`check-preset` 将根名与 `/core` 都识别为自身行，并校验 `.` 与 `./core` 导出目标文件存在。`state.js` 新增运行时实例注册表（`registerRuntimeInstance` / `hasActiveRuntimeSession`）：每个已挂载 core 注册 `{ controls, defaults, hasSession(rootId) }`，`getRuntimeControls(rootId)` / `getRuntimeDefaults(rootId)` 优先返回拥有该会话的实例（无 `rootId` 时保持旧单槽位语义）。`ui.js` 通过 `agentPresets.inspectCompositions()` 识别所有挂载了顾问运行时的预设（`ADVISOR_MODULE_NAMES`），`/state` 新增 `advisorPresets` / `preset`，`active` 对任意挂载核心的预设或运行时已观测到的会话为真；全部写路由按 `rootId` 查找 controls。`client.js` 保存 `knownAdvisorPresets`，`sessionStatus` 在响应 preset 与当前一致时信任 Host 的 `active`。测试：`test/core-events.test.mjs`（含多实例隔离、默认值随实例释放、PTC 预设识别与回退）与 `test/client-v100.test.mjs`（客户端 `advisorPresets` 识别）。
+
+- [x] **NEXT-22 对外发出审阅事件**（v1.0.0）
+  - **位置**：[`runner.js`](../runner.js)（`buildReviewedEvent`、`executeReview`）、[`README.md`](../README.md)
+  - **实现补充**：`executeReview` 在**真正结算**后调用 `ctx.emit('advisor/reviewed', payload)`——被中断、被取代、不可用、空截断的调用不发事件；侧边对话与滚动摘要调用不触发。载荷仅含元数据：`sessionId`、`kind`、`severity`、`checks[]`（数组/对象为新副本，`target` / `path` / `reason` 经 `redactSecrets` 脱敏并裁剪）、`usage`（token 数字与已计价时的 `costUsd`）、`round`、`noConcerns`、`provider`、`model`、`usedFallback`、可选 `restricted` 与 `trigger`、`durationMs`、`at`；**不含**对话正文、工具输出、Diff、需求原文、顾问回复或摘要。监听器抛错被 try/catch 吞掉，不影响审阅结算或工具返回。README 已写明契约与订阅示例。
+
+- [x] **NEXT-20 按供应商分级信任**（v1.0.0）
+  - **位置**：[`trust.js`](../trust.js)、[`runner.js`](../runner.js)、[`sidechat.js`](../sidechat.js)、[`core.js`](../core.js)、[`ui.js`](../ui.js)、[`client.js`](../client.js)、[`tools.js`](../tools.js)
+  - **实现补充**：新增 `untrustedProviders`（默认 `[]`，大小写不敏感，上限 64 条 × 200 字），规则支持 `*`、裸供应商 id、`provider/*`、`provider:*`、精确 `provider/model`（按第一个 `/` 切分，兼容 OpenRouter 等模型 id 含 `/` 的情况）与 `provider/model前缀*`。命中的路由（以**实际调用路由**为准）：不运行 git 探测、不附带 diff / 未跟踪摘录 / 仓库规则文件 / 改动类型侧重点 / 图片，改为在请求末尾附受限说明；`runAdvisor` 以 `allowImages: false` 双层兜底。主备切换按新路由重新判定：可信主 → 受限备用必剥离已采集证据与图片并重建请求；受限主 → 可信备用（`withEvidence` 时）惰性补采证据并重算侧重点与图片；同一信任等级沿用同一请求体保持前缀缓存。受限路由**不提交** `reviewedSnapshots`，下一次可信审阅仍拿到完整 diff。`sidechat.js` 主路由与 fallback 同样遵守。`/api/advisor-mode/state` 与 `/select` 下发 `restricted`、`fallbackRestricted`、`untrustedProviders` 并在模型目录中标记受限模型；实时状态、历史条目、`consult_advisor` 与 `advisor_models` 输出带 `restricted` 标记与说明；`client.js` 在胶囊、模型列表、设置弹窗、侧边对话与运行中状态条显示「受限 / Restricted」徽标与提示。测试：`test/trust.test.mjs`（真实 git 仓库验证受限路由收不到 diff/仓库规则/图片、双向切换、粘性 fallback 与快照隔离、侧边对话一致性、/state 与 /chat 字段）与 `test/client-v100.test.mjs`（受限徽标渲染及 fallback 恢复 / 切换模型后清除）。
+
+- [x] **NEXT-24 类型检查与 DSH 兼容性矩阵**（v1.0.0）
+  - **位置**：[`tsconfig.json`](../tsconfig.json)、[`types/ambient.d.ts`](../types/ambient.d.ts)、[`package.json`](../package.json)、[`runner.js`](../runner.js)、[`git.js`](../git.js)、[`sidechat.js`](../sidechat.js)、[`summary.js`](../summary.js)、[`tools.js`](../tools.js)、[`client.js`](../client.js)、[`.github/workflows/ci.yml`](../.github/workflows/ci.yml)、[`.github/workflows/dsh-compat.yml`](../.github/workflows/dsh-compat.yml)、[`.github/workflows/publish.yml`](../.github/workflows/publish.yml)
+  - **实现补充**：`tsconfig.json` 启用 `allowJs` + `checkJs` + `noEmit`（`module: NodeNext`、`strict: false`、`types: ['node']`，`DOM` lib 供客户端代码使用）；`types/ambient.d.ts` 声明 `@deepseek-ai/dsh-tools/pipeline` 的 `AgentToolRegistry` 与 `Window.__ModuleLoader__` / `__dshAdvisorStore`。通过 JSDoc 标注（`RunAdvisorResult`、`ExecuteReviewParams`、`ReviewResult`、`BuiltRequest`、`RepositoryEvidenceOptions` 等）与少量类型注释，`npm run typecheck`（TypeScript 5.9）清零全部检查错误；`typescript` 与 `@types/node` 仅列入 `devDependencies`，发布包运行时仍零依赖。CI 新增 `typecheck` job（`npm install --ignore-scripts` 后执行 `npm run typecheck`）；`publish.yml` 改用 `npm test` + typecheck；新增 `.github/workflows/dsh-compat.yml`：每日 UTC 02:00 定时与手动触发，按 `latest` / `next` 两个 npm 标签解析版本并安装，运行 `npm test` 与 `check:preset`，失败时通过 `actions/github-script` 创建或按版本去重评论带 `dsh-compat` 标签的 issue。
+
+- [x] **NEXT-23 离线评测：回放会话对比模型与提示词**（v1.0.0）
+  - **位置**：[`scripts/eval/schema.mjs`](../scripts/eval/schema.mjs)、[`scripts/eval/record.mjs`](../scripts/eval/record.mjs)、[`scripts/eval/replay.mjs`](../scripts/eval/replay.mjs)、[`test/fixtures/eval/`](../test/fixtures/eval)、[`test/eval.test.mjs`](../test/eval.test.mjs)、[`package.json`](../package.json)（`eval:offline`）
+  - **实现补充**：样本为脱敏会话 `messages` + 人工标注 `expected`（`shouldFlag` / `minSeverity` / `mustMention` / `expectedChecks` / `notes`）；仓库内置 4 个样本（缺失需求 blocker、并发竞态 major、干净改动无误报、长上下文关键约束）供离线冒烟与 NEXT-13 对比。`record.mjs` 必须带 `--consent`，否则以状态码 2 拒绝；输出前经 `redactSecrets`、本机用户路径归一为 `/workspace`、默认移除图片（`--keep-images` 保留）。`replay.mjs` 复用真实请求组装（`transcriptEntries` → `redactSecrets` → `fitTranscript` / `fitTranscriptWithSummary`）与真实解析（`parseAdvisorReply`、`isNoConcerns`），后端可注入：默认 `mock` 确定性离线（仅冒烟），`openai-compat` 仅在显式 `--backend openai-compat --live --model …` 且设置 `EVAL_API_BASE` / `EVAL_API_KEY` 时启用，测试路径零网络。指标：`recall`（检出率）、`missRate` / `silentMissRate`（误放行率）、`falsePositiveRate`（误报率；干净样本上的 minor 单列 `minorOnClean`，`--strict-minor` 计入误报）、`verdictParseRate`、token 总量 / 均值 / 缓存命中率、耗时 total / avg / p50 / p95、多轮样本的 `prefixStability`。回放默认上下文窗口 16k（`--context-window` 可覆盖）以触发长样本裁剪；`--rolling-summary` 复用运行时同一个 `planSummaryAdvance` 规划器并在多轮 `turns` 间传递上一轮摘要，使前缀稳定度反映真实的边界复用。报告结构 `{ schemaVersion, runAt, variant, summary, cases }`，`--out` 写 JSON；`--compare <baseline> --fail-on-regression` 在 recall 下降、误报率或 token 上升超阈值时退出非零。
+
+- [x] **NEXT-13 用滚动摘要代替「中间省略」**（v1.0.0）
+  - **位置**：[`summary.js`](../summary.js)、[`transcript.js`](../transcript.js)（`fitTranscriptWithSummary`、`transcriptBudgetOf`）、[`runner.js`](../runner.js)、[`core.js`](../core.js)、[`test/summary.test.mjs`](../test/summary.test.mjs)
+  - **实现补充**：配置 `rollingSummary`（默认 `false`，先经 NEXT-23 评测后再决定是否默认开启）、`summaryModel`、`summaryMaxChars`（4000）、`summaryMaxOutputTokens`（800）、`summaryMinAdvance`（6）。`planSummaryAdvance` / `desiredCoveredCount` 以保留最近 `SUMMARY_TAIL_FRACTION`（0.55）预算的尾部为目标计算需覆盖的最早条目数；旧摘要有效且其覆盖条数仍 ≥ 目标或新覆盖不足 `summaryMinAdvance` 时直接复用（零额外调用），否则仅把新增覆盖区间（`<earlier-summary>` + 新条目）交给摘要模型增量更新。`entriesFingerprint` 对覆盖前缀做 SHA-256，压缩重写历史导致指纹不符时旧摘要自动失效并重建。摘要请求经 `runAdvisor` 发送、仅含脱敏对话文本（不带图片、diff、仓库规则），按 `summary` 记入用量台账与费用预算，不计入审阅次数、不触发 `advisor/reviewed`；预算暂停时不发起摘要；连续失败 2 次冷却 5 分钟，期间与失败时审阅自动退回原有折叠 / 省略标记，不生成空摘要。`fitTranscriptWithSummary` 用一条 `rolling summary` 合成条目替换被覆盖前缀（保留被覆盖条目的图片给受信任的视觉路由，仍受 `MAX_FORWARDED_IMAGES` 上限约束）。摘要只保存在任务内存 `state.rollingSummary`，不落盘。测试覆盖纯函数、复用 / 增量更新、失败降级、冷却、独立 `summaryModel`、受限路由、图片、压缩失效、「已能原样放下时不摘要」、合成摘要条目不因兜底裁剪丢失、中断 / 被取代不计失败且被取代不记账、以及 failover 重建时摘要请求发往备用路由。
+
 ---
 
 ## 版本排期路线（v0.7.3 ~ v1.0.0）
 
-> `v0.7.3` 已完成（`OPT-1 ~ OPT-8`、`P3-1`、`P3-3`、`NEXT-19`），`v0.8.0` 已完成（`P3-2`、`FEAT-1 ~ FEAT-6`、`FEAT-8`），`v0.9.0` 已完成（`NEXT-1 ~ NEXT-5`、`NEXT-8`、`NEXT-9`、`FEAT-7`），`v0.10.0` 已完成（`NEXT-7`、`NEXT-11`、`NEXT-12`、`NEXT-14 ~ NEXT-18`），下列路线从 `v1.0.0` 起继续。剩余待办：`NEXT-6`、`NEXT-10`、`NEXT-13`、`NEXT-20 ~ NEXT-24`。原则：**风险先清、先拆模块再堆功能、先质量内核再做交互**。
+> `v0.7.3` 已完成（`OPT-1 ~ OPT-8`、`P3-1`、`P3-3`、`NEXT-19`），`v0.8.0` 已完成（`P3-2`、`FEAT-1 ~ FEAT-6`、`FEAT-8`），`v0.9.0` 已完成（`NEXT-1 ~ NEXT-5`、`NEXT-8`、`NEXT-9`、`FEAT-7`），`v0.10.0` 已完成（`NEXT-7`、`NEXT-11`、`NEXT-12`、`NEXT-14 ~ NEXT-18`），`v1.0.0` 已完成（`NEXT-13`、`NEXT-20 ~ NEXT-24`）。剩余仅暂缓 / 按需评估池：`NEXT-6`、`NEXT-10`。原则：**风险先清、先拆模块再堆功能、先质量内核再做交互**。
 
 ```text
 v0.7.3 收口与安全底线 (OPT-1~8, P3-1/3, NEXT-19)  ✅ 已完成
@@ -383,7 +411,7 @@ v0.9.0 审阅质量内核 (NEXT-1~5, NEXT-8, NEXT-9, FEAT-7)  ✅ 已完成
 v0.10.0 提速降本 + 人机交互 (NEXT-11/12/7/14, NEXT-16→15, NEXT-17/18)  ✅ 已完成
   │
   ▼
-v1.0.0 解耦开放 + 评测基建 (NEXT-21/22/20/24/23/13)
+v1.0.0 解耦开放 + 评测基建 (NEXT-21/22/20/24/23/13)  ✅ 已完成
 ```
 
 ### Phase 1 · `v0.7.3`：收口修复、安全底线与 CI ✅ 已完成
@@ -428,15 +456,15 @@ v1.0.0 解耦开放 + 评测基建 (NEXT-21/22/20/24/23/13)
 | 4.2 交互闭环 | `NEXT-16` ✅ → `NEXT-15` ✅ | 已实现：弹窗「追问顾问」侧边对话（不写主对话、不影响门禁、计入用量）；卡片 / 历史 / Dock 的「采纳 / 忽略 / 追问」按钮通过 `agent.followup` 写入用户消息。 |
 | 4.3 通知与导出 | `NEXT-17` ✅ `NEXT-18` ✅ | 已实现：后台 blocker / 熔断 / 超时系统通知（手势授权、去重、可关闭）；中英文脱敏 Markdown 报告导出（需求、审阅、表态、采纳、`diff --stat`）。 |
 
-### Phase 5 · `v1.0.0`：解耦开放与工程化基建（建议 6~9 人天）
+### Phase 5 · `v1.0.0`：解耦开放与工程化基建 ✅ 已完成
 
-目标：脱离 `advisor` 单一预设绑定，并建立可量化的提示词评测与宿主兼容性防护。
+目标：脱离 `advisor` 单一预设绑定，并建立可量化的提示词评测与宿主兼容性防护。实现与验证记录见上文 [v1.0.0 一节](#v100--解耦开放与工程化基建)。
 
 | 顺序 | 条目 | 关键依赖 / 说明 |
 |---|---|---|
-| 5.1 核心解耦与事件 | `NEXT-21` `NEXT-22` `NEXT-20` | 基于 `P3-2` 抽离 `advisor-core` 供其他预设挂载；向外发出 `advisor/reviewed` 事件；补供应商分级信任。 |
-| 5.2 质量与兼容 | `NEXT-24` `NEXT-23` | JSDoc `tsc --checkJs` + 定时跑 DSH `latest`/`next` 兼容性矩阵（基于 `P3-3`）；建立录制回放离线评测体系。 |
-| 5.3 长上下文增强 | `NEXT-13` | 用增量滚动摘要替换中间省略，放在 `NEXT-23` 离线评测就绪后推进，便于对比缓存命中与漏报率。 |
+| 5.1 核心解耦与事件 | `NEXT-21` ✅ `NEXT-22` ✅ `NEXT-20` ✅ | 已实现：`core.js` 独立运行时与 `./core` 导出（任意预设一行挂载、多实例按会话路由、UI 经 `inspectCompositions` 识别）；`advisor/reviewed` 元数据事件契约（脱敏、不含正文、失败隔离）；`untrustedProviders` 分级信任（受限路由零仓库证据与图片、主备切换重判、快照隔离、面板标识）。 |
+| 5.2 质量与兼容 | `NEXT-24` ✅ `NEXT-23` ✅ | 已实现：JSDoc `tsc --checkJs --noEmit` 清零（`npm run typecheck`）+ CI `typecheck` job + 每日 DSH `latest`/`next` 兼容性矩阵与自动开 issue；`scripts/eval` 录制（强制 `--consent`、脱敏、去路径）与回放（真实请求组装与解析、可注入后端、检出 / 误放行 / 误报 / token / 耗时 / 前缀稳定度指标、回归门禁、4 个内置样本）。 |
+| 5.3 长上下文增强 | `NEXT-13` ✅ | 已实现：`summary.js` 增量滚动摘要（边界推进才更新、指纹失效重建、失败 / 冷却 / 预算暂停降级回省略标记、只发脱敏对话文本、计入用量但不计审阅、不落盘），经 `rollingSummary: true` 开启。 |
 
 ### 暂缓 / 按需评估池
 
@@ -490,7 +518,7 @@ v1.0.0 解耦开放 + 评测基建 (NEXT-21/22/20/24/23/13)
 
 > 来源：2026-12-14 方向评审。以下条目与上方 `OPT` / `P3` / `FEAT` 不重复；涉及同一区域时在条目内注明关联项，排期见上方「[版本排期路线](#版本排期路线v073--v100)」。
 >
-> 已完成：`NEXT-19`（外发前脱敏，v0.7.3，见上方 [v0.7.3 一节](#v073--收口修复安全底线与-ci)）；`NEXT-1 ~ NEXT-5`、`NEXT-8`、`NEXT-9`（审阅质量内核，v0.9.0，见上方 [v0.9.0 一节](#v090--审阅质量内核升级)）。
+> 已完成：`NEXT-19`（外发前脱敏，v0.7.3，见上方 [v0.7.3 一节](#v073--收口修复安全底线与-ci)）；`NEXT-1 ~ NEXT-5`、`NEXT-8`、`NEXT-9`（审阅质量内核，v0.9.0，见上方 [v0.9.0 一节](#v090--审阅质量内核升级)）；`NEXT-7`、`NEXT-11`、`NEXT-12`、`NEXT-14 ~ NEXT-18`（v0.10.0）；`NEXT-13`、`NEXT-20 ~ NEXT-24`（v1.0.0）。
 
 ### A · 审阅质量
 
@@ -558,7 +586,7 @@ v1.0.0 解耦开放 + 评测基建 (NEXT-21/22/20/24/23/13)
   - **问题**：中途巡检大多返回 `NO_CONCERNS`，但思考型模型仍会把推理过程完整跑完；顾问偶尔先输出 `NO_CONCERNS` 再接着展开。
   - **方案**：正文开头一旦匹配到完整的 `NO_CONCERNS` 且后面没有更多内容，就立即中止流；为 `periodic` 设置较小的输出上限（如 600 tokens），超出时按「有意见」截断处理。
 
-- [ ] **NEXT-13 用滚动摘要代替「中间省略」**
+- [x] **NEXT-13 用滚动摘要代替「中间省略」**（v1.0.0，见 [v1.0.0 一节](#v100--解耦开放与工程化基建)）
   - **位置**：[`index.js`](../index.js#L779)（`fitTranscript`）
   - **问题**：超出顾问上下文窗口时直接删除中间消息，顾问会丢掉中段的关键决策；裁剪点每次移动又会破坏前缀缓存（与 `OPT-8` 相关）。
   - **方案**：维护一份顾问侧滚动摘要，只在裁剪边界推进时增量更新（可以用更便宜的模型生成），用它替换被省略的中段，前缀更稳定，缓存更容易命中。
@@ -592,29 +620,29 @@ v1.0.0 解耦开放 + 评测基建 (NEXT-21/22/20/24/23/13)
 
 ### E · 安全与隐私
 
-- [ ] **NEXT-20 按供应商分级信任**
+- [x] **NEXT-20 按供应商分级信任**（v1.0.0，见 [v1.0.0 一节](#v100--解耦开放与工程化基建)）
   - **位置**：[`state.js`](../state.js#L193)（`resolveEffectiveConfig`）、[`index.js`](../index.js#L1154)（`collectRepositoryEvidence`）
   - **问题**：不同供应商的数据政策不同，目前所有顾问拿到的内容完全一样。
   - **方案**：预设新增 `untrustedProviders`（或按路由单独标记），对这些供应商不附 diff 和未跟踪文件摘录、不转发图片，只发送脱敏后的对话；面板中用标识提示当前顾问属于受限模式。
 
 ### F · 架构、生态与工程化
 
-- [ ] **NEXT-21 顾问能力不再绑定 advisor 预设**
+- [x] **NEXT-21 顾问能力不再绑定 advisor 预设**（v1.0.0，见 [v1.0.0 一节](#v100--解耦开放与工程化基建)）
   - **位置**：[`index.js`](../index.js#L378-L391)（`apply` / `applyAdvisorPreset`）、[`cordis.patch.yml`](../cordis.patch.yml)
   - **问题**：顾问能力只能通过复制 Standard 全部 24 条插件的 `advisor` 预设使用；PTC、极简等预设用不了，而且每次 DSH 调整 Standard 都要同步（参见 `ADAPT-1`）。
   - **方案**：把核心逻辑拆成可单独挂载的插件（如 `@fuyu1993/dsh-advisor-core`），让用户可以在任意预设上一键开启顾问；`advisor` 预设保留，作为「Standard + 顾问」的便捷组合。可以和 `P3-2` 的模块拆分一起做。
 
-- [ ] **NEXT-22 对外发出审阅事件**
+- [x] **NEXT-22 对外发出审阅事件**（v1.0.0，见 [v1.0.0 一节](#v100--解耦开放与工程化基建)）
   - **位置**：[`state.js`](../state.js#L362)（`publishSessionEvent`）、[`index.js`](../index.js#L1390)
   - **问题**：审阅结论只供本插件内部使用，workflow 等其他插件无法据此编排。
   - **方案**：通过 `ctx.emit` 发出 `advisor/reviewed` 一类事件，载荷为 `{ sessionId, kind, severity, checks, usage }`（不含对话正文），并在 README 中写明契约。
 
-- [ ] **NEXT-23 离线评测：回放会话对比模型与提示词**
+- [x] **NEXT-23 离线评测：回放会话对比模型与提示词**（v1.0.0，见 [v1.0.0 一节](#v100--解耦开放与工程化基建)）
   - **位置**：新增 `scripts/eval/`、`test/fixtures/`
   - **问题**：修改提示词、换顾问模型都缺乏量化依据，只能凭感觉。
   - **方案**：录制若干真实会话，在用户同意的前提下脱敏后存成样本，人工标注「应该报的问题」；回放时调用不同顾问模型或提示词版本，统计检出率、误放行率（该报问题却回了 `NO_CONCERNS`）、误报率、token 和耗时，作为提示词改动的回归基线。
 
-- [ ] **NEXT-24 类型检查与 DSH 兼容性矩阵**
+- [x] **NEXT-24 类型检查与 DSH 兼容性矩阵**（v1.0.0，见 [v1.0.0 一节](#v100--解耦开放与工程化基建)）
   - **位置**：`.github/workflows/`、`package.json`
   - **问题**：5,000+ 行的 JS 没有类型检查；DSH 仍处在 rc 阶段，宿主接口变化（比如 `ADAPT-2` 删掉了 `when`）只能等到出问题才发现。
   - **方案**：用 JSDoc 加 `tsc --checkJs --noEmit` 做类型检查；在 `P3-3` 的 CI 中增加定时任务，对 npm 上 DSH 的 `latest` / `next` 标签跑 `npm test` 和 `check:preset`，失败时自动开 issue。

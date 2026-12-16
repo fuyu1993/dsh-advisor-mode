@@ -23,6 +23,7 @@ import {
   getTaskRequirements,
   getTaskReviews,
   getTaskUsage,
+  hasActiveRuntimeSession,
   loadStoreCached,
   normalizeIntervention,
   normalizeReviewEverySteps,
@@ -37,9 +38,43 @@ import { readModelCatalogue, rootSessionIdOf } from './shared.js'
 import { loadSessionHistory, savePersistedRequirements } from './history.js'
 import { buildReportData, buildReviewReport, safeReportFilename } from './report.js'
 import { normalizeUserRequirements, requirementsSnapshot } from './requirements.js'
+import { isUntrustedRoute, normalizeUntrustedProviders } from './trust.js'
 
 export const name = 'advisor-mode-api'
 export const inject = ['webServer']
+
+// NEXT-21: the advisor runtime can be mounted by the built-in `advisor` preset
+// (root entry, legacy) or by any other preset through the standalone
+// `@fuyu1993/dsh-advisor-mode/core` row. Both module names identify an
+// advisor-enabled composition.
+const ADVISOR_MODULE_NAMES = new Set(['@fuyu1993/dsh-advisor-mode', '@fuyu1993/dsh-advisor-mode/core'])
+const DEFAULT_ADVISOR_PRESETS = ['advisor']
+
+/**
+ * Preset ids whose active composition mounts the advisor runtime.
+ *
+ * Uses the Host's `agentPresets.inspectCompositions()` when available (DSH
+ * 0.3+) and falls back to the built-in `advisor` preset on older hosts or when
+ * the service reports nothing.
+ */
+function advisorPresetsOf(ctx) {
+  const found = new Set()
+  try {
+    const agentPresets = ctx.get('agentPresets')
+    const compositions = typeof agentPresets?.inspectCompositions === 'function' ? agentPresets.inspectCompositions() : undefined
+    if (Array.isArray(compositions)) {
+      for (const composition of compositions) {
+        if (typeof composition?.id !== 'string' || composition.id.length === 0) continue
+        const modules = Array.isArray(composition.modules) ? composition.modules : []
+        if (modules.some(module => ADVISOR_MODULE_NAMES.has(module?.moduleName))) found.add(composition.id)
+      }
+    }
+  } catch {
+    // Unknown host shape: keep the built-in preset below.
+  }
+  if (found.size === 0) found.add('advisor')
+  return [...found]
+}
 
 const MAX_BODY = 16 * 1024
 /** Matches the runtime's own fallback when the preset publishes no timeout. */
@@ -199,13 +234,24 @@ export function apply(ctx) {
       const isSubagent = session?.header?.parentSession !== undefined
       const rootId = rootSessionIdOf(ctx, session) ?? sessionId
       const { preset, isBlank, mainModel, mainProvider } = inspectSession(session)
-      const active = preset === 'advisor' && !isSubagent
+      const advisorPresets = advisorPresetsOf(ctx)
+      // NEXT-21: an advisor-enabled preset is one whose composition mounts the
+      // advisor runtime (the built-in `advisor` preset, or any other preset with
+      // a `@fuyu1993/dsh-advisor-mode/core` row), or a session the runtime has
+      // already observed.
+      const active = !isSubagent && (advisorPresets.includes(preset) || hasActiveRuntimeSession(rootId))
 
       const store = readPreferences()
       // The selector must report what the runtime will actually do, so the
       // preset's published defaults are used instead of hardcoded guesses.
-      const defaults = getRuntimeDefaults()
+      const defaults = getRuntimeDefaults(rootId)
       const effective = resolveEffectiveConfig(store, isBlank ? undefined : rootId, defaults)
+      // NEXT-20: whether the selected advisor route (and the configured backup)
+      // is restricted by the provider trust policy.
+      const untrustedProviders = normalizeUntrustedProviders(defaults?.untrustedProviders)
+      const restricted = effective.selection !== null && effective.selection !== undefined
+        && isUntrustedRoute(effective.selection, untrustedProviders)
+      const fallbackRestricted = defaults?.fallback !== undefined && isUntrustedRoute(defaults.fallback, untrustedProviders)
       const live = getLiveStatus(rootId)
       // FEAT-7: after a Host restart the in-memory registries are empty until
       // the task runs again, so the persisted lightweight history fills the gap.
@@ -224,6 +270,8 @@ export function apply(ctx) {
       return json(res, 200, {
         active,
         isBlank,
+        advisorPresets,
+        ...(typeof preset === 'string' && preset.length > 0 ? { preset } : {}),
         ...(isSubagent ? { isSubagent: true } : {}),
         ...(effective.selection === undefined ? {} : { selection: effective.selection }),
         selectionScope: effective.selectionScope,
@@ -231,6 +279,9 @@ export function apply(ctx) {
         ...(effective.globalSelection === undefined ? {} : { globalSelection: effective.globalSelection }),
         intervention: effective.intervention,
         reviewEverySteps: effective.reviewEverySteps,
+        ...(restricted ? { restricted: true } : {}),
+        ...(fallbackRestricted ? { fallbackRestricted: true } : {}),
+        ...(untrustedProviders.length > 0 ? { untrustedProviders } : {}),
         // The dock states the real per-call limit instead of a fixed "5 min".
         timeoutSeconds: timeoutSecondsOf(defaults),
         ...(effective.reviewGuidelines === undefined ? {} : { reviewGuidelines: effective.reviewGuidelines }),
@@ -250,7 +301,17 @@ export function apply(ctx) {
         ...(typeof defaults?.maxTaskTokens === 'number' ? { maxTaskTokens: defaults.maxTaskTokens } : {}),
         ...(typeof defaults?.maxTaskCostUsd === 'number' ? { maxTaskCostUsd: defaults.maxTaskCostUsd } : {}),
         ...(defaults?.repoRules === true ? { repoRulesActive: true, repoRulesPath: defaults.repoRulesPath } : {}),
-        ...(withProviders ? { providers: await readCatalogue(refresh) } : {}),
+        ...(withProviders ? {
+          providers: await readCatalogue(refresh).then(providers => providers.map(provider => ({
+            ...provider,
+            ...(Array.isArray(provider.models) ? {
+              models: provider.models.map(model => ({
+                ...model,
+                ...(isUntrustedRoute({ provider: provider.provider, model: model.model }, untrustedProviders) ? { restricted: true } : {}),
+              })),
+            } : {}),
+          }))),
+        } : {}),
       })
     },
   }), 'advisor-mode: state route')
@@ -345,7 +406,7 @@ export function apply(ctx) {
       if (sessionId === undefined) return json(res, 400, { error: 'sessionId is required' })
       const session = ctx.get('sessions')?.get(sessionId)
       const rootId = rootSessionIdOf(ctx, session) ?? sessionId
-      const controls = getRuntimeControls()
+      const controls = getRuntimeControls(rootId)
       if (controls === undefined) return json(res, 503, { error: 'the advisor runtime is not loaded in this Host' })
       const result = controls.cancelReview(rootId)
       return json(res, result.ok ? 200 : 409, result.ok
@@ -378,7 +439,7 @@ export function apply(ctx) {
       const { isBlank } = inspectSession(session)
       if (isBlank) return json(res, 400, { error: 'this conversation has not started yet' })
       const rootId = rootSessionIdOf(ctx, session) ?? sessionId
-      const controls = getRuntimeControls()
+      const controls = getRuntimeControls(rootId)
       if (controls === undefined) return json(res, 503, { error: 'the advisor runtime is not loaded in this Host' })
       const question = typeof body?.question === 'string' && body.question.trim().length > 0 ? body.question : undefined
       const result = controls.triggerManualReview(rootId, question === undefined ? {} : { question })
@@ -417,7 +478,7 @@ export function apply(ctx) {
         const existing = getTaskRequirements(rootId) ?? loadSessionHistory(rootId)?.requirements
         return json(res, 200, { requirements: existing ?? { items: [], stale: false, version: 0, updatedAt: Date.now() } })
       }
-      const controls = getRuntimeControls()
+      const controls = getRuntimeControls(rootId)
       if (controls?.updateRequirements !== undefined) {
         const result = controls.updateRequirements(rootId, items)
         const current = getTaskRequirements(rootId)
@@ -453,7 +514,7 @@ export function apply(ctx) {
       const format = url.searchParams.get('format') === 'json' ? 'json' : 'markdown'
       const session = ctx.get('sessions')?.get(sessionId)
       const rootId = rootSessionIdOf(ctx, session) ?? sessionId
-      const controls = getRuntimeControls()
+      const controls = getRuntimeControls(rootId)
       let data
       if (controls?.exportReport !== undefined) {
         try {
@@ -530,7 +591,7 @@ export function apply(ctx) {
       const { isBlank } = inspectSession(session)
       if (isBlank) return json(res, 400, { error: 'this conversation has not started yet' })
       const rootId = rootSessionIdOf(ctx, session) ?? sessionId
-      const controls = getRuntimeControls()
+      const controls = getRuntimeControls(rootId)
       if (controls?.decideFeedback === undefined) return json(res, 503, { error: 'the advisor runtime is not loaded in this Host' })
       const result = controls.decideFeedback(rootId, {
         round: body.round,
@@ -565,7 +626,7 @@ export function apply(ctx) {
         }
         const session = ctx.get('sessions')?.get(sessionIdFromQuery)
         const rootId = rootSessionIdOf(ctx, session) ?? sessionIdFromQuery
-        const controls = getRuntimeControls()
+        const controls = getRuntimeControls(rootId)
         if (controls?.getSideChat === undefined) return json(res, 503, { error: 'the advisor runtime is not loaded in this Host' })
         return json(res, 200, { sessionId: rootId, ...controls.getSideChat(rootId) })
       }
@@ -587,7 +648,7 @@ export function apply(ctx) {
       const { isBlank } = inspectSession(session)
       if (isBlank) return json(res, 400, { error: 'this conversation has not started yet' })
       const rootId = rootSessionIdOf(ctx, session) ?? sessionId
-      const controls = getRuntimeControls()
+      const controls = getRuntimeControls(rootId)
       if (controls?.askSideChat === undefined) return json(res, 503, { error: 'the advisor runtime is not loaded in this Host' })
       if (body.clear === true) {
         const cleared = controls.clearSideChat?.(rootId) ?? { ok: false, status: 503, error: 'side conversation is unavailable' }
@@ -640,6 +701,7 @@ export function apply(ctx) {
           provider: result.provider,
           model: result.model,
           usedFallback: result.usedFallback === true,
+          ...(result.restricted === true ? { restricted: true } : {}),
           ...(result.usage === undefined ? {} : { usage: result.usage }),
           ...(result.callUsage === undefined ? {} : { callUsage: result.callUsage }),
           ...(result.spend === undefined ? {} : { spend: result.spend }),
@@ -692,8 +754,13 @@ export function apply(ctx) {
         } catch (error) {
           return json(res, 500, { error: `could not clear the session override: ${error instanceof Error ? error.message : String(error)}` })
         }
-        const effective = resolveEffectiveConfig(store, isBlank ? undefined : rootId, getRuntimeDefaults())
+        const resetDefaults = getRuntimeDefaults(rootId)
+        const effective = resolveEffectiveConfig(store, isBlank ? undefined : rootId, resetDefaults)
+        const resetUntrusted = normalizeUntrustedProviders(resetDefaults?.untrustedProviders)
+        const resetRestricted = effective.selection !== null && effective.selection !== undefined
+          && isUntrustedRoute(effective.selection, resetUntrusted)
         return json(res, 200, {
+          ...(resetRestricted ? { restricted: true } : {}),
           ...(effective.selection === undefined ? {} : { selection: effective.selection }),
           selectionScope: effective.selectionScope,
           ...(effective.hasSessionOverride ? { hasSessionOverride: true } : {}),
@@ -791,8 +858,13 @@ export function apply(ctx) {
         return json(res, 500, { error: `could not save the advisor choice: ${error instanceof Error ? error.message : String(error)}` })
       }
 
-      const effective = resolveEffectiveConfig(store, isBlank ? undefined : rootId, getRuntimeDefaults())
+      const defaults = getRuntimeDefaults(rootId)
+      const effective = resolveEffectiveConfig(store, isBlank ? undefined : rootId, defaults)
+      const untrustedProviders = normalizeUntrustedProviders(defaults?.untrustedProviders)
+      const restricted = effective.selection !== null && effective.selection !== undefined
+        && isUntrustedRoute(effective.selection, untrustedProviders)
       return json(res, 200, {
+        ...(restricted ? { restricted: true } : {}),
         ...(effective.selection === undefined ? {} : {
           selection: effective.selection === null
             ? null

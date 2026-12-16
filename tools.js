@@ -33,6 +33,7 @@ import {
   detectLanguage,
 } from './prompts.js'
 import { formatCostUsd } from './pricing.js'
+import { isUntrustedRoute } from './trust.js'
 import { buildReportData, buildReviewReport } from './report.js'
 
 /** A subagent shares the root task's advisor budget, but not its gates. */
@@ -378,6 +379,7 @@ ctx.tools.register({
       reviewEverySteps: { type: 'number' },
       spend: { type: 'string' },
       report: { type: 'string' },
+      restricted: { type: 'boolean' },
       providers: {
         type: 'array',
         items: objectSchema({
@@ -391,6 +393,7 @@ ctx.tools.register({
               efforts: { type: 'array', items: { type: 'string' } },
               contextWindow: { type: 'number' },
               supportsImages: { type: 'boolean' },
+              restricted: { type: 'boolean' },
             }),
           },
           error: { type: 'string' },
@@ -420,6 +423,7 @@ ctx.tools.register({
             model.contextWindow === undefined ? undefined : `${model.contextWindow.toLocaleString()} ctx`,
             model.efforts === undefined || model.efforts.length === 0 ? undefined : `effort: ${model.efforts.join('/')}`,
             model.supportsImages ? 'images' : undefined,
+            model.restricted ? 'restricted' : undefined,
           ].filter(Boolean)
           lines.push(`  - ${model.name ?? model.model} — ${model.model}${extras.length === 0 ? '' : ` (${extras.join(' · ')})`}`)
         }
@@ -434,6 +438,7 @@ ctx.tools.register({
     // awaits, and one hung route must not sink the whole listing.
     const llm = ctx.get('llm')
     if (llm === undefined) throw new Error('The llm service is not available in this Host, so no advisor model can be called.')
+    const effective = effectiveFor(exec.agent)
     const { providers: catalogue } = await readModelCatalogue(llm)
     const providers = catalogue.map(provider => ({
       provider: provider.provider,
@@ -444,13 +449,15 @@ ctx.tools.register({
         ...(model.efforts === undefined ? {} : { efforts: model.efforts }),
         ...(model.contextWindow === undefined ? {} : { contextWindow: model.contextWindow }),
         ...(model.supportsImages === true ? { supportsImages: true } : {}),
+        ...(isUntrustedRoute({ provider: provider.provider, model: model.model }, effective?.untrustedProviders ?? []) ? { restricted: true } : {}),
       })),
       ...(provider.error === undefined ? {} : { error: provider.error }),
     }))
-    const effective = effectiveFor(exec.agent)
     const taskState = effective.rootId === undefined ? undefined : stateOf(effective.rootId)
+    /** @type {{ current?: any, restricted?: boolean, intervention: string, reviewEverySteps: number, spend?: string, providers: any[], report?: string }} */
     const result = {
       ...(effective.activeSelection === undefined ? {} : { current: effective.activeSelection }),
+      ...(effective.activeSelection !== undefined && isUntrustedRoute(effective.activeSelection, effective.untrustedProviders ?? []) ? { restricted: true } : {}),
       intervention: effective.intervention,
       reviewEverySteps: effective.reviewEverySteps,
       ...(taskState === undefined || usageLine(taskState.usage) === undefined ? {} : { spend: usageLine(taskState.usage) }),
@@ -506,6 +513,7 @@ const consultTool = {
       severity: { type: 'string' },
       spend: { type: 'string' },
       note: { type: 'string' },
+      restricted: { type: 'boolean' },
     }, ['advice', 'provider', 'model', 'round']),
     render: (_args, value) => text([
       `Advisor · ${value.provider} / ${value.model}${value.round === undefined ? '' : ` · round ${value.round}`}${value.severity === undefined ? '' : ` · ${value.severity.toUpperCase()}`}`,
@@ -613,6 +621,7 @@ const consultTool = {
       reviewed.truncated ? 'Truncated: reached advisor output token limit; showing written part.' : undefined,
       reviewed.failure !== undefined ? `partial/timed-out answer: ${reviewed.failure}` : undefined,
       reviewed.usedFallback === true ? 'The primary advisor route failed; this answer came from the configured backup route.' : undefined,
+      reviewed.restricted === true ? 'Restricted route: the advisor did not receive the repository diff, repository rules, untracked files or images (provider trust policy).' : undefined,
     ].filter(Boolean)
     const advice = reviewed.text.length === 0
       ? 'The advisor returned no answer. Continue with your own judgement.'
@@ -642,6 +651,7 @@ const consultTool = {
       ...(severity === undefined ? {} : { severity }),
       ...(usage === undefined ? {} : { usage }),
       ...(spend === undefined ? {} : { spend }),
+      ...(reviewed.restricted === true ? { restricted: true } : {}),
       ...(notes.length === 0 ? {} : { note: notes.join(' · ') }),
       ...(reviewed.usedFallback === true ? { fallback: true } : {}),
     }

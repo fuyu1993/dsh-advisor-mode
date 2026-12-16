@@ -21,6 +21,7 @@ import { parseAdvisorReply } from './verdict.js'
 import { formatRequirementsBlock } from './requirements.js'
 import { transcriptEntries, fitTranscript } from './transcript.js'
 import { usageLine } from './state.js'
+import { isUntrustedRoute, RESTRICTED_ROUTE_NOTE } from './trust.js'
 
 /** Direct questions are capped: a side conversation is not a document editor. */
 export const MAX_SIDECHAT_MESSAGE_CHARS = 2_000
@@ -45,6 +46,17 @@ Follow these rules:
 /**
  * Build the request appended after the main transcript for one side-chat turn.
  * Pure and exported for tests.
+ *
+ * @param {object} input
+ * @param {string} input.question
+ * @param {string | undefined} [input.cwd]
+ * @param {any} [input.advice]
+ * @param {any[]} [input.history]
+ * @param {string | undefined} [input.evidence]
+ * @param {string | undefined} [input.verification]
+ * @param {string | undefined} [input.requirements]
+ * @param {string | undefined} [input.restrictedNote]
+ * @returns {string}
  */
 export function formatSideChatRequest({
   question,
@@ -54,6 +66,7 @@ export function formatSideChatRequest({
   evidence,
   verification,
   requirements,
+  restrictedNote,
 }) {
   const parts = ['[side conversation: the user is asking the advisor directly — not a formal review]']
   if (typeof cwd === 'string' && cwd.length > 0) parts.push(`Working directory: ${cwd}`)
@@ -75,6 +88,7 @@ export function formatSideChatRequest({
   parts.push('', 'The user asks you now:', question)
   const extras = [requirements, verification, evidence].filter(text => typeof text === 'string' && text.length > 0)
   if (extras.length > 0) parts.push(...extras)
+  if (typeof restrictedNote === 'string' && restrictedNote.length > 0) parts.push(restrictedNote)
   parts.push('', 'Answer the user directly. Remember: this side conversation is not added to the main conversation.')
   return parts.join('\n')
 }
@@ -91,7 +105,10 @@ export function createSideChat(deps) {
     stateOf, effectiveFor, agentForRoot, describeRoute, runAdvisor,
     collectEvidence, maxInputTokensPerCall, diffBudgetChars, ignoreGlobs,
     fallback, recordUsage,
+    untrustedProviders = [],
   } = deps
+  /** NEXT-20: whether a route is restricted by the provider trust policy. */
+  const restrictedRoute = candidate => isUntrustedRoute(candidate, untrustedProviders)
   /** rootId → `{ messages, busy, controller, cancelled }` (in-memory only). */
   const chats = new Map()
   const MAX_CHATS = 200
@@ -173,42 +190,50 @@ export function createSideChat(deps) {
     const cwd = agent.session?.header?.cwd
     const now = Date.now()
     try {
-      const [info, evidencePart] = await Promise.all([
+      // NEXT-20: a restricted route never receives the repository diff or
+      // images. A trusted backup reached through failover gets the evidence
+      // collected lazily below; a restricted backup never gets it.
+      const primaryRestricted = restrictedRoute(selection)
+      const collect = async () => (cwd !== undefined && typeof collectEvidence === 'function'
+        ? collectEvidence(cwd, controller.signal, { charBudget: diffBudgetChars, ...(Array.isArray(ignoreGlobs) && ignoreGlobs.length > 0 ? { ignoreGlobs } : {}) }).catch(() => undefined)
+        : undefined)
+      const [info, primaryEvidence] = await Promise.all([
         describeRoute(selection, controller.signal, { cacheKey: rootId, timeoutMs: 2_000 }).catch(() => undefined),
-        includeDiff && cwd !== undefined && typeof collectEvidence === 'function'
-          ? collectEvidence(cwd, controller.signal, { charBudget: diffBudgetChars, ...(Array.isArray(ignoreGlobs) && ignoreGlobs.length > 0 ? { ignoreGlobs } : {}) }).catch(() => undefined)
-          : Promise.resolve(undefined),
+        includeDiff && !primaryRestricted ? collect() : Promise.resolve(undefined),
       ])
       if (controller.signal.aborted) return cancelledResult(rootId)
 
       const messages = typeof agent.session?.deriveMessages === 'function' ? agent.session.deriveMessages() : []
       const { system: transcriptSystem, entries } = transcriptEntriesSafe(messages)
       const requirementsBlock = formatRequirementsBlockSafe(state.requirements)
-      const evidenceText = evidencePart !== undefined && evidencePart !== null && typeof evidencePart.text === 'string'
-        ? evidencePart.text
-        : undefined
-      const requestText = formatSideChatRequest({
-        question: message,
-        cwd,
-        advice: reference,
-        history: chat.messages,
-        evidence: evidenceText,
-        requirements: requirementsBlock,
-      })
+      let evidencePart = primaryEvidence
 
-      const buildBody = (contextWindow) => {
+      const buildBody = (contextWindow, restricted) => {
+        const evidenceText = restricted || evidencePart === undefined || evidencePart === null || typeof evidencePart.text !== 'string'
+          ? undefined
+          : evidencePart.text
+        const requestText = formatSideChatRequest({
+          question: message,
+          cwd,
+          advice: reference,
+          history: chat.messages,
+          evidence: evidenceText,
+          requirements: requirementsBlock,
+          ...(restricted ? { restrictedNote: RESTRICTED_ROUTE_NOTE } : {}),
+        })
         const windowBudget = Math.max(8_000, Math.floor((contextWindow - 8_000) * 0.72))
         const capBudget = typeof maxInputTokensPerCall === 'number' ? maxInputTokensPerCall : Infinity
         const inputBudget = Math.min(windowBudget, capBudget)
         const fitted = fitTranscriptSafe(transcriptSystem, entries, inputBudget, requestText)
         // Everything sent to a third-party advisor passes through redactSecrets.
-        return { body: redactSecrets(fitted.body), images: fitted.images }
+        return { body: redactSecrets(fitted.body), images: restricted ? [] : fitted.images }
       }
 
       let callSelection = selection
-      let request = buildBody(info?.context?.contextWindow ?? 128_000)
+      let callRestricted = primaryRestricted
+      let request = buildBody(info?.context?.contextWindow ?? 128_000, callRestricted)
       let startedAt = Date.now()
-      let result = await runAdvisor(callSelection, SIDECHAT_SYSTEM_PROMPT, request.body, request.images, controller.signal, undefined, undefined, {})
+      let result = await runAdvisor(callSelection, SIDECHAT_SYSTEM_PROMPT, request.body, request.images, controller.signal, undefined, undefined, { allowImages: !callRestricted })
       if (controller.signal.aborted) return cancelledResult(rootId)
       let durationMs = Date.now() - startedAt
       let callCost = usageCost(callSelection, result)
@@ -223,11 +248,19 @@ export function createSideChat(deps) {
         const backupInfo = await describeRoute(fallback, controller.signal, { cacheKey: rootId, timeoutMs: 2_000 }).catch(() => undefined)
         if (!controller.signal.aborted) {
           const backupWindow = backupInfo?.context?.contextWindow ?? 128_000
-          if (backupWindow < (info?.context?.contextWindow ?? 128_000)) request = buildBody(backupWindow)
+          const backupRestricted = restrictedRoute(fallback)
+          const tierChanged = backupRestricted !== callRestricted
+          if (tierChanged && !backupRestricted && includeDiff && (evidencePart === undefined || evidencePart === null)) {
+            // A trusted backup may see repository evidence the restricted
+            // primary was not allowed to receive.
+            evidencePart = await collect()
+          }
+          if (tierChanged || backupWindow < (info?.context?.contextWindow ?? 128_000)) request = buildBody(backupWindow, backupRestricted)
           callSelection = fallback
+          callRestricted = backupRestricted
           usedFallback = true
           startedAt = Date.now()
-          result = await runAdvisor(callSelection, SIDECHAT_SYSTEM_PROMPT, request.body, request.images, controller.signal, undefined, undefined, {})
+          result = await runAdvisor(callSelection, SIDECHAT_SYSTEM_PROMPT, request.body, request.images, controller.signal, undefined, undefined, { allowImages: !callRestricted })
           if (controller.signal.aborted) return cancelledResult(rootId)
           durationMs = Date.now() - startedAt
           callCost = usageCost(callSelection, result)
@@ -268,6 +301,7 @@ export function createSideChat(deps) {
         provider: callSelection.provider,
         model: callSelection.model,
         usedFallback,
+        ...(callRestricted ? { restricted: true } : {}),
         // The cumulative task ledger (the same shape the state route returns):
         // the browser replaces its spend display with this, never with the
         // single call's token counts. The per-call tokens stay separate.

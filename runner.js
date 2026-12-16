@@ -26,8 +26,10 @@ import {
   selectionForKind,
 } from './shared.js'
 import { collectRepositoryEvidence } from './git.js'
+import { isUntrustedRoute, RESTRICTED_ROUTE_NOTE } from './trust.js'
 import { estimateCallCostUsd, hasCost } from './pricing.js'
-import { fitTranscript, transcriptEntries } from './transcript.js'
+import { fitTranscript, fitTranscriptWithSummary, transcriptBudgetOf, transcriptEntries } from './transcript.js'
+import { createRollingSummarizer, createRollingSummaryState } from './summary.js'
 import {
   VERDICT_FORMAT_REQUEST,
   formatRepoRulesBlock,
@@ -99,6 +101,60 @@ export function buildStreamConfig(callConfig, maxTokens) {
 }
 
 /**
+ * NEXT-22: build the public `advisor/reviewed` event payload.
+ *
+ * The event is a contract for other plugins (workflow, dashboards, audit
+ * logs). It deliberately carries metadata only — never the transcript, the
+ * diff, the advisor reply or its summary. Free-form check fields are redacted
+ * and clipped, and every array/object is a fresh copy so a listener cannot
+ * mutate the runtime's own state.
+ *
+ * @param input - settled review facts.
+ * @returns the JSON-serializable event payload.
+ */
+export function buildReviewedEvent(input) {
+  const numberOrUndefined = value => (typeof value === 'number' && Number.isFinite(value) ? value : undefined)
+  const rawChecks = Array.isArray(input?.checks) ? input.checks : []
+  const checks = rawChecks.slice(0, 8).map((check) => {
+    const item = {
+      id: String(check?.id ?? ''),
+      type: String(check?.type ?? 'command'),
+      target: clip(redactSecrets(String(check?.target ?? '')), 200),
+    }
+    if (typeof check?.path === 'string' && check.path.length > 0) item.path = clip(redactSecrets(check.path), 160)
+    if (typeof check?.lines === 'string' && check.lines.length > 0) item.lines = clip(check.lines, 32)
+    if (typeof check?.reason === 'string' && check.reason.length > 0) item.reason = clip(redactSecrets(check.reason), 160)
+    return item
+  })
+  const rawUsage = input?.usage
+  const usage = {}
+  if (rawUsage !== null && typeof rawUsage === 'object') {
+    for (const key of ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens', 'reasoningTokens']) {
+      const value = numberOrUndefined(rawUsage[key])
+      if (value !== undefined) usage[key] = value
+    }
+  }
+  const costUsd = numberOrUndefined(input?.costUsd)
+  if (costUsd !== undefined) usage.costUsd = costUsd
+  return {
+    ...(typeof input?.sessionId === 'string' && input.sessionId.length > 0 ? { sessionId: input.sessionId } : {}),
+    kind: input?.kind,
+    severity: input?.severity,
+    checks,
+    usage,
+    round: input?.round,
+    noConcerns: input?.noConcerns === true,
+    provider: input?.provider,
+    model: input?.model,
+    usedFallback: input?.usedFallback === true,
+    ...(input?.restricted === true ? { restricted: true } : {}),
+    ...(typeof input?.trigger === 'string' && input.trigger.length > 0 ? { trigger: input.trigger } : {}),
+    durationMs: numberOrUndefined(input?.durationMs) ?? 0,
+    at: numberOrUndefined(input?.at) ?? Date.now(),
+  }
+}
+
+/**
  * Build the review runner for one preset instance.
  *
  * @param deps - `{ ctx, stateOf, rootIdOf, effectiveFor, timeoutSeconds, adviceMaxChars, toolResultMaxChars }`.
@@ -113,7 +169,51 @@ export function createAdvisorRunner(deps) {
     anchorRequirements, setTaskRequirements, persistHistory, saveSessionHistory,
     earlyStopOnNoConcerns, periodicMaxOutputTokens,
     modelPricing, maxTaskCostUsd,
+    untrustedProviders = [],
+    rollingSummary = false,
+    summaryModel,
+    summaryMaxChars,
+    summaryMaxOutputTokens,
+    summaryMinAdvance,
   } = deps
+
+  // NEXT-13: rolling conversation summary. It uses the same runAdvisor path
+  // (so fallback, timeout and the in-flight registry all apply), never sends
+  // images or repository evidence, and is charged to the usage ledger as kind
+  // `summary` without counting as a consultation or emitting advisor/reviewed.
+  const summarizer = rollingSummary === true
+    ? createRollingSummarizer({
+        runAdvisor,
+        onUsage: ({ state, rootId, selection: summarySelection, result, durationMs }) => {
+          if (rootId === undefined) return
+          const costUsd = priceFor(result?.usage, summarySelection)
+          recordAdvisorUsage(state.usage, {
+            kind: 'summary',
+            usage: result?.usage,
+            durationMs,
+            truncated: result?.truncated === true,
+            unavailable: result?.failure !== undefined && (result?.text?.length ?? 0) === 0,
+            ...(costUsd === undefined ? {} : { costUsd }),
+          })
+          setTaskUsage(rootId, state.usage)
+          refreshTaskBudget(rootId, state)
+        },
+      })
+    : undefined
+
+  /** The route used for rolling-summary updates: explicit `summaryModel` or the primary selection. */
+  function summaryRouteOf(primarySelection) {
+    if (summaryModel !== undefined && summaryModel !== null && typeof summaryModel === 'object'
+      && typeof summaryModel.provider === 'string' && typeof summaryModel.model === 'string') {
+      // Never inherit the primary's reasoning effort unless explicitly set.
+      return {
+        provider: summaryModel.provider,
+        model: summaryModel.model,
+        ...(typeof summaryModel.reasoningEffort === 'string' ? { reasoningEffort: summaryModel.reasoningEffort } : {}),
+      }
+    }
+    return { provider: primarySelection.provider, model: primarySelection.model }
+  }
 
   /**
    * NEXT-14: recompute the task budget pause (token cap and/or cost cap) after
@@ -289,6 +389,31 @@ async function describeRoute(selection, signal, options = {}) {
 // Model call + live status tracking
 // ---------------------------------------------------------------------------
 
+/**
+ * @typedef {object} RunAdvisorResult
+ * @property {string} text
+ * @property {any} usage
+ * @property {number | undefined} contextWindow
+ * @property {boolean} interrupted
+ * @property {boolean} [cancelled]
+ * @property {boolean} [superseded]
+ * @property {boolean} truncated
+ * @property {boolean} [timedOut]
+ * @property {string} [failure]
+ * @property {boolean} [earlyStopped]
+ */
+
+/**
+ * @param {any} selection
+ * @param {string} system
+ * @param {string} body
+ * @param {any[]} images
+ * @param {AbortSignal | undefined} signal
+ * @param {string | undefined} rootId
+ * @param {((progress: { phase: string, written: number, reasoning: number }) => void) | undefined} onProgress
+ * @param {{ maxTokens?: number, earlyStopNoConcerns?: boolean, background?: boolean, allowImages?: boolean }} [options]
+ * @returns {Promise<RunAdvisorResult>}
+ */
 async function runAdvisor(selection, system, body, images, signal, rootId, onProgress, options = {}) {
   const llm = ctx.get('llm')
   if (llm === undefined) throw new Error('The llm service is not available in this Host.')
@@ -384,8 +509,11 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
   }
 
   const acceptsImages = Array.isArray(prepared.inputModalities) && prepared.inputModalities.includes('image')
+  /** @type {Array<{ type: 'text', text: string } | { type: 'image', attachment: any }>} */
   const content = [{ type: 'text', text: body }]
-  if (acceptsImages && Array.isArray(images) && images.length > 0) {
+  // NEXT-20: a restricted route never receives images, regardless of what the
+  // model declares it accepts or what the caller passed.
+  if (options.allowImages !== false && acceptsImages && Array.isArray(images) && images.length > 0) {
     for (const item of images) {
       if (item?.attachment !== undefined) {
         content.push({ type: 'image', attachment: item.attachment })
@@ -556,6 +684,29 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
     }
   }
 
+  /** NEXT-20: whether a route is restricted by the provider trust policy. */
+  const restrictedRoute = candidate => isUntrustedRoute(candidate, untrustedProviders)
+
+  /**
+   * NEXT-20: collect repository evidence for one review.
+   *
+   * Restricted routes never see the diff, so this is only called for trusted
+   * routes (or lazily when a failover lands on a trusted backup). Every tree
+   * is probed independently and degrades to no evidence on failure.
+   */
+  async function collectEvidenceFor(cwds, signal, state) {
+    const snapshots = state.reviewedSnapshots instanceof Map ? state.reviewedSnapshots : new Map()
+    const budget = Math.max(8_000, Math.round(diffBudgetChars / Math.max(1, cwds.length)))
+    // The result stays 1:1 with `cwds` (a failed or non-git tree is
+    // `undefined`), because reviewed snapshots are committed per index.
+    return Promise.all(cwds.map(cwd =>
+      collectRepositoryEvidence(cwd, signal, {
+        charBudget: budget,
+        ignoreGlobs,
+        ...(snapshots.has(cwd) ? { previousSnapshot: snapshots.get(cwd) } : {}),
+      }).catch(() => undefined)))
+  }
+
   /** Earlier blocker checks the main model has not acted on yet (NEXT-2). */
   function pendingBlockersText(state) {
     const pending = pendingBlockerChecks(state.adoption)
@@ -566,11 +717,60 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
   }
 
   /**
+   * @typedef {object} ExecuteReviewParams
+   * @property {any} agent
+   * @property {any} selection
+   * @property {string} systemPrompt
+   * @property {string} requestText
+   * @property {string} kind
+   * @property {number} [step]
+   * @property {AbortSignal} [signal]
+   * @property {boolean} [withEvidence]
+   * @property {string} [trigger]
+   * @property {boolean} [background]
+   */
+
+  /**
+   * @typedef {object} ReviewResult
+   * @property {boolean} unavailable
+   * @property {boolean} interrupted
+   * @property {boolean} [cancelled]
+   * @property {boolean} [superseded]
+   * @property {boolean} truncated
+   * @property {boolean} [noConcerns]
+   * @property {string} text
+   * @property {string} [cleanText]
+   * @property {any} [failure]
+   * @property {number} round
+   * @property {any} omitted
+   * @property {any} usage
+   * @property {any} [verdict]
+   * @property {string} [severity]
+   * @property {number} [durationMs]
+   * @property {any} [changeFocus]
+   * @property {any} [verification]
+   * @property {boolean} [compactionAudit]
+   * @property {string} [provider]
+   * @property {string} [model]
+   * @property {string} [reasoningEffort]
+   * @property {boolean} [usedFallback]
+   * @property {boolean} [restricted]
+   * @property {boolean} [earlyStopped]
+   */
+
+  /**
+   * @typedef {{ body: string, images: any[], omitted: any, summarized?: number } | { cancelled: true }} BuiltRequest
+   */
+
+  /**
    * Build transcript + execute one advisor review while updating live Host status.
    *
    * Returns the route that actually answered (`provider` / `model` /
    * `reasoningEffort` / `usedFallback`), so callers report the truth even when
    * the primary route failed over to the backup.
+   *
+   * @param {ExecuteReviewParams} params
+   * @returns {Promise<ReviewResult>}
    */
   async function executeReview({ agent, selection, systemPrompt, requestText, kind, step, signal, withEvidence, trigger, background }) {
     const rootId = rootIdOf(agent)
@@ -579,6 +779,11 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
     const startedAt = Date.now()
     const effectiveSelection = effectiveFor(agent)
     const fallbackSelection = effectiveSelection.fallback
+    // NEXT-20: the provider trust policy can come from the mounted config or
+    // from the effective settings, so both sources are honoured.
+    const activeUntrustedProviders = untrustedProviders.length > 0
+      ? untrustedProviders
+      : (Array.isArray(effectiveSelection.untrustedProviders) ? effectiveSelection.untrustedProviders : [])
     // NEXT-11: background periodic reviews settle only what they saw. Capture
     // the task revisions before the first await; anything the main model does
     // while the review runs stays dirty / counted for the next check.
@@ -598,6 +803,7 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
     if (background !== true && rootId !== undefined) interruptBackgroundCalls(rootId, 'superseded')
     const reviewController = new AbortController()
     let reviewInterrupt
+    /** @type {boolean} assigned from the active-call callbacks below */
     let reviewSuperseded = false
     const reviewAbort = () => reviewController.abort()
     if (signal?.aborted) reviewController.abort()
@@ -639,30 +845,36 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
       const evidenceCwds = state.dirtyCwds instanceof Set && state.dirtyCwds.size > 0
         ? [...state.dirtyCwds]
         : [agent.session.header.cwd]
-      // The trees that actually changed come first; the session cwd is only a
-      // fallback for a task whose writes were never observed.
-      const evidenceBudget = Math.max(8_000, Math.round(diffBudgetChars / Math.max(1, evidenceCwds.length)))
+      // FEAT-3: when the primary route already failed twice this turn, the
+      // backup route is the one that will be called from the start. Resolve it
+      // BEFORE collecting evidence, route metadata or updating a rolling
+      // summary, so a sticky restricted backup never triggers a git probe and
+      // a summary is never sent to the known-broken primary (NEXT-20 / NEXT-13).
+      const initialRoutesDiffer = fallbackSelection !== undefined
+        && routeIdentity(selectionForKind(fallbackSelection, kind, reasoningEffortByKind, undefined))
+          !== routeIdentity(selectionForKind(selection, kind, reasoningEffortByKind, undefined))
+      const stickyFallback = initialRoutesDiffer && state.useFallbackForTurn === true
+      const initialSelection = stickyFallback ? fallbackSelection : selection
+      // NEXT-20: a route the user marked untrusted gets no repository content
+      // at all. Decide before touching git, so a restricted provider never even
+      // triggers the diff probe. A trusted backup reached through runtime
+      // failover collects its evidence lazily in `switchToFallback`.
+      const primaryRestricted = isUntrustedRoute(initialSelection, activeUntrustedProviders)
       // FEAT-6: a tree the task already reviewed successfully sends an
       // incremental diff (only what changed since that snapshot, plus the full
       // diff --stat), so consecutive reviews do not re-pay for the same lines.
-      const snapshots = state.reviewedSnapshots instanceof Map ? state.reviewedSnapshots : new Map()
       const [info, evidenceParts] = await Promise.all([
-        describeRoute(selection, reviewSignal, { cacheKey: rootId, timeoutMs: ROUTE_INFO_TIMEOUT_MS }).catch(() => undefined),
-        withEvidence === true
-          ? Promise.all(evidenceCwds.map(cwd =>
-              collectRepositoryEvidence(cwd, reviewSignal, {
-                charBudget: evidenceBudget,
-                ignoreGlobs,
-                ...(snapshots.has(cwd) ? { previousSnapshot: snapshots.get(cwd) } : {}),
-              }).catch(() => undefined)))
+        describeRoute(initialSelection, reviewSignal, { cacheKey: rootId, timeoutMs: ROUTE_INFO_TIMEOUT_MS }).catch(() => undefined),
+        withEvidence === true && !primaryRestricted
+          ? collectEvidenceFor(evidenceCwds, reviewSignal, state)
           : Promise.resolve([]),
       ])
+      // 1:1 with evidenceCwds: used for snapshot commits below.
+      let evidencePartsNow = evidenceParts
       // One section per working tree: the review must be able to tell which
       // tree a change came from when a subagent worked in its own worktree.
-      const evidence = evidenceParts
-        .filter(part => typeof part === 'object' && part !== null)
-        .map(part => part.text)
-        .join('\n\n') || undefined
+      const evidenceText = parts => parts.filter(part => typeof part === 'object' && part !== null).map(part => part.text).join('\n\n') || undefined
+      let evidence = evidenceText(evidencePartsNow)
 
       // A cancellation or a new user message may have arrived while the route
       // metadata and the git probe were in flight. Stop here: calling the model
@@ -678,9 +890,10 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
       const verificationCard = autoVerificationCard === false ? undefined : extractVerificationCard(messages)
       // NEXT-5: automatic review focus points from the changed paths of the
       // evidence collected for this review.
-      const changeFocus = autoFocusByChangeType === false
+      const changeFocusOf = parts => (autoFocusByChangeType === false
         ? []
-        : detectChangeFocus(evidenceParts.flatMap(part => (Array.isArray(part?.changedPaths) ? part.changedPaths : [])))
+        : detectChangeFocus(parts.flatMap(part => (Array.isArray(part?.changedPaths) ? part.changedPaths : []))))
+      let changeFocus = changeFocusOf(evidencePartsNow)
 
       // Long-lived review focus (from UI preferences or preset config): appended
       // to the request instead of rewriting the shared system prompt so provider
@@ -692,11 +905,6 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
       const guidelinesBlock = guidelineLines.length === 0
         ? ''
         : `\n\nAdditional review focus set by the user:\n${guidelineLines}`
-      // FEAT-8: an opt-in repository rules file is appended as untrusted data,
-      // last, so it can never rewrite the framed instructions above it.
-      const repoRulesBlock = repoRules === undefined
-        ? ''
-        : formatRepoRulesBlock(repoRules.relPath, readRepoRules(agent.session?.header?.cwd, repoRules))
       // NEXT-1: the structured-output instructions live at the very end of the
       // request (never in the system prompt), so the cached prefix is untouched.
       const verdictBlock = structuredVerdict === false ? '' : `\n\n${VERDICT_FORMAT_REQUEST}`
@@ -711,57 +919,162 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
       // against it) but never asks for a re-extraction.
       const requirementsBlock = (anchorRequirements === false ? '' : formatRequirementsBlock(state.requirements))
         + (wantsRequirements ? `\n\n${REQUIREMENTS_EXTRACT_REQUEST}` : '')
-      const focusBlock = formatChangeFocusBlock(changeFocus)
       const verificationBlock = formatVerificationCard(verificationCard)
-      const fullRequest = `${requestText}${guidelinesBlock}${requirementsBlock}${blockersBlock}${focusBlock}${repoRulesBlock}${evidence === undefined ? '' : `\n\n${evidence}`}${verificationBlock}${verdictBlock}`
 
       // The phase-specific effort (FEAT-5) is resolved against the route's own
       // effort list; an unsupported value degrades to the base selection.
-      const routeSelection = selectionForKind(selection, kind, reasoningEffortByKind, info)
+      const routeSelection = selectionForKind(initialSelection, kind, reasoningEffortByKind, info)
 
-      /** Fit + redact one request for a given context window. */
-      const buildRequest = (contextWindow) => {
+      /**
+       * NEXT-20: assemble the request for one actual route. A restricted route
+       * gets the redacted conversation plus user rules/requirements/verdict
+       * format only: no repository evidence, no repository rules file, no
+       * change-focus hints (they are derived from changed paths) and no images.
+       * A short note tells the advisor why the diff is missing.
+       */
+      /**
+       * Fit + redact the request for one actual route, optionally with a rolling summary (NEXT-13).
+       * @returns {Exclude<BuiltRequest, { cancelled: true }>}
+       */
+      const buildRequest = (contextWindow, restricted, summary) => {
+        const focusBlock = restricted ? '' : formatChangeFocusBlock(changeFocus)
+        const repoRulesBlock = restricted || repoRules === undefined
+          ? ''
+          : formatRepoRulesBlock(repoRules.relPath, readRepoRules(agent.session?.header?.cwd, repoRules))
+        const evidenceBlock = restricted || evidence === undefined ? '' : `\n\n${evidence}`
+        const restrictedNote = restricted ? `\n\n${RESTRICTED_ROUTE_NOTE}` : ''
+        const fullRequest = `${requestText}${guidelinesBlock}${requirementsBlock}${blockersBlock}${focusBlock}${repoRulesBlock}${evidenceBlock}${verificationBlock}${restrictedNote}${verdictBlock}`
         const windowBudget = Math.max(8_000, Math.floor((contextWindow - 8_000) * 0.72))
         const capBudget = typeof maxInputTokensPerCall === 'number' ? maxInputTokensPerCall : Infinity
         const inputBudget = Math.min(windowBudget, capBudget)
-        const fitted = fitTranscript(system, entries, inputBudget, fullRequest)
+        const fitted = summary === undefined
+          ? fitTranscript(system, entries, inputBudget, fullRequest)
+          : fitTranscriptWithSummary(system, entries, inputBudget, fullRequest, summary)
         // Last line of defence, and the only one that has to be complete:
         // everything the advisor receives — transcript, tool output, diff,
         // excerpted files and the caller's own request — passes through here,
         // so one pass over the assembled body covers them all.
-        return { body: redactSecrets(fitted.body), images: fitted.images, omitted: fitted.omitted }
+        return {
+          body: redactSecrets(fitted.body),
+          images: restricted ? [] : fitted.images,
+          omitted: fitted.omitted,
+          ...(fitted.summarized === undefined ? {} : { summarized: fitted.summarized }),
+        }
       }
 
-      let usedFallback = false
+      /**
+       * NEXT-13: update (or reuse) the rolling summary, then build the request.
+       * The summarizer only sees redacted conversation text, never images or
+       * repository evidence. Any failure leaves the previous valid summary (or
+       * none) in place and the fitter falls back to the existing omission
+       * markers. Returns `{ cancelled: true }` when the review was interrupted
+       * while the summary was being produced.
+       * @returns {Promise<BuiltRequest>}
+       */
+      const prepareRequest = async (contextWindow, restricted, targetSelection) => {
+        if (summarizer === undefined) return buildRequest(contextWindow, restricted, undefined)
+        const windowBudget = Math.max(8_000, Math.floor((contextWindow - 8_000) * 0.72))
+        const capBudget = typeof maxInputTokensPerCall === 'number' ? maxInputTokensPerCall : Infinity
+        const inputBudget = Math.min(windowBudget, capBudget)
+        // Charge the request with EVERY block the fitter will receive (evidence,
+        // repository rules, change focus, restricted note), so the summary
+        // planner and the fitter agree on the transcript budget (NEXT-13).
+        const repoRulesBlockForBudget = restricted || repoRules === undefined
+          ? ''
+          : formatRepoRulesBlock(repoRules.relPath, readRepoRules(agent.session?.header?.cwd, repoRules))
+        const focusBlockForBudget = restricted ? '' : formatChangeFocusBlock(changeFocus)
+        const evidenceBlockForBudget = restricted || evidence === undefined ? '' : `\n\n${evidence}`
+        const restrictedNoteForBudget = restricted ? `\n\n${RESTRICTED_ROUTE_NOTE}` : ''
+        const fullRequestForBudget = `${requestText}${guidelinesBlock}${requirementsBlock}${blockersBlock}${focusBlockForBudget}${repoRulesBlockForBudget}${evidenceBlockForBudget}${verificationBlock}${restrictedNoteForBudget}${verdictBlock}`
+        const budget = transcriptBudgetOf(system, inputBudget, fullRequestForBudget)
+        let summary
+        try {
+          summary = await summarizer.update({
+            state,
+            entries,
+            transcriptBudget: budget,
+            selection: summaryRouteOf(targetSelection ?? callSelection),
+            signal: reviewSignal,
+            rootId,
+            background: background === true,
+            ...(summaryMaxChars === undefined ? {} : { maxChars: summaryMaxChars }),
+            ...(summaryMaxOutputTokens === undefined ? {} : { maxOutputTokens: summaryMaxOutputTokens }),
+            ...(summaryMinAdvance === undefined ? {} : { minAdvance: summaryMinAdvance }),
+          })
+        } catch {
+          summary = undefined
+        }
+        if (reviewInterrupt !== undefined || reviewSignal.aborted) return { cancelled: true }
+        return buildRequest(contextWindow, restricted, summary)
+      }
+
+      let usedFallback = stickyFallback
       let callSelection = routeSelection
       let callInfo = info
-      let request = buildRequest(info?.context?.contextWindow ?? 128_000)
-
-      /** Switch the in-flight call to the backup route (once per review). */
-      const switchToFallback = async () => {
-        const backupInfo = await describeRoute(fallbackSelection, reviewSignal, { cacheKey: rootId, timeoutMs: ROUTE_INFO_TIMEOUT_MS }).catch(() => undefined)
-        const backupSelection = selectionForKind(fallbackSelection, kind, reasoningEffortByKind, backupInfo)
-        const backupWindow = backupInfo?.context?.contextWindow ?? 128_000
-        const primaryWindow = callInfo?.context?.contextWindow ?? 128_000
-        // Re-fit only when the backup window is smaller: a larger one keeps the
-        // primary's body so the cached prefix still matches.
-        if (backupWindow < primaryWindow) request = buildRequest(backupWindow)
-        usedFallback = true
-        callSelection = backupSelection
-        callInfo = backupInfo
-      }
-
-      if (fallbackSelection !== undefined && state.useFallbackForTurn === true
-        && routeIdentity(selectionForKind(fallbackSelection, kind, reasoningEffortByKind, info))
-          !== routeIdentity(routeSelection)) {
-        await switchToFallback()
+      let callRestricted = primaryRestricted
+      if (stickyFallback) {
         setLiveStatus(rootId, {
           status: 'running',
           ...baseStatus,
           provider: callSelection.provider,
           model: callSelection.model,
           fallback: true,
+          ...(callRestricted ? { restricted: true } : {}),
         })
+      }
+      // Without the rolling summarizer the request is built synchronously, so
+      // no extra microtask delays reaching the model call (existing timing).
+      /** @type {BuiltRequest} */
+      let request
+      if (summarizer === undefined) {
+        request = buildRequest(info?.context?.contextWindow ?? 128_000, callRestricted, undefined)
+      } else {
+        request = await prepareRequest(info?.context?.contextWindow ?? 128_000, callRestricted)
+        if ('cancelled' in request) {
+          return finishInterrupted(rootId, baseStatus, selection, round, 0, reviewSuperseded ? 'superseded' : (reviewInterrupt ?? 'user_message'))
+        }
+      }
+
+      /**
+       * Switch the in-flight call to the backup route (once per review).
+       *
+       * NEXT-20: the trust tier of the backup decides what it may receive. A
+       * trusted primary failing over to a restricted backup must never send
+       * the evidence it already collected; a restricted primary failing over
+       * to a trusted backup collects the evidence it was not allowed to send
+       * before. Same tier keeps the cached-prefix optimisation.
+       */
+      const switchToFallback = async () => {
+        const backupInfo = await describeRoute(fallbackSelection, reviewSignal, { cacheKey: rootId, timeoutMs: ROUTE_INFO_TIMEOUT_MS }).catch(() => undefined)
+        const backupSelection = selectionForKind(fallbackSelection, kind, reasoningEffortByKind, backupInfo)
+        const backupWindow = backupInfo?.context?.contextWindow ?? 128_000
+        const primaryWindow = callInfo?.context?.contextWindow ?? 128_000
+        const backupRestricted = isUntrustedRoute(backupSelection, activeUntrustedProviders)
+        const tierChanged = backupRestricted !== callRestricted
+        if (tierChanged && !backupRestricted && withEvidence === true && evidencePartsNow.length === 0) {
+          // A trusted backup is allowed to see repository evidence the
+          // restricted primary could not: collect it now for this route.
+          evidencePartsNow = await collectEvidenceFor(evidenceCwds, reviewSignal, state)
+          evidence = evidenceText(evidencePartsNow)
+          changeFocus = changeFocusOf(evidencePartsNow)
+        }
+        // Re-fit when the window shrank or the trust tier changed: a larger
+        // same-tier backup keeps the primary's body so the cached prefix matches.
+        if (tierChanged || backupWindow < primaryWindow) {
+          if (summarizer === undefined) {
+            request = buildRequest(backupWindow, backupRestricted, undefined)
+          } else {
+            // The summary request must go to the backup route itself.
+            const prepared = await prepareRequest(backupWindow, backupRestricted, backupSelection)
+            if ('cancelled' in prepared) return false
+            request = prepared
+          }
+        }
+        usedFallback = true
+        callSelection = backupSelection
+        callInfo = backupInfo
+        callRestricted = backupRestricted
+        return true
       }
 
       let startedCall = Date.now()
@@ -772,6 +1085,7 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
           provider: callSelection.provider,
           model: callSelection.model,
           ...(usedFallback ? { fallback: true } : {}),
+          ...(callRestricted ? { restricted: true } : {}),
           phase: progress.phase,
           progress: progress.written,
           ...(progress.reasoning > 0 ? { reasoning: progress.reasoning } : {}),
@@ -781,13 +1095,20 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
       // as the answer is only the NO_CONCERNS token. When the anchored
       // requirements still ask for an extraction block the advisor may have to
       // append it after the token, so early stop stays off for that call.
-      const callOptions = kind === 'periodic'
-        ? {
-            ...(typeof periodicMaxOutputTokens === 'number' && periodicMaxOutputTokens > 0 ? { maxTokens: periodicMaxOutputTokens } : {}),
-            ...(earlyStopOnNoConcerns !== false && !wantsRequirements ? { earlyStopNoConcerns: true } : {}),
-            ...(background === true ? { background: true } : {}),
-          }
-        : {}
+      // Built per call so a failover that changes the trust tier re-evaluates
+      // whether images may be forwarded (NEXT-20).
+      const callOptionsFor = restricted => ({
+        ...(kind === 'periodic'
+          ? {
+              ...(typeof periodicMaxOutputTokens === 'number' && periodicMaxOutputTokens > 0 ? { maxTokens: periodicMaxOutputTokens } : {}),
+              ...(earlyStopOnNoConcerns !== false && !wantsRequirements ? { earlyStopNoConcerns: true } : {}),
+              ...(background === true ? { background: true } : {}),
+            }
+          : {}),
+        // NEXT-20: belt and braces — a restricted route gets no image blocks.
+        allowImages: !restricted,
+      })
+      let callOptions = callOptionsFor(callRestricted)
       let result = await runAdvisor(callSelection, systemPrompt, request.body, request.images, reviewSignal, rootId, onProgress, callOptions)
 
       // Fallback (FEAT-3): a transport failure or timeout with no text on the
@@ -811,16 +1132,20 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
           costUsd: priceFor(result.usage, callSelection),
         })
         setTaskUsage(rootId, state.usage)
-        await switchToFallback()
+        if (!(await switchToFallback())) {
+          return finishInterrupted(rootId, { ...baseStatus, provider: callSelection.provider, model: callSelection.model, fallback: true }, callSelection, round, request.omitted, reviewSuperseded ? 'superseded' : (reviewInterrupt ?? 'user_message'))
+        }
         setLiveStatus(rootId, {
           status: 'running',
           ...baseStatus,
           provider: callSelection.provider,
           model: callSelection.model,
           fallback: true,
+          ...(callRestricted ? { restricted: true } : {}),
           summary: clip(redactSecrets(String(result.failure)), 120),
         })
         startedCall = Date.now()
+        callOptions = callOptionsFor(callRestricted)
         result = await runAdvisor(callSelection, systemPrompt, request.body, request.images, reviewSignal, rootId, onProgress, callOptions)
       }
       const durationMs = Date.now() - startedCall
@@ -830,19 +1155,23 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
         provider: callSelection.provider,
         model: callSelection.model,
         ...(usedFallback ? { fallback: true } : {}),
+        ...(callRestricted ? { restricted: true } : {}),
       }
       const routeFields = {
         provider: callSelection.provider,
         model: callSelection.model,
         ...(callSelection.reasoningEffort === undefined ? {} : { reasoningEffort: callSelection.reasoningEffort }),
         usedFallback,
+        ...(callRestricted ? { restricted: true } : {}),
       }
 
       const callCostUsd = priceFor(result.usage, callSelection)
       // A superseded background call produced no verdict, even when it was
       // superseded before dispatch or during prepareCall: it is never charged
       // to the task ledger nor allowed to trip the budget breaker.
-      const wasSuperseded = reviewSuperseded === true || result.superseded === true
+      // `reviewSuperseded` is flipped by the active-call callbacks, which the
+      // control-flow analysis cannot see; Boolean() keeps the check honest.
+      const wasSuperseded = Boolean(reviewSuperseded) || Boolean(result.superseded)
       if (!wasSuperseded) {
         recordAdvisorUsage(state.usage, {
           kind,
@@ -905,9 +1234,13 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
       // FEAT-6: remember what this review actually saw, so the next review of
       // the same tree can send only the delta. Snapshots are committed only on a
       // real verdict: an interrupted or failed review saw nothing to remember.
-      if (state.reviewedSnapshots instanceof Map && !(result.truncated === true && result.text.trim().length === 0)) {
+      // NEXT-20: a restricted route never saw the diff, so committing a
+      // snapshot would make the next trusted review skip those files.
+      if (state.reviewedSnapshots instanceof Map && !callRestricted && !(result.truncated === true && result.text.trim().length === 0)) {
         evidenceCwds.forEach((cwd, index) => {
-          const part = evidenceParts[index]
+          // `evidencePartsNow` is 1:1 with evidenceCwds and includes evidence
+          // collected lazily for a trusted backup after a restricted primary.
+          const part = evidencePartsNow[index]
           if (part !== undefined && part !== null && part.snapshot !== undefined) {
             state.reviewedSnapshots.set(cwd, part.snapshot)
             while (state.reviewedSnapshots.size > MAX_TRACKED_REVIEW_SNAPSHOTS) {
@@ -1026,6 +1359,7 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
         ...(result.usage?.outputTokens === undefined ? {} : { outputTokens: result.usage.outputTokens }),
         durationMs,
         ...(result.truncated ? { truncated: true } : {}),
+        ...(callRestricted ? { restricted: true } : {}),
         at: Date.now(),
       }
       state.reviewRecent.push(historyEntry)
@@ -1069,6 +1403,34 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
         })
       }
 
+      // NEXT-22: announce the settled review to other plugins. Only a real
+      // verdict reaches this point (interrupted, unavailable, superseded and
+      // empty-truncated calls returned earlier), and a failing listener must
+      // never break the review or the tool result.
+      if (!emptyTruncated && typeof ctx?.emit === 'function') {
+        try {
+          ctx.emit('advisor/reviewed', buildReviewedEvent({
+            sessionId: rootId,
+            kind,
+            severity: effectiveNoConcerns ? 'none' : verdict.severity,
+            checks: verdict.checks,
+            usage: result.usage,
+            costUsd: callCostUsd,
+            round,
+            noConcerns,
+            provider: callSelection.provider,
+            model: callSelection.model,
+            usedFallback,
+            restricted: callRestricted,
+            durationMs,
+            at: Date.now(),
+            trigger,
+          }))
+        } catch {
+          // A broken subscriber must not affect the review or its result.
+        }
+      }
+
       return {
         unavailable: false,
         interrupted: false,
@@ -1088,6 +1450,7 @@ async function runAdvisor(selection, system, body, images, signal, rootId, onPro
         ...(verificationCard === undefined || verificationCard.latest.length === 0 ? {} : { verification: verificationCard }),
         ...(kind === 'compaction' ? { compactionAudit: true } : {}),
         ...routeFields,
+        restricted: callRestricted,
       }
     } finally {
       untrackReview()
