@@ -1,10 +1,11 @@
 # DSH compatibility matrix (NEXT-24).
 #
 # DSH is still pre-1.0: host APIs such as the per-Agent tool registry or the
-# preset composition inspection can change between releases. This workflow
+# dynamic system-prompt sections can change between releases. This workflow
 # installs the DSH releases behind the npm `latest` and `next` dist-tags on a
-# schedule, runs the full unit suite and `check:preset` against each, and opens
-# (or updates) a GitHub issue when a tag stops working.
+# schedule, runs the full unit suite and the Host mount / DSH 0.3 contract
+# check (`check:preset`) against each, and opens (or updates) a GitHub issue
+# when a tag stops working.
 name: dsh-compat
 
 on:
@@ -54,7 +55,7 @@ jobs:
       - name: Unit tests against this DSH
         if: steps.resolve.outputs.version != ''
         run: npm test
-      - name: Preset drift check
+      - name: Host mount & DSH 0.3 contract check
         if: steps.resolve.outputs.version != ''
         run: npm run check:preset
         env:

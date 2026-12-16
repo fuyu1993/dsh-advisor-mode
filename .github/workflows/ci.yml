@@ -1,11 +1,12 @@
 # Continuous integration: unit tests and the JSDoc typecheck on every push and
-# pull request, plus the preset drift check against the DSH release this
-# package targets.
+# pull request, plus the Host mount & DSH 0.3 contract check against the DSH
+# release this package targets.
 #
-# The drift job installs `@deepseek-ai/dsh` from npm rather than using the
-# Desktop bundle: `check:preset` reads Standard's `standard.patch.yml` and
-# resolves every package the advisor preset names, so a renamed or removed
-# plugin fails here instead of inside a user's session (see ADAPT-1).
+# The contract job installs `@deepseek-ai/dsh` from npm rather than using the
+# Desktop bundle: `check:preset` validates the Host-level `cordis.patch.yml`
+# rows (no default agent preset), the optional legacy-preset overlay, package
+# exports/files, and the DSH services the runtime relies on (tools,
+# AgentToolRegistry, systemPrompt dynamic sections with retirement).
 name: ci
 
 on:
@@ -47,7 +48,7 @@ jobs:
       - run: npm run typecheck
 
   preset:
-    name: preset drift
+    name: Host mount & DSH 0.3 contract
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -62,7 +63,7 @@ jobs:
           cd "$RUNNER_TEMP/dsh-runtime"
           npm init --yes > /dev/null
           npm install --no-audit --no-fund '@deepseek-ai/dsh@^0.3.0-rc.1'
-      - name: Check the preset against Standard
+      - name: Check the Host mount contract against this DSH
         run: npm run check:preset
         env:
           DSH_INSTALL_DIR: ${{ runner.temp }}/dsh-runtime/node_modules/@deepseek-ai/dsh

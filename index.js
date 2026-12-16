@@ -1,17 +1,18 @@
 /*
- * Advisor mode — the `advisor` preset entry (Standard + advisor).
+ * Advisor mode — compatibility entry and Host UI row (v1.2.0).
  *
- * Since v1.0.0 the runtime lives in `./core.js` (exported as
- * `@fuyu1993/dsh-advisor-mode/core`) and can be mounted inside ANY preset by
- * appending one row. This module is kept as the backward-compatible entry
- * point:
+ * Since v1.1.0 the runtime lives in `./core.js` (exported as
+ * `@fuyu1993/dsh-advisor-mode/core`) and the default `cordis.patch.yml` mounts
+ * it once at the Host level, with this module as the process-wide Host UI row
+ * (`hostUi: true`). Since v1.2.0 no agent preset is registered by default; the
+ * historical `advisor` preset is available only through the optional
+ * `legacy-preset.patch.yml`.
  *
- *   - `@fuyu1993/dsh-advisor-mode` (this file) still mounts the advisor
- *     runtime and the Host UI row (`hostUi: true`) exactly as before, so
- *     existing `cordis.patch.yml` files keep working unchanged;
- *   - new presets that are not the `advisor` preset should mount
- *     `@fuyu1993/dsh-advisor-mode/core` directly, which needs no Host UI row
- *     of its own.
+ * This module keeps the backward-compatible entry point:
+ *   - `config.hostUi === true` mounts only the Host UI routes (`./ui.js`);
+ *   - otherwise it forwards to `./core.js`, so a preset can still mount the
+ *     runtime explicitly with one row (`@fuyu1993/dsh-advisor-mode/core` is the
+ *     preferred standalone row).
  *
  * @module dsh-advisor-mode
  */

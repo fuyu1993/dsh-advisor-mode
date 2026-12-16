@@ -1,23 +1,26 @@
 /*
- * Advisor core — the mountable runtime (NEXT-21).
+ * Advisor core — Host-level cross-preset runtime (v1.1.0+; v1.2.0 cleanup).
  *
  * This module holds everything the advisor needs at runtime: the tools
  * (`consult_advisor` / `advisor_models` / `advisor_select`), the protocol
  * prompt section, the change tracker, the periodic / stuck / final review
  * hooks, the pre-execute gates and the runtime controls used by the Host UI.
  *
- * It is deliberately independent of the `advisor` preset: any preset (PTC,
- * Minimal, a user-defined composition) can mount it by appending ONE row:
+ * Since v1.1.0 the default `cordis.patch.yml` mounts this once at the Host
+ * level, so any preset (Standard, PTC, Minimal, Cordis, a user-defined
+ * composition) inherits it, off by default, with per-Agent dynamic tools and
+ * protocol text. The Host UI row (`hostUi: true`) is process-wide and does not
+ * depend on which preset carries the core.
+ *
+ * Since v1.2.0 no agent preset is registered by default. Historical
+ * `agentPreset: 'advisor'` sessions can opt into the standalone
+ * `legacy-preset.patch.yml`. Mounting this module inside a preset remains
+ * supported for custom compositions:
  *
  *   - id: advisor
  *     name: '@fuyu1993/dsh-advisor-mode/core'
  *     config:
  *       intervention: hybrid
- *
- * The `advisor` preset in `cordis.patch.yml` remains the convenient
- * "Standard + advisor" combination. The Host UI row (`hostUi: true`) is
- * process-wide and is mounted once at Host level; it does not depend on which
- * preset carries the core.
  *
  * The user's chosen main model keeps every tool and does all the work. A
  * second, user-chosen model — the advisor — reviews the real conversation at

@@ -2,14 +2,15 @@
 
 给 DSH 任意预设（Standard / PTC / 极简 / Cordis / 自定义等）加一个可一键开关的**顾问**：启用后，在现有工作流之上增加一个由你选择的**顾问模型**。主模型照常读代码、改文件、跑命令、做测试；顾问模型**没有工具、不能读文件、不能跑命令、不能修改任何东西**，只负责在关键节点审阅完整对话并给出纠偏建议，最终结果仍由主模型交付给你。未开启顾问的会话不会看到任何顾问工具或提示词。
 
-> 兼容性：本版本适配 **DSH 0.3.0-rc.1 及以上的 0.3.x**（已在 0.3.0-rc.1 / 0.3.0-rc.2 上验证，`package.json` 的 `engines.dsh` 为 `^0.3.0-rc.1`），0.2.x 会明确拒绝加载。适配内容见 [`docs/DETAIL.md`](docs/DETAIL.md) 与优化清单的 v0.7.2 一节；v0.7.3 的收口与安全改动（外发脱敏、逐会话横幅、CI 门禁）见优化清单的 v0.7.3 一节；v0.8.0 的模块拆分与基础控制力（取消与手动审阅、计划与风险前检、备用路由、Token 预算、分阶段推理强度、增量 Diff、规则模板与仓库规则）见优化清单的 v0.8.0 一节；v0.9.0 的审阅质量内核（分级结论与采纳跟踪、验证证据卡、改动类型侧重点、提前风险信号、锚定需求清单、压缩后核对、可展开的审阅历史与轻量持久化）见优化清单的 v0.9.0 一节；v0.10.0 的体验提速与人机交互（后台定期巡检与 `NO_CONCERNS` 早停、自适应巡检间隔、单价与费用预算、侧边对话「追问顾问」、建议卡片采纳 / 忽略 / 追问、后台系统通知、Markdown 审阅报告导出）见优化清单的 v0.10.0 一节；v1.0.0 的解耦开放与工程化（`@fuyu1993/dsh-advisor-mode/core` 独立运行时、`advisor/reviewed` 事件、供应商分级信任、JSDoc 类型检查与 DSH 兼容性矩阵、离线回放评测、滚动摘要）见优化清单的 v1.0.0 一节；v1.1.0 的 Host 级跨预设解耦（一次挂载覆盖任意预设、默认关闭、任意预设一键开关、关闭时零工具/提示词污染、按 Agent 动态工具与协议段、历史 advisor 预设平滑过渡）见优化清单的 v1.1.0 一节。
+> 兼容性：本版本适配 **DSH 0.3.0-rc.1 及以上的 0.3.x**（已在 0.3.0-rc.1 / 0.3.0-rc.2 上验证，`package.json` 的 `engines.dsh` 为 `^0.3.0-rc.1`），0.2.x 会明确拒绝加载。适配内容见 [`docs/DETAIL.md`](docs/DETAIL.md) 与优化清单的 v0.7.2 一节；v0.7.3 的收口与安全改动（外发脱敏、逐会话横幅、CI 门禁）见优化清单的 v0.7.3 一节；v0.8.0 的模块拆分与基础控制力（取消与手动审阅、计划与风险前检、备用路由、Token 预算、分阶段推理强度、增量 Diff、规则模板与仓库规则）见优化清单的 v0.8.0 一节；v0.9.0 的审阅质量内核（分级结论与采纳跟踪、验证证据卡、改动类型侧重点、提前风险信号、锚定需求清单、压缩后核对、可展开的审阅历史与轻量持久化）见优化清单的 v0.9.0 一节；v0.10.0 的体验提速与人机交互（后台定期巡检与 `NO_CONCERNS` 早停、自适应巡检间隔、单价与费用预算、侧边对话「追问顾问」、建议卡片采纳 / 忽略 / 追问、后台系统通知、Markdown 审阅报告导出）见优化清单的 v0.10.0 一节；v1.0.0 的解耦开放与工程化（`@fuyu1993/dsh-advisor-mode/core` 独立运行时、`advisor/reviewed` 事件、供应商分级信任、JSDoc 类型检查与 DSH 兼容性矩阵、离线回放评测、滚动摘要）见优化清单的 v1.0.0 一节；v1.1.0 的 Host 级跨预设解耦（一次挂载覆盖任意预设、默认关闭、任意预设一键开关、关闭时零工具/提示词污染、按 Agent 动态工具与协议段、历史 advisor 预设平滑过渡）见优化清单的 v1.1.0 一节；v1.2.0 移除默认 `advisor` 预设、仅保留可选的 `legacy-preset.patch.yml` 用于恢复历史会话，并把 `check:preset` 转为 Host 挂载与 DSH 0.3 契约校验，见优化清单的 v1.2.0 一节。
 
 设计参考 MiniMax Code 的顾问（Advisor）模式：快模型干活、强模型把关，同时支持**按需咨询**、**定期审阅**与**混合**三种介入方式，并支持在**对话前**和**对话过程中**随时选择与切换顾问模型、推理强度和介入模式。
 
-## 和标准模式的关系
+## 和标准模式的关系（v1.2.0）
 
-- **v1.1.0 起**：直接使用任意内置预设（Standard、PTC、极简、Cordis 等）。顾问运行时以 Host 顶层插件形式挂载一次，默认关闭；在输入框模型菜单、首页胶囊或 `/advisor` 中一键开启即可获得完整顾问能力，未开启时不注入任何顾问工具或提示词（详见下节）。
-- `advisor` 预设（「顾问模式」）仅作为**兼容过渡预设（已弃用）**保留：它沿用 Standard 的 24 条插件清单但不再携带自己的顾问插件行，由 Host 级运行时统一服务；保留它是为了让历史 `agentPreset: 'advisor'` 会话能够恢复，v1.2.0 将彻底移除。
+- 直接使用任意内置预设（Standard、PTC、极简、Cordis 等）。顾问运行时以 Host 顶层插件形式挂载一次，默认关闭；在输入框模型菜单、首页胶囊或 `/advisor` 中一键开启即可获得完整顾问能力，未开启时不注入任何顾问工具或提示词（详见下节）。
+- **v1.2.0 起默认不再注册 `advisor`（「顾问模式」）预设**：默认 `cordis.patch.yml` 只剩 Host 级 `advisor-core` 与 `advisor-mode-api` 两行，Standard 的 24 条插件克隆清单已彻底移除，不再随 DSH 升级漂移。
+- 历史 `agentPreset: 'advisor'` 会话如需恢复，按需启用独立的可选文件 `legacy-preset.patch.yml`（见下节「从 v1.0 / v1.1 升级」）；不启用它时任何新对话都不受兼容文件影响。
 - 仍支持单独把 `@fuyu1993/dsh-advisor-mode/core` 作为预设内插件行挂载（v1.0.0 方式），见下节末尾。
 
 ## 在任何预设中启用顾问（v1.1.0 · DECOUPLE-1 ~ DECOUPLE-8）
@@ -46,20 +47,38 @@
 
 同一个 Host 如果用旧配置既在顶层挂载 `advisor-core` 又在某个预设里单独挂载 `./core`，后来的重复实例会自动让位（Host 级优先），不会重复注册工具或触发双倍审阅。
 
-### 平滑过渡与兼容
+### v1.2.0：移除默认预设与历史会话兼容
 
-- 内置 `advisor` 预设（「顾问模式」）在 v1.1.0 仍保留，但已标注为**兼容过渡预设（已弃用）**：它不再携带自己的顾问插件行，由 Host 级运行时统一服务；这样历史上记录为 `agentPreset: 'advisor'` 的会话仍能正常恢复（`dsh-agent-preset-registry` 在找不到该预设时会报 `agent-preset/not-found`）。v1.2.0 会把该预设彻底移出默认装配，仅保留按需启用的旧会话兼容文件。
+- **默认装配只有两行**：`advisor-mode-api`（`hostUi: true`）与 `advisor-core`（`defaultEnabled: false`、`excludedPresets: [chat]`）。默认 `cordis.patch.yml` 不再包含任何 `@deepseek-ai/dsh-agent-preset` 行，也不再注册 `advisor` 预设。
+- 历史 `agentPreset: 'advisor'` 会话直接恢复时，`dsh-agent-preset-registry` 会报 `agent-preset/not-found`。这类会话可**按需启用**独立的可选文件 `legacy-preset.patch.yml`（不随插件包自动加载）：它恢复 `advisor` 预设声明（沿用 Standard 的 24 条插件清单，但不再带自己的顾问插件行，顾问运行时仍由 Host 级 `advisor-core` 提供）。旧会话恢复后默认开启顾问（`DECOUPLE-1` 的历史兼容规则）；不再需要时移除该可选覆盖即可。
 - 仍支持只把 `@fuyu1993/dsh-advisor-mode/core` 单独挂进一个自定义预设（v1.0.0 的用法）而无需 Host 级挂载；此时该预设默认视为启用，保持向后兼容。
+
+## 从 v1.0 / v1.1 升级（v1.2.0）
+
+1. 把插件升级/安装到 `1.2.0` 并重启 DSH。已有 `~/.dsh/advisor-mode.json` 偏好、已选顾问模型、会话级开关与审阅历史无需迁移；新对话在任意预设中通过输入框模型菜单的「顾问 / Advisor」、首页轻量胶囊或 `/advisor` 一键开启即可。
+2. 原先的「顾问模式」预设从默认模式选择器中消失，这是预期行为——不再需要单开一个预设，任意预设都能开启顾问。若你曾把 `advisor` 预设写进自定义配置，也请改回任意常规预设并开启顾问开关。
+3. 只有需要**恢复历史 `agentPreset: 'advisor'` 会话**时，才启用 `legacy-preset.patch.yml`（包内导出名 `@fuyu1993/dsh-advisor-mode/legacy-preset.patch.yml`）：
+   - **CLI / 自定义 profile 一次性加载**：把它作为额外补丁层传入，例如
+     ```bash
+     dsh --profile <你的 profile> --patch /绝对路径/node_modules/@fuyu1993/dsh-advisor-mode/legacy-preset.patch.yml
+     ```
+     也可以先定位实际路径（在已安装该包的 profile 目录下执行）：
+     ```bash
+     cd ~/.dsh/profiles/<profile>
+     node -e "console.log(require.resolve('@fuyu1993/dsh-advisor-mode/legacy-preset.patch.yml'))"
+     ```
+   - **Desktop（或希望长期生效）**：把 `legacy-preset.patch.yml` 的 `- insert:` 整段（同为 YAML 顶层数组补丁）追加到 `~/.dsh/profiles/desktop/cordis.patch.yml` 末尾（仅 Desktop profile），或追加到 `~/.dsh/cordis.patch.yml`（对所有 profile 生效，追加后重启 Desktop）。不要用 `cordis:include` 引用补丁文件——它读取的是插件条目树而不是补丁数组。
+   - 恢复完旧会话后可移除这段追加内容；新对话不需要它。注意 `legacy-preset.patch.yml` 是旧会话兼容文件，仍复制了 Standard 当时的插件清单，未来 DSH 重命名插件时它可能与你当前的 DSH 版本不再匹配；因此不要把它当作默认装配长期依赖。
 
 ## 选择顾问模型的入口（对话前 & 对话过程中）
 
 所有入口读写同一份配置与会话状态，随时保持同步：
 
-1. **新任务首页（对话前）**：切到「顾问模式」后，模式选择器右侧会出现 `◎ 选择顾问模型` 胶囊，点开即可预先配置顾问模型、推理强度与介入方式；对话前的设置自动保存为新对话默认值。
-2. **输入框模型菜单（对话前 & 对话过程中）**：点开右下角主模型选择器，在「模型」「推理强度」下方即有原生「顾问」菜单项，点击可打开完整顾问配置面板。
-3. **会话顶部标题栏（对话过程中）**：会话标题栏动作区右侧模式徽标旁会固定显示 `◎ 顾问 · <模型名>` 胶囊（定期审阅或咨询期间会实时显示等待秒数与状态），点击即可为当前对话切换顾问模型、推理强度或暂时设为「无」（可勾选「同时设为新对话默认」）。
-4. **`/advisor` 斜杠命令（对话前 & 对话过程中）**：输入框输入 `/advisor` 可模糊搜索并快速切换顾问模型、关闭顾问（无），或一键打开高级配置面板。
-5. **工具兜底（TUI/无浏览器前端）**：`advisor_models` 与 `advisor_select`。
+1. **新任务首页（对话前）**：任意可用预设下，输入区上方（`conversation.hero.options`）会出现轻量胶囊「顾问 · 已关闭」，点开即可预先配置顾问模型、推理强度与介入方式并开启；对话前的模型设置会自动保存为新对话默认值（启用开关默认只作用于当前会话，另有「新对话默认启用」复选框）。
+2. **输入框模型菜单（对话前 & 对话过程中）**：点开右下角主模型选择器，在「模型」「推理强度」下方始终有原生「顾问 / Advisor」菜单项（未开启时显示「已关闭」），点击可打开完整顾问配置与开关面板。
+3. **会话顶部标题栏（对话过程中）**：仅在顾问已开启（或正在运行）时，会话标题栏动作区才显示 `◎ 顾问 · <模型名>` 胶囊（定期审阅或咨询期间会实时显示等待秒数与状态），点击即可为当前对话切换顾问模型、推理强度或暂时关闭；未开启的普通会话不显示，避免干扰。
+4. **`/advisor` 斜杠命令（对话前 & 对话过程中）**：任意可用预设中，输入 `/advisor` 可模糊搜索并快速切换顾问模型、一键开启/关闭、或打开高级配置面板；选中模型会自动开启当前会话。
+5. **工具兜底（TUI/无浏览器前端）**：`advisor_models` 与 `advisor_select`（仅在顾问已开启的会话中可用）。
 
 ## 三种顾问介入方式
 
@@ -157,7 +176,7 @@ Host 级 `advisor-core`（或预设内单独挂载的 `@fuyu1993/dsh-advisor-mod
 - **对建议表态（v0.10.0）**：已结算的 `consult_advisor` 卡片、弹窗里的审阅历史以及输入框上方的建议横幅都提供「采纳 / 忽略 / 追问」。「采纳」会把「请按顾问第 N 轮的建议处理：…」作为**你发出的用户消息**写入对话，让主模型照着执行；「忽略」同样写入一条用户消息告诉主模型不必修改，同时解除该轮未处理阻断的强制交付复检、把该轮待处理的检查标为已忽略（不再计入采纳率分母）；「追问」切换到侧边对话并预填针对该轮的提问。表态会记录在审阅历史与持久化的轻量元数据中。
 - **后台系统通知（v0.10.0）**：配置面板里可开启「后台系统通知」（默认开启；仅在浏览器已授予通知权限且窗口处于后台时生效，开关状态保存在浏览器本地）。当你切到别的窗口时，若顾问给出 `blocker` 结论、因连续失败进入熔断或单次咨询超时，会发送一条系统通知（同一事件只通知一次，已读/重复状态按会话隔离）；浏览器通知权限只在点击开关时申请，通知摘要同样经过脱敏。
 - **导出审阅报告（v0.10.0）**：配置面板底部「导出报告」一键把本任务导出为 Markdown：锚定需求清单（含状态与用户固定标记）、各轮审阅记录（触发原因、结论级别、用户表态、token / 耗时、摘要）、建议采纳情况与最终工作区 `diff --stat`（含未跟踪文件清单）。报告内容经过脱敏并按 64 KB 截断，可当作 PR 描述附录；`advisor_models` 传入 `includeReport: true` 也能把同一份报告返回给主模型。
-- **跨预设 Host 级顾问（v1.1.0）**：`cordis.patch.yml` 顶层挂载一次 `advisor-core` + `advisor-mode-api`，Standard / PTC / 极简 / Cordis / 自定义预设均可用；`defaultEnabled: false` + `excludedPresets: ['chat']`，未开启会话零工具、零提示词、零状态分配；全部 3 个顾问工具放入按 Agent 同步的 `AgentToolRegistry`，系统提示词段按 Agent 动态返回 `MODE_PROTOCOL` 或空串；开关与模型选择解耦（`sessions[id].enabled` / 顶层 `enabled`），选中模型后自动开启，关闭保留已选模型；重复挂载自动让位；`advisor` 预设保留为兼容过渡（已弃用），v1.2.0 移除。
+- **跨预设 Host 级顾问（v1.1.0）**：`cordis.patch.yml` 顶层挂载一次 `advisor-core` + `advisor-mode-api`，Standard / PTC / 极简 / Cordis / 自定义预设均可用；`defaultEnabled: false` + `excludedPresets: ['chat']`，未开启会话零工具、零提示词、零状态分配；全部 3 个顾问工具放入按 Agent 同步的 `AgentToolRegistry`，系统提示词段按 Agent 动态返回 `MODE_PROTOCOL` 或空串；开关与模型选择解耦（`sessions[id].enabled` / 顶层 `enabled`），选中模型后自动开启，关闭保留已选模型；重复挂载自动让位；v1.2.0 已移除默认 `advisor` 预设，历史会话可通过可选 `legacy-preset.patch.yml` 恢复。
 - **独立运行时与多预设（v1.0.0）**：`@fuyu1993/dsh-advisor-mode/core` 仍可单独挂载到任意预设；`state.js` 维护已挂载实例的注册表，按会话把 Host UI 的操作路由到真正拥有该会话的实例；根入口 `@fuyu1993/dsh-advisor-mode` 保持兼容。
 - **供应商分级信任（v1.0.0）**：`untrustedProviders` 命中的受限路由（含 `fallback` 切换后的实际调用路由）只收到脱敏对话与用户规则 / 需求 / 结论格式指令：不运行 git 探测、不附带 diff / 未跟踪摘录 / 仓库规则 / 改动侧重点 / 图片，历史快照也不会被它推进；主备路由信任等级不同时按新路由重新组装请求（可信主路由 → 受限备用会剥掉已采集的证据，受限主路由 → 可信备用会惰性补采证据）。侧边对话「追问顾问」同样遵守该策略。胶囊、模型列表、设置弹窗、侧边对话与运行中状态条会显示「受限 / Restricted」标识；`/api/advisor-mode/state`、`/select`、`/chat`、`advisor_models` 与 `consult_advisor` 输出均带 `restricted` 标记与说明。
 - **滚动摘要（v1.0.0）**：开启 `rollingSummary` 后，当转录稿超出预算需要裁剪时，系统会让摘要模型把「最早被裁掉的若干条」增量并入一份滚动摘要，并用它替代原来的「N 条消息已省略」标记；只要旧摘要仍足够就不重复调用，边界每次至少推进 `summaryMinAdvance` 条才更新。滚动摘要只存在于任务内存中、不落盘；摘要请求只发送脱敏后的对话文本，不收图片与仓库证据，按 `summary` 类型计入用量台账与费用预算，但不计为审阅次数、不触发 `advisor/reviewed` 事件；连续失败 2 次进入 5 分钟冷却，期间与预算暂停时都自动退回原有省略路径。
@@ -192,13 +211,13 @@ ctx.on('advisor/reviewed', (event) => {
 ## 验证
 
 ```bash
-npm test               # 21 个测试文件（含 v1.0.0 新增 core-events / trust / summary / eval / client-v100）
+npm test               # 23 个测试文件（含 host-decouple 与 v1.2.0 新增的 v120-packaging）
 npm run typecheck      # JSDoc + tsc --checkJs --noEmit（TypeScript 5.9，无运行时依赖）
-npm run check:preset   # 对照本机 DSH 的 Standard 预设核对工具清单并检查每个包可解析
+npm run check:preset   # Host 挂载与 DSH 0.3 契约校验（默认补丁两行、legacy 可选文件、exports/files、核心服务）
 npm run eval:offline   # 离线回放评测（mock 后端，确定性、零网络）
 ```
 
-- `npm test`、`npm run typecheck` 与 `npm run check:preset` 由 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 在每次 push / PR 时自动执行；CI 会从 npm 安装 `engines.dsh` 范围内的 DSH，再用它的 Standard 预设核对本仓库的 `cordis.patch.yml`，因此宿主重命名或移除插件时会在 CI 先行失败，而不是等到用户会话里才暴露。
+- `npm test`、`npm run typecheck` 与 `npm run check:preset` 由 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 在每次 push / PR 时自动执行；CI 会从 npm 安装 `engines.dsh` 范围内的 DSH，并用 `check:preset` 校验本仓库的 Host 级挂载契约（`cordis.patch.yml` 恰为 `advisor-core` + `advisor-mode-api` 两行、无默认预设、`defaultEnabled: false` / `excludedPresets` 含 `chat`）、`legacy-preset.patch.yml` 结构、包导出与发布文件、以及 `@deepseek-ai/dsh-tools`（`AgentToolRegistry`）与 `@deepseek-ai/dsh-system-prompt`（动态 `section` + `retirement`）等核心服务是否仍兼容。**不再**与 Standard 的 24 条插件清单逐行比对，因此 DSH 重命名 Standard 插件不会再导致默认发布失败；只有 Host 级运行时依赖的契约变化才会失败。
 - `typecheck` 使用 `devDependencies` 中的 `typescript` 与 `@types/node`（不会进入发布包，运行时仍然零依赖）。
 - [`.github/workflows/dsh-compat.yml`](.github/workflows/dsh-compat.yml) 每天定时把 npm 上 DSH 的 `latest` 与 `next` 两个发布标签对应的版本装进临时目录，跑 `npm test` 与 `check:preset`；任一标签失败时会自动创建（或按版本去重更新）带 `dsh-compat` 标签的 issue。
 

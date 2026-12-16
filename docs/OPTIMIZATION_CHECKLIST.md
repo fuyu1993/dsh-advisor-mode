@@ -1,8 +1,8 @@
 # @fuyu1993/dsh-advisor-mode 优化清单
 
-> 基线版本：`v1.0.0` / `7907585`（历史基线 `v0.10.0` / `b6b04f4`、`v0.9.0` / `e398953`、`v0.8.0` / `91ed963`、`v0.7.3` / `d563cb3`、`v0.7.2` / `f31e6e1`、`v0.7.0` / `bfeaabc`、`v0.5.0` / `161b1de`）  
-> 最近更新：2026-12-16（v1.1.0 已实现：DECOUPLE-1 ~ DECOUPLE-8 的 v1.1.0 部分）  
-> 进度：**已完成 `P0-1 ~ P0-5`（v0.5.1）、`P1-1 ~ P1-4`（v0.6.0）、`P2-1 ~ P2-4`（v0.7.0）、`FIX-1 ~ FIX-7`（v0.7.1）、`ADAPT-1 ~ ADAPT-4`（v0.7.2）、`OPT-1 ~ OPT-8` + `P3-1` + `P3-3` + `NEXT-19`（v0.7.3）、`P3-2` + `FEAT-1 ~ FEAT-6` + `FEAT-8`（v0.8.0）、`NEXT-1 ~ NEXT-5` + `NEXT-8` + `NEXT-9` + `FEAT-7`（v0.9.0）、`NEXT-7` + `NEXT-11` + `NEXT-12` + `NEXT-14 ~ NEXT-18`（v0.10.0）、`NEXT-13` + `NEXT-20 ~ NEXT-24`（v1.0.0）、`DECOUPLE-1 ~ DECOUPLE-8` 的 v1.1.0 部分（v1.1.0：Host 级跨预设运行时、默认关闭、任意预设一键开关、动态工具/提示词、兼容过渡预设）；待办：`DECOUPLE-6` 的 v1.2.0 部分（移除 `preset-advisor` 默认装配）；暂缓 / 按需评估：`NEXT-6` + `NEXT-10` + `DECOUPLE-9`（独立拆包）**
+> 基线版本：`v1.1.0` / `650c3dd`（历史基线 `v1.0.0` / `7907585`、`v0.10.0` / `b6b04f4`、`v0.9.0` / `e398953`、`v0.8.0` / `91ed963`、`v0.7.3` / `d563cb3`、`v0.7.2` / `f31e6e1`、`v0.7.0` / `bfeaabc`、`v0.5.0` / `161b1de`）  
+> 最近更新：2026-12-16（v1.2.0 已实现：移除默认 `preset-advisor`、可选 `legacy-preset.patch.yml`、`check:preset` 转为 Host 契约校验；工作树已改，未提交/未发布）  
+> 进度：**已完成 `P0-1 ~ P0-5`（v0.5.1）、`P1-1 ~ P1-4`（v0.6.0）、`P2-1 ~ P2-4`（v0.7.0）、`FIX-1 ~ FIX-7`（v0.7.1）、`ADAPT-1 ~ ADAPT-4`（v0.7.2）、`OPT-1 ~ OPT-8` + `P3-1` + `P3-3` + `NEXT-19`（v0.7.3）、`P3-2` + `FEAT-1 ~ FEAT-6` + `FEAT-8`（v0.8.0）、`NEXT-1 ~ NEXT-5` + `NEXT-8` + `NEXT-9` + `FEAT-7`（v0.9.0）、`NEXT-7` + `NEXT-11` + `NEXT-12` + `NEXT-14 ~ NEXT-18`（v0.10.0）、`NEXT-13` + `NEXT-20 ~ NEXT-24`（v1.0.0）、`DECOUPLE-1 ~ DECOUPLE-8` 的 v1.1.0 部分（v1.1.0：Host 级跨预设运行时、默认关闭、任意预设一键开关、动态工具/提示词、兼容过渡预设）、`DECOUPLE-6 ~ DECOUPLE-8` 的 v1.2.0 部分（v1.2.0：移除默认 `preset-advisor` 克隆预设、可选 `legacy-preset.patch.yml`、Host 契约校验）；无剩余必做项；暂缓 / 按需评估：`NEXT-6` + `NEXT-10` + `DECOUPLE-9`（独立拆包）**
 
 ---
 
@@ -499,6 +499,13 @@
 - **DECOUPLE-7**：新增 `test/host-decouple.test.mjs`（并加入 `npm test`），覆盖启用优先级、模型保留、旧配置兼容、动态工具集、零工具/零提示词、子代理隔离、重复挂载、`/state` 与 `/select enabled`、前端 Host 模式一键开关/隐藏排除预设/对话中途关闭确认；`npm test`、`npm run typecheck`、`npm run check:preset` 全通过。DSH Desktop 实机 LLM 验收未在本环境自动执行（需重启 Desktop 加载新装配并由用户实测）。
 - **DECOUPLE-8（v1.1.0 部分）**：`package.json` 版本 `1.1.0`、描述与 `locale/zh.json` + `locale/en.json` 定位更新；README 与 `docs/DETAIL.md` 已更新 Host 级架构、配置键、启用判定优先级与 v1.2.0 迁移说明。
 
+### v1.2.0 实现补充（已完成，2026-12-16；未提交/未发布）
+
+- **DECOUPLE-6（v1.2.0 部分）**：`cordis.patch.yml` 只保留顶层 `advisor-mode-api`（`hostUi: true`）与 `advisor-core`（`defaultEnabled: false`、`excludedPresets: [chat]` 及全部运行时配置）两行，彻底移除 `preset-advisor`（24 条 Standard 克隆清单不再出现在默认装配）。`preset-advisor` 声明原样迁入新的可选文件 `legacy-preset.patch.yml`（`preset-advisor` 24 条插件行、无自身顾问插件行、说明历史会话兼容用途），不在 `dsh.bundle.patch` 中自动加载；`package.json` 增加 `"./legacy-preset.patch.yml"` 导出与 `files` 条目。用户可按需用 `dsh --profile <name> --patch <绝对路径>`（CLI/自定义 profile）或把 `- insert:` 段追加到 `~/.dsh/profiles/desktop/cordis.patch.yml` / `~/.dsh/cordis.patch.yml`（Desktop/全 profile）启用旧会话兼容；不再需要时移除即可。运行时历史兼容逻辑（`presetId === 'advisor'` 默认开启、Host 模式前端回退、`advisorPresetsOf`）保留，不影响默认装配。
+- **check:preset（v1.2.0 部分）**：`scripts/check-preset.mjs` 不再读取/比对 Standard 的 24 行清单；改为校验：默认 `cordis.patch.yml` 恰为两条 Host 行且 `advisor-core` 指向 `./core`、`defaultEnabled: false`、`excludedPresets` 含 `chat`、`advisor-mode-api` 为 `hostUi: true`、全文件无 `@deepseek-ai/dsh-agent-preset`；`legacy-preset.patch.yml` 仅一条 `preset-advisor`/`config.id: advisor`、有 plugins 列表且无自身 advisor 运行时行；`package.json` 的 `./core`/`.`/`./legacy-preset.patch.yml` 导出存在、`files` 含两个补丁与 `core.js`/`index.js`/`client.js`、`dsh.bundle.patch` 仅为 `./cordis.patch.yml`（零 `dependencies` 由 `v120-packaging.test.mjs` 断言）；以及 `@deepseek-ai/dsh-tools`、`@deepseek-ai/dsh-tools/pipeline`（`AgentToolRegistry`）、`@deepseek-ai/dsh-system-prompt`（`section(` + `retirement`）、`@deepseek-ai/dsh-agent-preset` 可解析。`.github/workflows/ci.yml` 的 job 名称改为 "Host mount & DSH 0.3 contract"（保留 job id `preset`），`dsh-compat.yml` 步骤描述同步更新。
+- **DECOUPLE-7（v1.2.0 部分）**：新增 `test/v120-packaging.test.mjs`（第 23 个测试套件，纳入 `npm test`）：校验默认补丁仅 Host 两行/无 Standard 插件清单、legacy 可选文件结构与 24 行清单/无 advisor 运行时行、package exports/files/bundle 接线、并用假 DSH 安装（不含 `standard.patch.yml`）验证 `check-preset.mjs` 正例通过、缺少 `AgentToolRegistry` 或 `systemPrompt.section/retirement` 的负例非零退出且输出契约诊断。原有 22 个套件保持通过。DSH Desktop 实机 LLM 验收仍未在本机自动化执行（需重启 Desktop 并人工操作），此前 v1.1.0 实机项同样注明。
+- **DECOUPLE-8（v1.2.0 部分）**：`package.json` 版本 `1.2.0`、描述与 keywords 更新；`locale/zh.json` 标题改为「顾问」；`README.md` 的「和标准模式的关系」「v1.2.0：移除默认预设与历史会话兼容」「从 v1.0 / v1.1 升级（v1.2.0）」「选择顾问模型的入口」「验证」等章节更新；`docs/DETAIL.md` 摘要与 v1.2.0 章节更新；`client.js` 少量文案去掉「标准模式」旧称；`index.js`/`core.js` 文件头注释更新。`core.js` 的可选 `Config` schema **明确延后**：`@deepseek-ai/schemastery` 需要在插件启动时同步校验，而现有配置有大量宽松/别名键，过严 schema 会拒绝既有用户配置，且本仓库保持零运行时依赖；缺失 `Config` 是 Cordis 支持路径，配置走 Host UI/API。
+
 - [ ] **DECOUPLE-9（按需评估）拆分独立 npm 包**（v1.2.0+ 评估池）
   - **说明**：完成 `DECOUPLE-1 ~ DECOUPLE-8` 后，运行时与用户体验均已彻底脱离「顾问模式」预设绑定（且 `./core` 已可独立导入）。是否进一步拆为多包取决于生态需求：
     - 若需去 `mode` 命名或供其他插件零 UI 依赖引用核心，再评估拆为 `@fuyu1993/dsh-advisor-core`（纯运行时内核）+ `@fuyu1993/dsh-advisor`（Host UI + Web Client 完整包），并将 `@fuyu1993/dsh-advisor-mode` 保留为过渡转发包。
@@ -507,7 +514,7 @@
 
 ## 版本排期路线（v0.7.3 ~ v1.2.0）
 
-> `v0.7.3` 已完成（`OPT-1 ~ OPT-8`、`P3-1`、`P3-3`、`NEXT-19`），`v0.8.0` 已完成（`P3-2`、`FEAT-1 ~ FEAT-6`、`FEAT-8`），`v0.9.0` 已完成（`NEXT-1 ~ NEXT-5`、`NEXT-8`、`NEXT-9`、`FEAT-7`），`v0.10.0` 已完成（`NEXT-7`、`NEXT-11`、`NEXT-12`、`NEXT-14 ~ NEXT-18`），`v1.0.0` 已完成（`NEXT-13`、`NEXT-20 ~ NEXT-24`）。下一阶段规划：`v1.1.0`（`DECOUPLE-1 ~ DECOUPLE-8` Host 级跨预设真正解耦与平滑过渡）→ `v1.2.0`（彻底移除 `preset-advisor` 克隆清单）。暂缓 / 按需评估池：`NEXT-6`、`NEXT-10`、`DECOUPLE-9`。原则：**风险先清、先拆模块再堆功能、先质量内核再做交互、先兼容过渡再移除旧预设**。
+> `v0.7.3` 已完成（`OPT-1 ~ OPT-8`、`P3-1`、`P3-3`、`NEXT-19`），`v0.8.0` 已完成（`P3-2`、`FEAT-1 ~ FEAT-6`、`FEAT-8`），`v0.9.0` 已完成（`NEXT-1 ~ NEXT-5`、`NEXT-8`、`NEXT-9`、`FEAT-7`），`v0.10.0` 已完成（`NEXT-7`、`NEXT-11`、`NEXT-12`、`NEXT-14 ~ NEXT-18`），`v1.0.0` 已完成（`NEXT-13`、`NEXT-20 ~ NEXT-24`），`v1.1.0` 已完成（`DECOUPLE-1 ~ DECOUPLE-8` 的 v1.1.0 部分：Host 级跨预设运行时与一键开关），`v1.2.0` 已完成（移除默认 `preset-advisor` 克隆预设、可选 `legacy-preset.patch.yml`、Host 契约校验）。无剩余必做版本；暂缓 / 按需评估池：`NEXT-6`、`NEXT-10`、`DECOUPLE-9`。原则：**风险先清、先拆模块再堆功能、先质量内核再做交互、先兼容过渡再移除旧预设**。
 
 ```text
 v0.7.3 收口与安全底线 (OPT-1~8, P3-1/3, NEXT-19)  ✅ 已完成
@@ -528,7 +535,7 @@ v1.0.0 解耦开放 + 评测基建 (NEXT-21/22/20/24/23/13)  ✅ 已完成
 v1.1.0 真正解耦：Host 级跨预设能力 (DECOUPLE-1~8 的 v1.1.0 部分，保留旧 preset 兼容过渡)  ✅ 已完成
   │
   ▼
-v1.2.0 彻底告别克隆预设 (移除默认 preset-advisor / 按需评估 DECOUPLE-9 拆包)  ⏳ 规划中
+v1.2.0 彻底告别克隆预设 (移除默认 preset-advisor / 可选 legacy-preset.patch.yml / Host 契约)  ✅ 已完成（未提交/未发布）
 ```
 
 ### Phase 1 · `v0.7.3`：收口修复、安全底线与 CI ✅ 已完成
@@ -593,7 +600,7 @@ v1.2.0 彻底告别克隆预设 (移除默认 preset-advisor / 按需评估 DECO
 | 6.2 接口与前端 | `DECOUPLE-4` → `DECOUPLE-5` | `ui.js` 拆清 `available` / `enabled` 不再绑定 `advisorPresets` 白名单；`client.js` 在所有支持预设的模型菜单、首页与 `/advisor` 提供一键开关，未开启会话不污染标题栏。 |
 | 6.3 装配与验收 | `DECOUPLE-6`（v1.1.0 部分）→ `DECOUPLE-7` → `DECOUPLE-8` | `cordis.patch.yml` 改为顶层 Host 挂载、`preset-advisor` 去重并标为兼容过渡；补齐零污染/跨预设/动态开关测试与 DSH Desktop 实机验证；更新文档与迁移说明。 |
 
-### Phase 7 · `v1.2.0`：彻底移除默认克隆预设 ⏳ 规划中
+### Phase 7 · `v1.2.0`：彻底移除默认克隆预设 ✅ 已完成（未提交/未发布）
 
 目标：在用户完成过渡后彻底移除默认 `preset-advisor`（24 条 Standard 克隆清单归零），结束对 Standard 插件清单漂移的持续维护。
 
