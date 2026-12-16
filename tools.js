@@ -15,6 +15,7 @@ import {
   routeLabel,
   usageLine,
   writeAdvisorPreference,
+  syncRuntimeInstances,
 } from './state.js'
 import {
   MAX_CONSECUTIVE_FAILURES,
@@ -42,34 +43,110 @@ export function isSubagentAgent(agent) {
 }
 
 /**
+ * The per-Agent tool names offered to one Agent (v1.1.0 / DECOUPLE-3).
+ *
+ * - disabled session or subagent: `[]` — zero schema exposure;
+ * - enabled `proactive`: only the two maintenance tools, since the runtime
+ *   drives the reviews itself;
+ * - enabled `on_demand` / `hybrid`: all three tools.
+ *
+ * @param isSubagent - whether the Agent is a child of another Session.
+ * @param enabled - whether advisor mode is enabled for this Agent.
+ * @param intervention - the effective intervention mode for that Agent.
+ * @returns string[] tool names.
+ */
+export function offeredToolsFor(isSubagent, enabled, intervention) {
+  if (isSubagent === true || enabled !== true) return []
+  if (intervention === 'proactive') return ['advisor_models', 'advisor_select']
+  return ['consult_advisor', 'advisor_models', 'advisor_select']
+}
+
+/**
  * Whether one Agent may call `consult_advisor` under an intervention mode.
  *
- * DSH 0.2.3-alpha.2 replaced step-time `when` conditions with per-Agent tool
- * sets, so this predicate decides the membership of the consultation tool:
- * periodic review leaves only the runtime's own check-ins, and a subagent never
- * consults because its call would settle the root task's gate.
+ * Kept as the compatibility predicate (v0.7.2+) used by older callers/tests;
+ * `offeredToolsFor` is the complete per-Agent set since v1.1.0.
  * @param isSubagent - whether the Agent is a child of another Session.
  * @param intervention - the effective intervention mode for that Agent.
+ * @param enabled - whether advisor mode is enabled for this Agent (default true).
  * @returns Whether the tool is offered to the Agent.
  */
-export function consultationOffered(isSubagent, intervention) {
-  return isSubagent !== true && intervention !== 'proactive'
+export function consultationOffered(isSubagent, intervention, enabled = true) {
+  return offeredToolsFor(isSubagent, enabled, intervention).includes('consult_advisor')
+}
+
+/**
+ * Minimal per-Agent registry used when a Host exposes `ctx.tools.include`
+ * but `@deepseek-ai/dsh-tools/pipeline` cannot be imported from plugin code
+ * (for example the plain Node process the unit tests run in). It implements
+ * the same `register` / `get` / `getAll` / `set` contract for the unscoped
+ * test views; the real DSH Host loads the official `AgentToolRegistry`.
+ */
+class LocalAgentToolRegistry {
+  constructor() {
+    this.tools = new Map()
+    this.added = new WeakMap()
+  }
+  register(tool) {
+    this.tools.set(tool.name, tool)
+    return () => {
+      if (this.tools.get(tool.name) === tool) this.tools.delete(tool.name)
+    }
+  }
+  get(name, scope) {
+    if (scope !== undefined && this.added.get(scope)?.has(name) !== true) return undefined
+    return this.tools.get(name)
+  }
+  getAll(scope) {
+    const all = [...this.tools.values()]
+    if (scope === undefined) return all
+    const names = this.added.get(scope)
+    return names === undefined ? [] : all.filter(tool => names.has(tool.name))
+  }
+  set(agent, names) {
+    const registered = new Set(this.tools.keys())
+    const unknown = names.filter(name => !registered.has(name))
+    if (unknown.length > 0) throw new Error(`cannot add unregistered tool ${unknown.join(', ')}`)
+    this.added.set(agent, new Set(names))
+  }
+}
+
+let HostAgentToolRegistry
+try {
+  const pipeline = await import('@deepseek-ai/dsh-tools/pipeline')
+  HostAgentToolRegistry = pipeline?.AgentToolRegistry
+} catch {
+  HostAgentToolRegistry = undefined
+}
+
+/** The real DSH registry when resolvable, else the local compatible fallback. */
+export function resolveAgentToolRegistryClass() {
+  return typeof HostAgentToolRegistry === 'function' ? HostAgentToolRegistry : LocalAgentToolRegistry
 }
 
 /**
  * Register the three advisor tools on `ctx.tools` and expose the per-Agent
- * consultation gate to the runtime's lifecycle hooks.
+ * tool gate to the runtime's lifecycle hooks.
+ *
+ * v1.1.0 (DECOUPLE-3): when the Host offers `ctx.tools.include`, all three
+ * tools live in one per-instance `AgentToolRegistry`; each Agent receives only
+ * what `offeredToolsFor` returns for its own enabled/intervention state.
+ * A legacy/fake harness without `ctx.tools.include` keeps plain registration.
  *
  * @param deps - `{ ctx, maxConsultations, adviceMaxChars, timeoutSeconds, stateOf,
- *   effectiveFor, getStore, setStore, describeRoute, executeReview, liveAgents }`.
- * @returns `{ offerConsultation }`.
+ *   effectiveFor, resolvedFor, getStore, setStore, describeRoute, executeReview, liveAgents }`.
+ * @returns `{ offerConsultation, syncAgentTools, syncAllAgents }`.
  */
 export function registerAdvisorTools(deps) {
   const {
     ctx, maxConsultations, adviceMaxChars, timeoutSeconds,
-    stateOf, effectiveFor, getStore, setStore, describeRoute, executeReview, liveAgents,
+    stateOf, effectiveFor, resolvedFor, getStore, setStore, describeRoute, executeReview, liveAgents,
     refreshTaskBudget,
   } = deps
+  /** Per-instance tool gate (never module-level: several presets may mount core). */
+  const toolGate = { registry: undefined }
+  const resolveFor = typeof resolvedFor === 'function' ? resolvedFor : (agent) => effectiveFor(agent)
+  const track = typeof deps.trackEffect === 'function' ? deps.trackEffect : (fn, label) => ctx.effect(fn, label)
 
   /** The current durable preference document (fresh within one call). */
   const freshStore = () => getStore()
@@ -105,7 +182,7 @@ export function registerAdvisorTools(deps) {
 // Main-model tools
 // ---------------------------------------------------------------------------
 
-ctx.tools.register({
+const selectTool = {
   name: 'advisor_select',
   description: 'Choose the advisor model or intervention mode for this task, or ask the user to choose one. On the first setup of a task it ALWAYS shows the user a model picker unless the user explicitly named a model in their message (`userNamed: true`). Pass `clear: true` to turn off the advisor for this task or globally.',
   parameters: objectSchema({
@@ -186,6 +263,9 @@ ctx.tools.register({
     const llm = ctx.get('llm')
     if (llm === undefined) throw new Error('The llm service is not available in this Host, so no advisor can be selected.')
     if (exec.agent === undefined) throw new Error('advisor_select needs a calling agent')
+    if (resolveFor(exec.agent)?.enabled !== true) {
+      throw new Error('Advisor mode is disabled for this session. Enable it in the advisor selector or via /advisor first.')
+    }
 
     const rootId = rootIdOfAgent(ctx, exec.agent)
     const taskState = stateOf(rootId)
@@ -331,6 +411,7 @@ ctx.tools.register({
         sessionId: rootId,
         hasSelection: true,
         selection,
+        ...(firstSetup ? {} : { hasEnabled: true, enabled: true }),
         intervention,
         reviewEverySteps,
         reviewGuidelines,
@@ -340,8 +421,10 @@ ctx.tools.register({
     }
 
     // This call may have switched the mode away from (or back to) periodic
-    // review, so the next step's tool set is refreshed from the new value.
-    offerConsultation(exec.agent)
+    // review or re-enabled the session, so the next step's tool set is
+    // refreshed immediately. The preference write already emitted a config
+    // event; calling the runtime sync also covers hosts without a subscriber.
+    syncRuntimeInstances(rootId)
 
     return {
       selection: {
@@ -357,9 +440,9 @@ ctx.tools.register({
       ...(warning === undefined ? {} : { warning }),
     }
   },
-})
+}
 
-ctx.tools.register({
+const modelsTool = {
   name: 'advisor_models',
   description: 'List the registered LLM routes and models that can serve as the advisor, plus the current advisor choice and intervention mode. Read-only and free. Pass `includeReport: true` to also receive this task\'s Markdown review report (requirements, review history, user stances, adoption, diff --stat) for a PR description appendix.',
   parameters: objectSchema({
@@ -438,6 +521,9 @@ ctx.tools.register({
     // awaits, and one hung route must not sink the whole listing.
     const llm = ctx.get('llm')
     if (llm === undefined) throw new Error('The llm service is not available in this Host, so no advisor model can be called.')
+    if (exec.agent !== undefined && resolveFor(exec.agent)?.enabled !== true) {
+      throw new Error('Advisor mode is disabled for this session. Enable it in the advisor selector or via /advisor first.')
+    }
     const effective = effectiveFor(exec.agent)
     const { providers: catalogue } = await readModelCatalogue(llm)
     const providers = catalogue.map(provider => ({
@@ -475,7 +561,7 @@ ctx.tools.register({
     }
     return result
   },
-})
+}
 
 const consultTool = {
   name: 'consult_advisor',
@@ -527,13 +613,17 @@ const consultTool = {
   timeoutMs: (timeoutSeconds + 60) * 1000,
   async execute(args, exec) {
     if (exec.agent === undefined) throw new Error('consult_advisor needs a calling agent')
-    const effective = effectiveFor(exec.agent)
     // A Host that can offer the tool per Agent already keeps it out of these
-    // two scopes; the check also covers a step that captured its tools before
-    // the mode changed, and a Host that cannot narrow the tool set at all.
+    // scopes; the check also covers a step that captured its tools before the
+    // mode changed, and a Host that cannot narrow the tool set at all.
     if (isSubagentAgent(exec.agent)) {
       throw new Error('A subagent cannot consult the advisor: the review covers the parent task, and a subagent call would settle the parent gate. Report your findings to the parent agent instead.')
     }
+    const resolved = resolveFor(exec.agent)
+    if (resolved?.enabled !== true) {
+      throw new Error('Advisor mode is disabled for this session. Enable it in the advisor selector or via /advisor first.')
+    }
+    const effective = effectiveFor(exec.agent)
     if (effective.intervention === 'proactive') {
       throw new Error(`The advisor runs in periodic review mode for this task: the runtime reviews every ${effective.reviewEverySteps} weighted steps and before delivery on its own. Do not call consult_advisor; finish the work you are on.`)
     }
@@ -658,56 +748,53 @@ const consultTool = {
   },
 }
 
-// DSH 0.2.3-alpha.2 removed `ctx.tools.register(tool, { when })`: conditional
-// tools are now the ones a provider adds per Agent. The consultation tool
-// therefore lives in an AgentToolRegistry that is included once, and each
-// Agent receives it only while its own intervention mode allows it. Only the
-// pure periodic mode hides it; `hybrid` keeps the tool with a runtime
-// backstop, and a subagent never gets it because its call would review its own
-// history while settling the root task's gate and live status.
-const consultGate = { registry: undefined }
+// v1.1.0 (DECOUPLE-3): all three tools are offered per Agent.
+// - Host with `ctx.tools.include`: one per-instance AgentToolRegistry holds
+//   every tool, and each Agent's set is refreshed from `offeredToolsFor`.
+// - legacy / fake harness without include: plain registration, execute guards.
+  const ADVISOR_TOOL_DEFINITIONS = [selectTool, modelsTool, consultTool]
 
-function offerConsultation(agent) {
-  if (agent === undefined || agent === null || consultGate.registry === undefined) return
-  let offered = false
-  try {
-    offered = consultationOffered(isSubagentAgent(agent), effectiveFor(agent).intervention)
-  } catch {
-    return
+  function syncAgentTools(agent) {
+    if (agent === undefined || agent === null || toolGate.registry === undefined) return
+    let resolved
+    try {
+      resolved = resolveFor(agent) ?? {}
+    } catch {
+      return
+    }
+    try {
+      toolGate.registry.set(agent, offeredToolsFor(isSubagentAgent(agent), resolved.enabled, resolved.intervention))
+    } catch {
+      // An Agent disposed between capture and use simply keeps its last set.
+    }
   }
-  try {
-    consultGate.registry.set(agent, offered ? ['consult_advisor'] : [])
-  } catch {
-    // An Agent disposed between capture and use simply keeps its last set.
-  }
-}
 
-// Register synchronously first so the tool exists from the first step, then
-// move it into the per-Agent registry once its class arrives. A Host without
-// `@deepseek-ai/dsh-tools/pipeline` keeps the plain registration, where the
-// execute guard above still enforces both scopes.
-const disposePlainConsultation = ctx.tools.register(consultTool)
-import('@deepseek-ai/dsh-tools/pipeline').then(({ AgentToolRegistry }) => {
-  // A conflict here leaves the plain registration below in place, so the
-  // execute guard stays the only gate: never trade a working tool for a
-  // scheme this Host cannot complete.
-  const registry = new AgentToolRegistry()
-  registry.register(consultTool)
-  disposePlainConsultation()
-  try {
-    ctx.tools.include(registry)
-  } catch {
-    ctx.tools.register(consultTool)
-    return
+  function syncAllAgents() {
+    for (const agent of liveAgents()) syncAgentTools(agent)
   }
-  consultGate.registry = registry
-  for (const agent of liveAgents()) offerConsultation(agent)
-}).catch(() => {
-  // No per-Agent registry in this Host: the execute guard alone decides.
-})
 
-ctx.effect(() => ctx.on('agent/created', ({ agent }) => {
-  offerConsultation(agent)
-}), 'advisor-mode.consult-gate')
-  return { offerConsultation }
+  if (typeof ctx.tools?.include === 'function') {
+    const Registry = resolveAgentToolRegistryClass()
+    const registry = new Registry()
+    for (const definition of ADVISOR_TOOL_DEFINITIONS) {
+      track(() => registry.register(definition), `advisor-mode.tool.${definition.name}`)
+    }
+    try {
+      track(() => ctx.tools.include(registry), 'advisor-mode.tools-include')
+      toolGate.registry = registry
+      syncAllAgents()
+    } catch {
+      // A Host that rejects the inclusion falls back to plain registration; the
+      // execute-time guards still enforce enabled / intervention / subagent scope.
+      for (const definition of ADVISOR_TOOL_DEFINITIONS) {
+        track(() => ctx.tools.register(definition), `advisor-mode.tool.${definition.name}`)
+      }
+    }
+  } else {
+    for (const definition of ADVISOR_TOOL_DEFINITIONS) {
+      track(() => ctx.tools.register(definition), `advisor-mode.tool.${definition.name}`)
+    }
+  }
+
+  return { offerConsultation: syncAgentTools, syncAgentTools, syncAllAgents }
 }

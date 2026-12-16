@@ -1,8 +1,8 @@
 # @fuyu1993/dsh-advisor-mode 优化清单
 
-> 基线版本：`v0.10.0`（历史基线 `v0.9.0` / `e398953`、`v0.8.0` / `91ed963`、`v0.7.3` / `d563cb3`、`v0.7.2` / `f31e6e1`、`v0.7.0` / `bfeaabc`、`v0.5.0` / `161b1de`）  
-> 最近更新：2026-12-16  
-> 进度：**已完成 `P0-1 ~ P0-5`（v0.5.1）、`P1-1 ~ P1-4`（v0.6.0）、`P2-1 ~ P2-4`（v0.7.0）、`FIX-1 ~ FIX-7`（v0.7.1）、`ADAPT-1 ~ ADAPT-4`（v0.7.2）、`OPT-1 ~ OPT-8` + `P3-1` + `P3-3` + `NEXT-19`（v0.7.3）、`P3-2` + `FEAT-1 ~ FEAT-6` + `FEAT-8`（v0.8.0）、`NEXT-1 ~ NEXT-5` + `NEXT-8` + `NEXT-9` + `FEAT-7`（v0.9.0）、`NEXT-7` + `NEXT-11` + `NEXT-12` + `NEXT-14 ~ NEXT-18`（v0.10.0）、`NEXT-13` + `NEXT-20 ~ NEXT-24`（v1.0.0）；待办（暂缓 / 按需评估）：`NEXT-6` + `NEXT-10`**
+> 基线版本：`v1.0.0` / `7907585`（历史基线 `v0.10.0` / `b6b04f4`、`v0.9.0` / `e398953`、`v0.8.0` / `91ed963`、`v0.7.3` / `d563cb3`、`v0.7.2` / `f31e6e1`、`v0.7.0` / `bfeaabc`、`v0.5.0` / `161b1de`）  
+> 最近更新：2026-12-16（v1.1.0 已实现：DECOUPLE-1 ~ DECOUPLE-8 的 v1.1.0 部分）  
+> 进度：**已完成 `P0-1 ~ P0-5`（v0.5.1）、`P1-1 ~ P1-4`（v0.6.0）、`P2-1 ~ P2-4`（v0.7.0）、`FIX-1 ~ FIX-7`（v0.7.1）、`ADAPT-1 ~ ADAPT-4`（v0.7.2）、`OPT-1 ~ OPT-8` + `P3-1` + `P3-3` + `NEXT-19`（v0.7.3）、`P3-2` + `FEAT-1 ~ FEAT-6` + `FEAT-8`（v0.8.0）、`NEXT-1 ~ NEXT-5` + `NEXT-8` + `NEXT-9` + `FEAT-7`（v0.9.0）、`NEXT-7` + `NEXT-11` + `NEXT-12` + `NEXT-14 ~ NEXT-18`（v0.10.0）、`NEXT-13` + `NEXT-20 ~ NEXT-24`（v1.0.0）、`DECOUPLE-1 ~ DECOUPLE-8` 的 v1.1.0 部分（v1.1.0：Host 级跨预设运行时、默认关闭、任意预设一键开关、动态工具/提示词、兼容过渡预设）；待办：`DECOUPLE-6` 的 v1.2.0 部分（移除 `preset-advisor` 默认装配）；暂缓 / 按需评估：`NEXT-6` + `NEXT-10` + `DECOUPLE-9`（独立拆包）**
 
 ---
 
@@ -394,9 +394,120 @@
 
 ---
 
-## 版本排期路线（v0.7.3 ~ v1.0.0）
+## v1.1.0 ~ v1.2.0 · 真正解耦：Host 级跨预设能力（DECOUPLE-1 ~ DECOUPLE-9）
 
-> `v0.7.3` 已完成（`OPT-1 ~ OPT-8`、`P3-1`、`P3-3`、`NEXT-19`），`v0.8.0` 已完成（`P3-2`、`FEAT-1 ~ FEAT-6`、`FEAT-8`），`v0.9.0` 已完成（`NEXT-1 ~ NEXT-5`、`NEXT-8`、`NEXT-9`、`FEAT-7`），`v0.10.0` 已完成（`NEXT-7`、`NEXT-11`、`NEXT-12`、`NEXT-14 ~ NEXT-18`），`v1.0.0` 已完成（`NEXT-13`、`NEXT-20 ~ NEXT-24`）。剩余仅暂缓 / 按需评估池：`NEXT-6`、`NEXT-10`。原则：**风险先清、先拆模块再堆功能、先质量内核再做交互**。
+> **背景与架构依据（已对照 DSH 0.3.0-rc.2 源码确认）**：  
+> `v1.0.0`（`NEXT-21`）只完成了代码与子路径导出层解耦（拆出 `core.js` 与 `./core`），但运行时仍要求挂载在某个 preset 的 `plugins:` 下，因此默认装配仍绑定在克隆了 Standard 全部 24 条插件的 `preset-advisor`（「顾问模式」）里——用户在 Standard / PTC / Minimal 预设下依然看不到也无法直接开启顾问。  
+>
+> DSH 0.3 官方已提供成熟的 **Host 级跨预设、按 Agent 动态开关** 原语（参考 `@deepseek-ai/dsh-agent-team`、`@deepseek-ai/dsh-tool-agent-team`、`@deepseek-ai/dsh-repeat-tool-reminder` 与 `@deepseek-ai/dsh-system-prompt`）：
+> - **Host 级一次挂载**：放在 `cordis.patch.yml` 顶层即可覆盖 Standard、PTC、Minimal、Cordis 及任意自定义预设（`tool-registry-ptc` 不隔离 `tools`，同样继承 Host 级 `AgentToolRegistry`）；
+> - **按 Agent 动态工具集**：`AgentToolRegistry`（`@deepseek-ai/dsh-tools/pipeline`）为未开启会话设置 `[]`，零工具 schema 暴露；
+> - **按 Agent 动态系统提示词**：`ctx.systemPrompt.section({ text: ({ agent }) => enabled(agent) ? MODE_PROTOCOL : '', retirement: '…' })`，未开启会话返回空串（零 token、零 KV-cache 污染，且对 `chat` 等 `complete: true` 预设安全不报错），中途关闭时自动发送 `retirement` 退场提示；
+> - **历史会话兼容约束**：`dsh-agent-preset-registry` 在恢复会话时若找不到已记录的 `agentPreset: 'advisor'` 会抛出 `agent-preset/not-found`，因此 `preset-advisor` 需经 `v1.1.0` 过渡后再在 `v1.2.0` 彻底移出默认装配。
+
+- [x] **DECOUPLE-1 独立会话/全局「启用开关」与预设策略语义**（v1.1.0）
+  - **位置**：[`state.js`](../state.js)、[`core.js`](../core.js)、[`ui.js`](../ui.js)
+  - **问题**：目前「是否启用顾问」隐式依赖「会话是否处于挂载了 `./core` 的预设 + 是否选了模型」，无法表达「在 Standard / PTC / Minimal 上默认关闭、按需一键开启」，也无法在不清空已选模型的前提下临时关停顾问。
+  - **方案**：
+    - 在 `~/.dsh/advisor-mode.json` 明确启用状态与默认模型的关系（支持显式 `enabled: boolean` 并保留已选模型，同时向后兼容旧版偏好文件结构）。
+    - 新增 Host 级配置：`defaultEnabled`（默认 `false`，安装插件不改变未开启会话行为）、`excludedPresets`（默认 `['chat']`，避免污染纯聊天 / `complete: true` 预设；用户可按需配置放开）。
+    - 统一 `isAdvisorEnabled(rootId, presetId)` 判定优先级：会话显式开关 > 全局默认开关 > `defaultEnabled`；子代理始终不独立开启（延续 `FIX-4`）。
+    - 历史兼容：已有 `agentPreset === 'advisor'` 的旧会话默认视为启用（除非该会话显式关闭）。
+
+- [x] **DECOUPLE-2 将 `core.js` 升级为 Host 级跨预设运行时并补齐零开销守卫**（v1.1.0）
+  - **位置**：[`core.js`](../core.js)、[`index.js`](../index.js)、[`state.js`](../state.js)
+  - **问题**：`core.js` 目前按「挂在单一 preset 内」假设运行，钩子未做会话级启用前置拦截，且未对 Host 级跨预设事件路由与重复挂载做防护。
+  - **方案**：
+    - 支持 Host 级单实例运行（`inject = ['tools']`，按需读取 `systemPrompt` / `agents`，兼容无完整服务的测试 harness），并保持向后兼容在自定义 preset 内单独挂载 `./core`。
+    - 所有生命周期钩子（`agent/pre-step`、`agent/turn-stopping`、`tools/pre-execute`、`tools/execute`、`agent/inbox/inserted`、`session/event`）入口统一加 `isAdvisorEnabled(agent)` 守卫：未开启会话**零状态分配、零 git 探测、直接放行 `next()`**。
+    - 对照 DSH 0.3 `dsh-tool-agent-team` 与 `dsh-repeat-tool-reminder` 核对事件订阅选项（如 `session/event` 的 `{ global: true }`），确保跨所有预设都能可靠收到 `model/selection`、`compaction/*` 与工具/步骤事件。
+    - 增加双挂载防重保护（进程级/上下文级去重标记）：即使旧配置同时在 Host 级与自定义 preset 挂载 `./core`，也不会重复注册工具或触发双倍审阅。
+
+- [x] **DECOUPLE-3 全部顾问工具与系统提示词改为按 Agent 动态隔离**（v1.1.0）
+  - **位置**：[`tools.js`](../tools.js)、[`core.js`](../core.js)、[`prompts.js`](../prompts.js)
+  - **问题**：目前仅 `consult_advisor` 走了 `AgentToolRegistry`，`advisor_select` 与 `advisor_models` 仍通过 `ctx.tools.register` 全局暴露；`systemPrompt.section` 也仍是静态字符串 `MODE_PROTOCOL`。直接升到 Host 级会把工具 schema 和协议文案塞进所有未开启顾问的会话，污染 KV 缓存。
+  - **方案**：
+    - 将**全部 3 个工具**（`consult_advisor`、`advisor_models`、`advisor_select`）统一纳入 `AgentToolRegistry`（`ctx.tools.include(registry)`）：
+      - 未开启顾问或子代理：`[]`（完全隐藏，零 schema 注入）；
+      - 已开启且为 `on_demand` / `hybrid`：`['consult_advisor', 'advisor_models', 'advisor_select']`；
+      - 已开启且为 `proactive`：`['advisor_models', 'advisor_select']`；
+      - 工具执行期保留双层守卫，拒绝未开启会话调用。
+    - 开启、关闭或切换介入模式时立即遍历 `ctx.agents.list()` 同步刷新工具集（监听 `agent/created`、`agent/disposed` 及配置变更事件）。
+    - `ctx.systemPrompt.section` 改为动态函数 + `retirement` 退场提示：
+      - `text: ({ agent }) => isAdvisorEnabled(agent) ? MODE_PROTOCOL : ''`
+      - `retirement: 'Advisor mode has been turned off for this session. Its instructions no longer apply.'`
+    - 确认 `chat`（`complete: true`）与 `ptc`（`tool-registry-ptc`）预设下工具注册与提示词装配均正常工作。
+
+- [x] **DECOUPLE-4 重构 `ui.js` 状态与写接口，脱离 `advisorPresets` 白名单绑定**（v1.1.0）
+  - **位置**：[`ui.js`](../ui.js)、[`state.js`](../state.js)
+  - **问题**：`/api/advisor-mode/state` 目前依赖 `advisorPresetsOf` 扫描 `agentPresets.inspectCompositions()` 判定 `active`，导致 Standard / PTC / Minimal 返回 `active: false`，前端隐藏所有入口。
+  - **方案**：
+    - `/api/advisor-mode/state` 拆清语义字段：
+      - `available: boolean`（Host 级运行时已加载且当前预设不在 `excludedPresets` 内，Standard / PTC / Minimal / Cordis 均为 `true`）；
+      - `enabled: boolean`（当前会话/全局是否实际开启了顾问）；
+      - `hostMounted: boolean`（标识当前是否为 Host 级跨预设挂载模式）；
+      - 保留 `active` 与 `advisorPresets` 字段兼容既有调用方。
+    - `/api/advisor-mode/select` 支持显式切换 `enabled: true | false`（关闭时不抹掉已选模型，下次一键开启即恢复），写入后触发运行时 `syncAllAgents()` 并经 SSE 推送 `config` 事件。
+
+- [x] **DECOUPLE-5 改造前端 `client.js`：任意预设一键开关与低干扰入口**（v1.1.0）
+  - **位置**：[`client.js`](../client.js)、[`locale/zh.json`](../locale/zh.json)、[`locale/en.json`](../locale/en.json)
+  - **问题**：前端仅在 `knownAdvisorPresets.has(reactivePreset)` 为真时显示顾问入口，切到 Standard / PTC / Minimal 后完全不可见。
+  - **方案**（参考 `dsh-client-ui-agent-team` 体验）：
+    - **输入框模型菜单（`conversation.input.model.options`）**：在所有 `available` 预设（Standard / PTC / Minimal / Cordis / 自定义）中固定展示「顾问 / Advisor」入口与当前状态（已关闭 / 模型名·模式），点击打开配置与开关面板。
+    - **新任务首页（`conversation.hero.options`）**：在任意 `available` 预设下提供轻量开关/选型胶囊（未开启时低干扰展示，开启后展示模型与模式）。
+    - **会话标题栏（`conversation.session.header.actions`）**：仅当当前会话**已开启顾问**（或处于运行/有未读建议态）时显示实时状态胶囊，不干扰未开启顾问的普通会话；未开启时仍可随时从模型菜单或 `/advisor` 中途开启。
+    - **配置面板顶部新增显式开关**（「为本会话启用顾问」/「新对话默认启用」）：对话进行中关闭顾问时给出温和提示（类似 Agent Teams：提示关闭后停止顾问工具与协议指令、可能影响后续提示词缓存复用）。
+    - **`/advisor` 斜杠命令**：任意 `available` 预设可用，支持直接选模型并自动开启，或快速关闭当前会话顾问。
+
+- [x] **DECOUPLE-6 重构 `cordis.patch.yml`：Host 级默认装配与 `preset-advisor` 平滑退场**（v1.1.0 → v1.2.0）
+  - **位置**：[`cordis.patch.yml`](../cordis.patch.yml)、[`index.js`](../index.js)、[`scripts/check-preset.mjs`](../scripts/check-preset.mjs)、[`package.json`](../package.json)
+  - **问题**：`cordis.patch.yml` 仍克隆了 Standard 全部 24 条插件来定义 `preset-advisor`，既造成「只能进顾问模式」的错觉，又带来随 DSH 升级持续漂移的维护负担；但直接删除 `preset-advisor` 会让历史 `agentPreset: 'advisor'` 会话恢复时报 `agent-preset/not-found`。
+  - **方案（分两步落地）**：
+    - **v1.1.0（平滑过渡）**：
+      - 在 `cordis.patch.yml` 顶层（Host 级）挂载 `advisor-core`（`@fuyu1993/dsh-advisor-mode/core`，`defaultEnabled: false`）与 `advisor-mode-api`（`hostUi: true`）。
+      - `preset-advisor` 内部**移除**重复的 `advisor` 插件行（由 Host 级 `advisor-core` 统一服务，避免双重挂载），并在 `description` 标明「兼容过渡预设（已弃用）：现可在标准 / PTC / 极简模式中直接开启顾问」。
+    - **v1.2.0（彻底移除预设绑定）**：
+      - 从默认 `cordis.patch.yml` 彻底移除 `preset-advisor`（彻底告别 24 条 Standard 克隆清单与漂移问题），仅保留 Host 级运行时与 Host UI 两行。
+      - 将历史 `advisor` 会话兼容声明移至独立可选文件 `legacy-preset.patch.yml`，并在升级指南说明如何按需启用以恢复旧会话。
+      - `scripts/check-preset.mjs` 与 CI 转为校验 Host 级挂载契约、导出路径及 DSH 0.3 核心服务（`tools`、`systemPrompt`、`AgentToolRegistry`）兼容性。
+
+- [x] **DECOUPLE-7 跨预设自动化回归测试与 DSH Desktop 实机验收**（v1.1.0 / v1.2.0）
+  - **位置**：[`test/`](../test/)（新增 `test/host-decouple.test.mjs`，更新 `test/core-events.test.mjs`、`test/ui.test.mjs`、`test/client-v100.test.mjs`）
+  - **验证清单**：
+    - **零污染验证**：Host 级挂载后，未开启顾问的 Standard / PTC / Minimal 会话 `AgentToolRegistry` 工具集为 `[]`、`systemPrompt` 为 `''`、所有 hook 零触发、不写 `stateOf`、不运行 git。
+    - **动态开关验证**：对话前开启、对话中途开启、对话中途关闭（工具即时移除 + 触发 `retirement`）、关闭后重开、切换 `on_demand` / `proactive` / `hybrid` 实时同步工具集。
+    - **多预设并发隔离验证**：同一 Host 下 Standard（开启，模型 A）、PTC（关闭）、Minimal（开启，模型 B）三个会话并发互不串态。
+    - **双挂载防重与 `chat` 安全验证**：Host + 自定义 preset 同时挂载不重复审阅；`chat`（`complete: true`）预设装配不报错。
+    - **Desktop 实机验证**：在 DSH Desktop 0.3 实测 Standard / PTC / Minimal / Chat 四个内置预设的 UI 入口、一键开关、工具调用、自动巡检、侧边对话与历史 `advisor` 会话恢复。
+
+- [x] **DECOUPLE-8 文档、配置 Schema 与升级迁移指南**（v1.1.0 / v1.2.0）
+  - **位置**：[`README.md`](../README.md)、[`docs/DETAIL.md`](../docs/DETAIL.md)、[`core.js`](../core.js)、[`package.json`](../package.json)、[`locale/zh.json`](../locale/zh.json)、[`locale/en.json`](../locale/en.json)
+  - **方案**：
+    - 更新插件定位与介绍文案：从「包含标准模式全部工具的顾问模式预设」改为「适用于 DSH 任意预设（Standard / PTC / Minimal / 自定义）的跨预设顾问插件」。
+    - 为 `core.js` 补齐符合 DSH 0.3 规范的 `Config` schema（可选，兼容无 schemastery 独立运行环境，便于 `cordis_inspect` 检查）。
+    - 补充 `defaultEnabled` / `excludedPresets` 配置文档与 `v1.0.0 → v1.1.0 → v1.2.0` 迁移说明（含历史 `advisor` 会话恢复指引）。
+  - **v1.1.0 实现说明**：README / DETAIL / locale / package.json 已更新为「跨预设顾问插件」定位并补齐 `defaultEnabled` / `excludedPresets` 文档与启用判定语义；`docs/OPTIMIZATION_CHECKLIST.md` 已记录进度。`core.js` 的可选 `Config` schema 留待到与 `cordis_inspect` 实测一起在后续版本补齐（当前 `core.js` 不在 DSH 内部解析 schemastery 的独立 Node 环境中强制依赖它）。
+
+### v1.1.0 实现补充（已完成，2026-12-16）
+
+- **DECOUPLE-1**：`state.js` 新增 `normalizeEnabled` / `normalizeExcludedPresets` / `isPresetExcluded` / `resolveAdvisorEnabled`；`resolveEffectiveConfig` 返回 `enabled / enabledScope / excluded / excludedPresets / defaultEnabled / globalEnabled`；`writeAdvisorPreference` 支持 `enabled / hasEnabled` 且全局写只清除与本次写入重叠的会话字段（空白会话的启用开关不会被全局模型修改误删）；旧偏好文件无 `enabled` 正常加载；`shared.js` 新增 `presetIdOfSession`。
+- **DECOUPLE-2**：`core.js` 通过 `dsh.scope` 符号识别 Host 级挂载，`defaultEnabled` 在 Host 级默认 `false`；`resolvedFor(agent)` 不分配任务状态；六个生命周期钩子入口统一 `isAdvisorEnabled` 守卫（子代理共享已开启根任务的工作树追踪除外）；`session/event` 以 `{ global: true }` 订阅；`hostedMounts`（WeakMap，按 `ctx.root ?? ctx.tools ?? ctx`）防止重复挂载，Host 级优先；`controls.syncAllAgents(rootId)` 接入 `subscribeSessionEvents` 的 `config` 事件；关闭会话时中断在途调用并清理挂起提醒。Host 级优先，preset 先挂载时由 `standDown` 实际释放其工具/提示词/钩子/运行时注册。原 v1.0.0 的模块级 `consultGate` 单例改为 `registerAdvisorTools` 闭包内每实例 `toolGate`，同时修复了多预设挂载互相覆盖工具门控的隐患。
+- **DECOUPLE-3**：`tools.js` 新增纯函数 `offeredToolsFor(isSubagent, enabled, intervention)`；当宿主有 `ctx.tools.include` 时全部 3 个工具注册进每实例 `AgentToolRegistry`（`@deepseek-ai/dsh-tools/pipeline`，普通 Node 测试环境回退到同契约的 `LocalAgentToolRegistry`），未开启/子代理为 `[]`、`proactive` 为 `advisor_models + advisor_select`、`on_demand/hybrid` 为全部 3 个；三个工具的执行入口均有双层守卫。`core.js` 的协议段改为动态 `text: ({ agent }) => enabled ? MODE_PROTOCOL : ''` 并附带 `retirement`，不设 `replacement` 以便 DSH 系统提示词服务在开关两个方向发出内置提示。
+- **DECOUPLE-4**：`ui.js` 新增统一 `availabilityOf(ctx, …)` 供 `GET /state` 与 `POST /select`（含 `reset: true`）共用，Host 与非 Host 分支返回一致的 `available / enabled / active`，并正确识别子代理；Host 模式下 `/api/advisor-mode/state` 返回 `available / enabled / enabledScope / hostMounted / defaultEnabled / excludedPresets / globalEnabled`，`active` 兼容别名等于 `available`；`/api/advisor-mode/select` 支持 `enabled: boolean`（拒绝非布尔值，单独提交即可生效）并在写入/重置后调用 `syncRuntimeInstances(rootId)`；`sidechat.ask` 对关闭会话返回 409。
+- **DECOUPLE-5**：`client.js` 增加 `offShort / onShort / enableForSession / enableForNewChat / defaultEnableNew / disableMidSessionWarn / cmdEnable / cmdDisable` 中英文案；`applyPatch` 尊重显式 `patch.scope`；空白会话的主开关与 `/advisor` 启停/选模型只写 `scope: 'session'`（不改全局默认），「新对话默认启用」复选框在所有 Host 模式下渲染并绑定 `(state.globalEnabled ?? state.defaultEnabled)`、变更写 `{ enabled, scope: 'global' }`；`sessionStatus` 在 Host 模式下对任意未排除预设返回 `available: true`，普通预设默认 `enabled: false`、历史 `advisor` 预设默认 `enabled: true`；`useAdvisorSession` 仅在 `enabled || running` 时建立 SSE 与轮询（关闭会话零定时器/零流）。输入框模型菜单在所有可用预设展示（已关闭时显示「已关闭」）；首页胶囊在可用预设下以 `data-disabled` 低干扰展示「顾问 · 已关闭」；标题栏胶囊 /「立即审阅」/ Dock 仅在已开启或运行时显示；配置面板顶部新增显式开关与「新对话默认启用」、对话中途关闭时弹出确认说明；选模型自动开启；`/advisor` 在所有可用预设可用并新增 `__enable__` / `__disable__` 项。
+- **DECOUPLE-6（v1.1.0 部分）**：`cordis.patch.yml` 顶层新增 `advisor-core`（`defaultEnabled: false`、`excludedPresets: [chat]` 及全部原有配置）与 `advisor-mode-api`（`hostUi: true`）；`preset-advisor` 保留标准 24 条插件清单、移除自身 `advisor` 行并在 description 标注「兼容过渡预设（已弃用）」。`scripts/check-preset.mjs` 新增 Host 级挂载契约校验（顶层 core/api 行、`defaultEnabled: false`、`excludedPresets` 含 chat、兼容预设不重复挂载、`@deepseek-ai/dsh-tools/pipeline` 导出 `AgentToolRegistry`、`@deepseek-ai/dsh-system-prompt` 支持 `section` + `retirement`）。
+- **DECOUPLE-7**：新增 `test/host-decouple.test.mjs`（并加入 `npm test`），覆盖启用优先级、模型保留、旧配置兼容、动态工具集、零工具/零提示词、子代理隔离、重复挂载、`/state` 与 `/select enabled`、前端 Host 模式一键开关/隐藏排除预设/对话中途关闭确认；`npm test`、`npm run typecheck`、`npm run check:preset` 全通过。DSH Desktop 实机 LLM 验收未在本环境自动执行（需重启 Desktop 加载新装配并由用户实测）。
+- **DECOUPLE-8（v1.1.0 部分）**：`package.json` 版本 `1.1.0`、描述与 `locale/zh.json` + `locale/en.json` 定位更新；README 与 `docs/DETAIL.md` 已更新 Host 级架构、配置键、启用判定优先级与 v1.2.0 迁移说明。
+
+- [ ] **DECOUPLE-9（按需评估）拆分独立 npm 包**（v1.2.0+ 评估池）
+  - **说明**：完成 `DECOUPLE-1 ~ DECOUPLE-8` 后，运行时与用户体验均已彻底脱离「顾问模式」预设绑定（且 `./core` 已可独立导入）。是否进一步拆为多包取决于生态需求：
+    - 若需去 `mode` 命名或供其他插件零 UI 依赖引用核心，再评估拆为 `@fuyu1993/dsh-advisor-core`（纯运行时内核）+ `@fuyu1993/dsh-advisor`（Host UI + Web Client 完整包），并将 `@fuyu1993/dsh-advisor-mode` 保留为过渡转发包。
+
+---
+
+## 版本排期路线（v0.7.3 ~ v1.2.0）
+
+> `v0.7.3` 已完成（`OPT-1 ~ OPT-8`、`P3-1`、`P3-3`、`NEXT-19`），`v0.8.0` 已完成（`P3-2`、`FEAT-1 ~ FEAT-6`、`FEAT-8`），`v0.9.0` 已完成（`NEXT-1 ~ NEXT-5`、`NEXT-8`、`NEXT-9`、`FEAT-7`），`v0.10.0` 已完成（`NEXT-7`、`NEXT-11`、`NEXT-12`、`NEXT-14 ~ NEXT-18`），`v1.0.0` 已完成（`NEXT-13`、`NEXT-20 ~ NEXT-24`）。下一阶段规划：`v1.1.0`（`DECOUPLE-1 ~ DECOUPLE-8` Host 级跨预设真正解耦与平滑过渡）→ `v1.2.0`（彻底移除 `preset-advisor` 克隆清单）。暂缓 / 按需评估池：`NEXT-6`、`NEXT-10`、`DECOUPLE-9`。原则：**风险先清、先拆模块再堆功能、先质量内核再做交互、先兼容过渡再移除旧预设**。
 
 ```text
 v0.7.3 收口与安全底线 (OPT-1~8, P3-1/3, NEXT-19)  ✅ 已完成
@@ -412,6 +523,12 @@ v0.10.0 提速降本 + 人机交互 (NEXT-11/12/7/14, NEXT-16→15, NEXT-17/18) 
   │
   ▼
 v1.0.0 解耦开放 + 评测基建 (NEXT-21/22/20/24/23/13)  ✅ 已完成
+  │
+  ▼
+v1.1.0 真正解耦：Host 级跨预设能力 (DECOUPLE-1~8 的 v1.1.0 部分，保留旧 preset 兼容过渡)  ✅ 已完成
+  │
+  ▼
+v1.2.0 彻底告别克隆预设 (移除默认 preset-advisor / 按需评估 DECOUPLE-9 拆包)  ⏳ 规划中
 ```
 
 ### Phase 1 · `v0.7.3`：收口修复、安全底线与 CI ✅ 已完成
@@ -466,10 +583,29 @@ v1.0.0 解耦开放 + 评测基建 (NEXT-21/22/20/24/23/13)  ✅ 已完成
 | 5.2 质量与兼容 | `NEXT-24` ✅ `NEXT-23` ✅ | 已实现：JSDoc `tsc --checkJs --noEmit` 清零（`npm run typecheck`）+ CI `typecheck` job + 每日 DSH `latest`/`next` 兼容性矩阵与自动开 issue；`scripts/eval` 录制（强制 `--consent`、脱敏、去路径）与回放（真实请求组装与解析、可注入后端、检出 / 误放行 / 误报 / token / 耗时 / 前缀稳定度指标、回归门禁、4 个内置样本）。 |
 | 5.3 长上下文增强 | `NEXT-13` ✅ | 已实现：`summary.js` 增量滚动摘要（边界推进才更新、指纹失效重建、失败 / 冷却 / 预算暂停降级回省略标记、只发脱敏对话文本、计入用量但不计审阅、不落盘），经 `rollingSummary: true` 开启。 |
 
+### Phase 6 · `v1.1.0`：真正解耦 — Host 级跨预设能力 ✅ 已完成
+
+目标：参考 DSH 0.3 官方 `dsh-agent-team` + `dsh-tool-agent-team` 模式，将顾问升级为 Host 级跨预设能力，在 Standard / PTC / Minimal / 自定义预设中默认关闭、一键开启，且未开启会话零污染；同时平滑兼容历史 `advisor` 会话。详细方案见上文 [v1.1.0 ~ v1.2.0 一节](#v110--v120--真正解耦host-级跨预设能力decouple-1--decouple-9)。
+
+| 顺序 | 条目 | 关键依赖 / 说明 |
+|---|---|---|
+| 6.1 状态与内核 | `DECOUPLE-1` → `DECOUPLE-2` → `DECOUPLE-3` | 先定义会话/全局启用开关与 `excludedPresets`，再将 `core.js` 升级为 Host 级运行时（钩子零开销守卫 + 防双挂载），最后把全部 3 个工具与 `systemPrompt.section`（含 `retirement`）改为按 Agent 动态隔离。 |
+| 6.2 接口与前端 | `DECOUPLE-4` → `DECOUPLE-5` | `ui.js` 拆清 `available` / `enabled` 不再绑定 `advisorPresets` 白名单；`client.js` 在所有支持预设的模型菜单、首页与 `/advisor` 提供一键开关，未开启会话不污染标题栏。 |
+| 6.3 装配与验收 | `DECOUPLE-6`（v1.1.0 部分）→ `DECOUPLE-7` → `DECOUPLE-8` | `cordis.patch.yml` 改为顶层 Host 挂载、`preset-advisor` 去重并标为兼容过渡；补齐零污染/跨预设/动态开关测试与 DSH Desktop 实机验证；更新文档与迁移说明。 |
+
+### Phase 7 · `v1.2.0`：彻底移除默认克隆预设 ⏳ 规划中
+
+目标：在用户完成过渡后彻底移除默认 `preset-advisor`（24 条 Standard 克隆清单归零），结束对 Standard 插件清单漂移的持续维护。
+
+| 顺序 | 条目 | 关键依赖 / 说明 |
+|---|---|---|
+| 7.1 清理预设 | `DECOUPLE-6`（v1.2.0 部分）+ `DECOUPLE-7` / `DECOUPLE-8` | 从默认 `cordis.patch.yml` 移除 `preset-advisor`，保留独立可选 `legacy-preset.patch.yml` 供恢复老会话；`check:preset` 转为 Host 契约校验。 |
+
 ### 暂缓 / 按需评估池
 
 - **`NEXT-6`（可选的只读取证）**：打破「顾问零工具」原设计，带来额外提示注入面与轮次延迟；待 `v0.9.0` 跑稳后视真实误判/漏报情况再决定是否引入。
 - **`NEXT-10`（可选审阅子代理产出）**：主要服务重度多子代理任务，可在 `v1.0.0` 前后按需独立插单。
+- **`DECOUPLE-9`（独立拆包）**：在 `DECOUPLE-1 ~ DECOUPLE-8` 完成后，按第三方零 UI 引用或去 `mode` 命名需求决定是否拆为 `@fuyu1993/dsh-advisor-core` + `@fuyu1993/dsh-advisor`。
 
 ---
 
@@ -516,7 +652,7 @@ v1.0.0 解耦开放 + 评测基建 (NEXT-21/22/20/24/23/13)  ✅ 已完成
 
 ## 迭代拓展方向（NEXT-1 ~ NEXT-24）
 
-> 来源：2026-12-14 方向评审。以下条目与上方 `OPT` / `P3` / `FEAT` 不重复；涉及同一区域时在条目内注明关联项，排期见上方「[版本排期路线](#版本排期路线v073--v100)」。
+> 来源：2026-12-14 方向评审。以下条目与上方 `OPT` / `P3` / `FEAT` 不重复；涉及同一区域时在条目内注明关联项，排期见上方「[版本排期路线](#版本排期路线v073--v120)」。
 >
 > 已完成：`NEXT-19`（外发前脱敏，v0.7.3，见上方 [v0.7.3 一节](#v073--收口修复安全底线与-ci)）；`NEXT-1 ~ NEXT-5`、`NEXT-8`、`NEXT-9`（审阅质量内核，v0.9.0，见上方 [v0.9.0 一节](#v090--审阅质量内核升级)）；`NEXT-7`、`NEXT-11`、`NEXT-12`、`NEXT-14 ~ NEXT-18`（v0.10.0）；`NEXT-13`、`NEXT-20 ~ NEXT-24`（v1.0.0）。
 

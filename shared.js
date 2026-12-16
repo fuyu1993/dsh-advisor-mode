@@ -153,6 +153,37 @@ export function rootIdOfAgent(ctx, agent) {
 }
 
 /**
+ * The preset a Session currently runs under (v1.1.0 / DECOUPLE-1).
+ *
+ * The newest durable `agent-preset/selected` event wins, falling back to the
+ * immutable creation header. Both core.js and ui.js use this one helper so a
+ * session that switched from Standard to Advisor (or the reverse) is judged by
+ * its current composition rather than its header.
+ *
+ * @param session - a session-like object with `snapshotEvents()` and/or `header`.
+ * @returns the non-empty preset id, or undefined.
+ */
+export function presetIdOfSession(session) {
+  if (session === undefined || session === null) return undefined
+  try {
+    const events = session.snapshotEvents?.()
+    if (Array.isArray(events)) {
+      for (let index = events.length - 1; index >= 0; index -= 1) {
+        const event = events[index]
+        if (event?.type === 'agent-preset/selected') {
+          const value = event.data?.agentPreset
+          if (typeof value === 'string' && value.length > 0) return value
+        }
+      }
+    }
+  } catch {
+    // Fall back to the header below.
+  }
+  const header = session.header?.agentPreset
+  return typeof header === 'string' && header.length > 0 ? header : undefined
+}
+
+/**
  * Load the provider + model directory, enriched with per-model metadata, with
  * one shared 60s cache per `llm` service instance and one in-flight build.
  *

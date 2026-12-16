@@ -1,25 +1,80 @@
-# Advisor mode: one preset declaration that restates Standard's complete plugin
-# inventory (an override replaces the complete `config`, so the list must be
-# whole) and appends the advisor runtime at the end. The runtime is mounted
-# inside the preset, never at Host level, so no other mode gains these tools.
+# Advisor mode (v1.1.0): Host-level, cross-preset runtime.
 #
-# Since v1.0.0 the runtime is the standalone plugin
-# `@fuyu1993/dsh-advisor-mode/core`. The `advisor` preset below stays as the
-# convenient "Standard + advisor" combination; ANY other preset (PTC, Minimal,
-# a custom composition) can opt in by appending one row to its `plugins:` list:
+# The advisor core is mounted ONCE at the top level of the profile, so it is
+# available in Standard, PTC, Minimal, Cordis and any custom preset — no copied
+# plugin inventory is needed. It is OFF by default in every preset except the
+# legacy `advisor` one; turn it on per session from the composer model menu,
+# the hero pill, the settings dialog or /advisor.
 #
-#   - id: advisor
-#     name: '@fuyu1993/dsh-advisor-mode/core'
-#     config:
-#       intervention: hybrid
-#
-# The Host UI row below (`hostUi: true`) is process-wide and is needed only
-# once per Host, no matter how many presets mount the core.
+# The Host UI row (`hostUi: true`) is also process-wide and needed only once.
+# `preset-advisor` below is kept as a deprecated compatibility preset so old
+# sessions recorded with `agentPreset: 'advisor'` still resume; it carries no
+# advisor row of its own (the Host runtime serves it). It is removed in v1.2.0.
 - insert:
+    # v1.1.0 (DECOUPLE-6): Host UI routes (loopback-only), mounted once per Host.
     - id: advisor-mode-api
       name: '@fuyu1993/dsh-advisor-mode'
       config:
         hostUi: true
+    # v1.1.0 (DECOUPLE-6): Host-level advisor runtime, available in every preset.
+    - id: advisor-core
+      name: '@fuyu1993/dsh-advisor-mode/core'
+      config:
+        # v1.1.0 (DECOUPLE-1): Host-level cross-preset switch semantics.
+        # Installing the plugin leaves every preset off until enabled per session or globally.
+        defaultEnabled: false
+        excludedPresets: [chat]
+        intervention: on_demand
+        reviewEverySteps: 10
+        consultOnFinish: true
+        timeoutSeconds: 300
+        maxConsultations: 30
+        maxNudges: 2
+        maxProactiveEndReviews: 3
+        # v0.8.0: review the plan before it is submitted to the user for
+        # approval (the gate fails open when the advisor cannot answer).
+        reviewPlanBeforeExit: true
+        # Off by default: pre-checking a high-risk command spends an
+        # advisor call mid-task, so it is opt-in.
+        reviewHighRiskCommands: false
+        # Unified-diff character budget forwarded with each review, and
+        # extra paths never worth forwarding (glob syntax).
+        diffBudgetChars: 24000
+        # Repository rules stay off by default (prompt-injection surface);
+        # turn on and point repoRulesPath at a file you trust.
+        loadRepoRules: false
+        # v0.9.0 review-quality kernel (all on by default; set a key to
+        # false to restore the previous behaviour):
+        structuredVerdict: true      # append the <verdict> structured-output request
+        autoVerificationCard: true   # attach the verification evidence card
+        autoFocusByChangeType: true  # append focus points inferred from changed paths
+        riskSignals: true            # early stuck triggers: thrash / repeatedCommand / largeDeletion / criticalPath
+        anchorRequirements: true     # derive and carry the anchored user requirements list
+        checkAfterCompaction: true   # audit a compaction summary against that list
+        persistHistory: true         # keep the lightweight history in $DSH_HOME/advisor-history.json
+        # v0.10.0 speed, cost and interaction (all on by default; map/list
+        # values below are examples or defaults explained in README):
+        asyncPeriodicReview: true    # routine periodic checks run in the background and deliver advice at the next step
+        earlyStopOnNoConcerns: true  # stop a periodic stream once it is only the NO_CONCERNS token
+        periodicMaxOutputTokens: 600 # output cap for routine periodic check-ins
+        adaptiveInterval: true       # stretch the interval after clean reviews, tighten after findings
+        adaptiveIntervalExpandAfter: 2
+        # Optional cost controls (uncomment and adjust):
+        # modelPricing:
+        #   'provider/model-id': { input: 2, output: 8, cachedInput: 0.2 }   # USD per 1M tokens
+        # maxTaskCostUsd: 1.5
+        # v1.0.0 provider trust tiers (empty by default): routes matching
+        # these rules only receive the redacted conversation - no diff,
+        # untracked excerpts, repository rules or images.
+        untrustedProviders: []
+        # v1.0.0 rolling conversation summary (opt-in; evaluate first with
+        # scripts/eval). Replaces mid-transcript elision when the
+        # transcript no longer fits the advisor window.
+        rollingSummary: false
+        # summaryModel: { provider: 'provider-id', model: 'cheap-model-id' }
+        # summaryMaxChars: 4000
+        # summaryMaxOutputTokens: 800
+        # summaryMinAdvance: 6
     - id: preset-advisor
       name: '@deepseek-ai/dsh-agent-preset'
       config:
@@ -27,7 +82,7 @@
         # Literal strings: a preset row declares EntryGroup, so the loader evaluates no
         # `!!js` inside its own config; `name` and `description` are plain strings.
         name: 顾问模式
-        description: 包含标准模式全部工具与能力，并配有一位由你选定的顾问模型；支持在对话前和对话过程中随时选择或切换顾问模型、推理强度与介入方式（按需咨询 / 定期审阅 / 混合）。
+        description: 兼容过渡预设（已弃用）：保留用于恢复历史「顾问模式」会话；现在可在标准 / PTC / 极简等任意预设中直接一键开启顾问。
         # Beside the shipped presets: Standard 1, PTC 2, Minimal 3, Creator 4, Antigravity 5.
         order: 6
         plugins:
@@ -160,57 +215,3 @@
           - id: tool-plugin-market
             name: '@deepseek-ai/dsh-plugin-market/tools'
             disabled: true
-          - id: advisor
-            name: '@fuyu1993/dsh-advisor-mode/core'
-            config:
-              intervention: on_demand
-              reviewEverySteps: 10
-              consultOnFinish: true
-              timeoutSeconds: 300
-              maxConsultations: 30
-              maxNudges: 2
-              maxProactiveEndReviews: 3
-              # v0.8.0: review the plan before it is submitted to the user for
-              # approval (the gate fails open when the advisor cannot answer).
-              reviewPlanBeforeExit: true
-              # Off by default: pre-checking a high-risk command spends an
-              # advisor call mid-task, so it is opt-in.
-              reviewHighRiskCommands: false
-              # Unified-diff character budget forwarded with each review, and
-              # extra paths never worth forwarding (glob syntax).
-              diffBudgetChars: 24000
-              # Repository rules stay off by default (prompt-injection surface);
-              # turn on and point repoRulesPath at a file you trust.
-              loadRepoRules: false
-              # v0.9.0 review-quality kernel (all on by default; set a key to
-              # false to restore the previous behaviour):
-              structuredVerdict: true      # append the <verdict> structured-output request
-              autoVerificationCard: true   # attach the verification evidence card
-              autoFocusByChangeType: true  # append focus points inferred from changed paths
-              riskSignals: true            # early stuck triggers: thrash / repeatedCommand / largeDeletion / criticalPath
-              anchorRequirements: true     # derive and carry the anchored user requirements list
-              checkAfterCompaction: true   # audit a compaction summary against that list
-              persistHistory: true         # keep the lightweight history in $DSH_HOME/advisor-history.json
-              # v0.10.0 speed, cost and interaction (all on by default; map/list
-              # values below are examples or defaults explained in README):
-              asyncPeriodicReview: true    # routine periodic checks run in the background and deliver advice at the next step
-              earlyStopOnNoConcerns: true  # stop a periodic stream once it is only the NO_CONCERNS token
-              periodicMaxOutputTokens: 600 # output cap for routine periodic check-ins
-              adaptiveInterval: true       # stretch the interval after clean reviews, tighten after findings
-              adaptiveIntervalExpandAfter: 2
-              # Optional cost controls (uncomment and adjust):
-              # modelPricing:
-              #   'provider/model-id': { input: 2, output: 8, cachedInput: 0.2 }   # USD per 1M tokens
-              # maxTaskCostUsd: 1.5
-              # v1.0.0 provider trust tiers (empty by default): routes matching
-              # these rules only receive the redacted conversation - no diff,
-              # untracked excerpts, repository rules or images.
-              untrustedProviders: []
-              # v1.0.0 rolling conversation summary (opt-in; evaluate first with
-              # scripts/eval). Replaces mid-transcript elision when the
-              # transcript no longer fits the advisor window.
-              rollingSummary: false
-              # summaryModel: { provider: 'provider-id', model: 'cheap-model-id' }
-              # summaryMaxChars: 4000
-              # summaryMaxOutputTokens: 800
-              # summaryMinAdvance: 6

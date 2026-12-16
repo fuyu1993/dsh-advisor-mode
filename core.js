@@ -48,6 +48,8 @@ import {
   normalizeReviewEverySteps,
   normalizeReviewGuidelines,
   normalizeSelection,
+  normalizeExcludedPresets,
+  isPresetExcluded,
   preferenceStamp,
   publishSessionEvent,
   resolveEffectiveConfig,
@@ -55,6 +57,8 @@ import {
   registerRuntimeInstance,
   setRuntimeControls,
   setRuntimeDefaults,
+  setLiveStatus,
+  subscribeSessionEvents,
   getTaskRequirements,
   setTaskBudget,
   setTaskInterval,
@@ -73,6 +77,7 @@ import {
   routeIdentity,
   rootIdOfAgent,
   rootSessionIdOf,
+  presetIdOfSession,
 } from './shared.js'
 import { collectDiffStat, collectRepositoryEvidence, DEFAULT_DIFF_BUDGET_CHARS, workspaceFingerprint } from './git.js'
 import { estimateCallCostUsd, formatCostUsd, hasCost, normalizeModelPricing } from './pricing.js'
@@ -244,7 +249,93 @@ export function apply(ctx, config = {}) {
   applyAdvisorPreset(ctx, config)
 }
 
+/**
+ * Whether a Cordis context is scoped to a preset revision (v1.1.0).
+ *
+ * DSH 0.3 tags preset-scoped contexts with a `Symbol("dsh.scope")` carrier;
+ * a Host-level plugin runs on an unscoped context. We walk the prototype chain
+ * because some wrappers proxy the tag through inheritance.
+ */
+function hasPresetScope(ctx) {
+  let cursor = ctx
+  for (let depth = 0; cursor !== null && cursor !== undefined && depth < 12; depth += 1) {
+    try {
+      for (const symbol of Object.getOwnPropertySymbols(cursor)) {
+        if (symbol.description === 'dsh.scope' && cursor[symbol] !== undefined) return true
+      }
+    } catch {}
+    cursor = Object.getPrototypeOf(cursor)
+  }
+  return false
+}
+
+/**
+ * Process-wide duplicate-mount guard (v1.1.0 / DECOUPLE-2).
+ *
+ * Keyed by the Host root (ctx.root ?? ctx.tools ?? ctx). A Host-level instance
+ * serves every preset; if one is active, later Host or preset instances on the
+ * same Host stand down. A preset instance created before the Host one is asked
+ * to stand down when the Host instance registers.
+ */
+const hostedMounts = new WeakMap()
+
 function applyAdvisorPreset(ctx, config = {}) {
+  // -------------------------------------------------------------------------
+  // v1.1.0 (DECOUPLE-2): Host-level cross-preset mount detection & dedup.
+  // -------------------------------------------------------------------------
+  const presetScoped = hasPresetScope(ctx)
+  const servicePresets = ctx.get?.('agentPresets')
+  const hostMounted = !presetScoped && (config.hostMode === true
+    || typeof config.defaultEnabled === 'boolean'
+    || Array.isArray(config.excludedPresets)
+    || servicePresets !== undefined)
+  const mountKey = ctx.root ?? ctx.tools ?? ctx
+  let hostState = hostedMounts.get(mountKey)
+  if (hostState === undefined) {
+    hostState = { hostCount: 0, standDown: new Set() }
+    hostedMounts.set(mountKey, hostState)
+  }
+  if (hostMounted) {
+    if (hostState.hostCount > 0) {
+      try { ctx.logger?.warn?.('advisor-core: already mounted at Host level; skipping duplicate registration') } catch {}
+      return
+    }
+    // A preset-scoped instance mounted before us on this Host steps aside.
+    for (const standDown of [...hostState.standDown]) {
+      try { standDown() } catch {}
+    }
+    hostState.hostCount += 1
+  } else if (hostState.hostCount > 0) {
+    try { ctx.logger?.warn?.('advisor-core: a Host-level instance already serves this Host; skipping preset-level duplicate') } catch {}
+    return
+  }
+  // v1.1.0 (DECOUPLE-2): every registration made by this instance is tracked
+  // so a preset-scoped instance created BEFORE the Host-level one can actually
+  // stand down (dispose its tools, prompt section, hooks and runtime record)
+  // when the Host instance takes over the same Host root.
+  let stoodDown = false
+  const disposers = []
+  const trackEffect = (fn, label) => {
+    const dispose = ctx.effect(fn, label)
+    if (typeof dispose === 'function') disposers.push(dispose)
+    return dispose
+  }
+  ctx.effect(() => () => {
+    if (hostMounted) hostState.hostCount = Math.max(0, hostState.hostCount - 1)
+  }, 'advisor-core.mount-count')
+  if (!hostMounted) {
+    const standDown = () => {
+      if (stoodDown) return
+      stoodDown = true
+      for (const dispose of [...disposers].reverse()) {
+        try { dispose() } catch {}
+      }
+      disposers.length = 0
+    }
+    hostState.standDown.add(standDown)
+    trackEffect(() => () => { hostState.standDown.delete(standDown) }, 'advisor-core.stand-down')
+  }
+
 
   const timeoutSeconds = Number.isFinite(config.timeoutSeconds) && config.timeoutSeconds > 0
     ? config.timeoutSeconds
@@ -406,7 +497,15 @@ function applyAdvisorPreset(ctx, config = {}) {
       .map(glob => glob.trim().slice(0, 200))
     : []
 
+  // v1.1.0: Host-level mounts default to OFF (installing the plugin must not
+  // change any un-enabled session); a preset-mounted/bare harness keeps the
+  // historical "advisor preset is on by default" behaviour.
+  const configDefaultEnabled = typeof config.defaultEnabled === 'boolean' ? config.defaultEnabled : !hostMounted
+  const configExcludedPresets = normalizeExcludedPresets(config.excludedPresets)
   const configDefaults = {
+    hostMounted,
+    defaultEnabled: configDefaultEnabled,
+    excludedPresets: configExcludedPresets,
     selection: normalizeSelection(
       typeof config.provider === 'string' && typeof config.model === 'string'
         ? { provider: config.provider, model: config.model, reasoningEffort: config.reasoningEffort }
@@ -437,6 +536,40 @@ function applyAdvisorPreset(ctx, config = {}) {
 
   let cachedStore = loadStore()
   let cachedStamp = preferenceStamp()
+  /** Root session id → its live root Agent (bounded; no task state allocated). */
+  const agentsByRoot = new Map()
+  /** Session object → cached preset id keyed by the durable event-log length. */
+  const presetCache = new WeakMap()
+
+  function presetOfSession(session) {
+    if (session === undefined || session === null) return undefined
+    // Preferred O(1) path: the Host's preset projection (DSH 0.3 does not
+    // encourage synchronous full-log snapshotEvents() reads on hot paths).
+    try {
+      const presets = ctx.get?.('agentPresets')
+      if (typeof presets?.presetForSession === 'function') {
+        const projected = presets.presetForSession(session)
+        if (typeof projected === 'string' && projected.length > 0) return projected
+      }
+    } catch {
+      // Fall through to the event log / header.
+    }
+    let length = -1
+    try { length = session.snapshotEvents?.()?.length ?? -1 } catch {}
+    const cached = presetCache.get(session)
+    if (cached !== undefined && cached.length === length && length >= 0) return cached.preset
+    const preset = presetIdOfSession(session)
+    if (length >= 0) presetCache.set(session, { length, preset })
+    return preset
+  }
+
+  function presetOfAgent(agent) {
+    if (agent === undefined || agent === null) return undefined
+    const preset = presetOfSession(agent.session)
+    if (preset !== undefined) return preset
+    const headerPreset = agent.session?.header?.agentPreset
+    return typeof headerPreset === 'string' && headerPreset.length > 0 ? headerPreset : undefined
+  }
 
   function freshStore() {
     const next = preferenceStamp()
@@ -467,8 +600,6 @@ function applyAdvisorPreset(ctx, config = {}) {
    * conversation from, and the Host's own `agents.list()` is not guaranteed on
    * every version, so the runtime remembers the last root Agent it saw.
    */
-  const agentsByRoot = new Map()
-
   function rememberAgent(agent) {
     if (agent === undefined || agent === null) return
     if (agent.session?.header?.parentSession !== undefined) return
@@ -480,6 +611,45 @@ function applyAdvisorPreset(ctx, config = {}) {
       if (oldest === undefined) break
       agentsByRoot.delete(oldest)
     }
+  }
+
+  /**
+   * Pure resolution for one Agent: preferences + preset identity + subagent
+   * status, WITHOUT allocating per-task state or touching git (v1.1.0).
+   */
+  function resolvedFor(agent) {
+    if (agent === undefined || agent === null) return { enabled: false, enabledScope: 'unagent' }
+    let rootId
+    try { rootId = rootIdOf(agent) } catch { rootId = undefined }
+    return resolveEffectiveConfig(freshStore(), rootId, configDefaults, {
+      presetId: presetOfAgent(agent),
+      isSubagent: isSubagentAgent(agent),
+    })
+  }
+
+  /** Whether advisor mode is enabled for one Agent (v1.1.0 zero-cost guard). */
+  function isAdvisorEnabled(agent) {
+    if (agent === undefined || agent === null) return false
+    try {
+      return resolvedFor(agent).enabled === true
+    } catch {
+      return false
+    }
+  }
+
+  /** Whether a Session is in an excluded preset (default `chat`). */
+  function isSessionExcluded(session) {
+    return isPresetExcluded(presetOfSession(session), configExcludedPresets)
+  }
+
+  /** Whether a root session is enabled from its durable preset + preferences. */
+  function isSessionEnabled(session) {
+    if (session === undefined || session === null) return false
+    if (session.header?.parentSession !== undefined) return false
+    const presetId = presetOfSession(session)
+    if (isPresetExcluded(presetId, configExcludedPresets)) return false
+    const rootId = rootSessionIdOf(ctx, session) ?? session.header?.id
+    return resolveEffectiveConfig(freshStore(), rootId, configDefaults, { presetId, isSubagent: false }).enabled === true
   }
 
   /** Arguments of an observed tool execution: object or JSON string, `arguments` or `args`. */
@@ -765,12 +935,14 @@ function applyAdvisorPreset(ctx, config = {}) {
 
   const tools = registerAdvisorTools({
     ctx,
+    trackEffect,
     maxConsultations,
     collectDiffStat,
     adviceMaxChars,
     timeoutSeconds,
     stateOf,
     effectiveFor,
+    resolvedFor,
     getStore: freshStore,
     setStore: (store) => {
       cachedStore = store
@@ -780,7 +952,7 @@ function applyAdvisorPreset(ctx, config = {}) {
     executeReview,
     liveAgents,
   })
-  const { offerConsultation } = tools
+  const { offerConsultation, syncAgentTools, syncAllAgents: syncToolsOnly } = tools
 
   const gates = createAdvisorGates({
     ctx,
@@ -819,6 +991,9 @@ function applyAdvisorPreset(ctx, config = {}) {
       return { ok: false, status: 409, error: 'no live session is available to review' }
     }
     const effective = effectiveFor(agent)
+    if (effective.enabled !== true) {
+      return { ok: false, status: 409, error: 'advisor mode is disabled for this session' }
+    }
     const selection = effective.activeSelection
     if (selection === undefined) {
       return { ok: false, status: 400, error: 'no advisor model is selected for this session' }
@@ -1046,6 +1221,36 @@ function applyAdvisorPreset(ctx, config = {}) {
   // Publish the controls for the Host UI half, which owns the buttons.
   // NEXT-21: also register this mounted core as a runtime instance so a Host
   // running several advisor-enabled presets routes each task to its owner.
+  /**
+   * v1.1.0: re-sync every Agent's tool set after an enable/disable/mode
+   * change and stop any in-flight advisor work for sessions that just turned
+   * off. `targetRootId` limits it to one task when known.
+   */
+  function syncAfterPreferenceChange(targetRootId) {
+    const seen = new Set()
+    const agents = [...liveAgents(), ...agentsByRoot.values()]
+    for (const agent of agents) {
+      if (agent === undefined || agent === null || seen.has(agent)) continue
+      seen.add(agent)
+      try {
+        const rootId = rootIdOf(agent)
+        if (targetRootId !== undefined && rootId !== targetRootId) continue
+        syncAgentTools(agent)
+        if (isSubagentAgent(agent)) continue
+        if (!isAdvisorEnabled(agent) && tasks.has(rootId)) {
+          interruptActiveCalls(rootId, 'user_cancel')
+          const state = tasks.get(rootId)
+          if (state !== undefined) state.pendingPeriodicNotices = []
+          setLiveStatus(rootId, undefined)
+        }
+      } catch {
+        // A disposed or half-constructed Agent must not break the toggle.
+      }
+    }
+    // Keep the plain "live agents" loop for hosts where ctx.agents appears later.
+    if (targetRootId === undefined) syncToolsOnly()
+  }
+
   const controls = {
     cancelReview,
     triggerManualReview,
@@ -1056,12 +1261,14 @@ function applyAdvisorPreset(ctx, config = {}) {
     cancelSideChat,
     decideFeedback,
     exportReport,
+    syncAllAgents: syncAfterPreferenceChange,
   }
-  ctx.effect(() => {
+  trackEffect(() => {
     const disposeControls = setRuntimeControls(controls)
     const disposeInstance = registerRuntimeInstance({
       controls,
       defaults: configDefaults,
+      hostMounted,
       hasSession: (rootId) => tasks.has(rootId) || agentsByRoot.has(rootId),
     })
     return () => {
@@ -1070,6 +1277,15 @@ function applyAdvisorPreset(ctx, config = {}) {
       if (typeof disposeDefaults === 'function') disposeDefaults()
     }
   }, 'advisor-mode.controls')
+
+  // v1.1.0: any preference write (UI toggle, /select, another runtime) emits
+  // a config event; re-sync tools/hooks immediately instead of waiting for the
+  // next step or poll.
+  trackEffect(() => subscribeSessionEvents((event) => {
+    if (event?.config === true) {
+      try { syncAfterPreferenceChange(typeof event.sessionId === 'string' && event.sessionId.length > 0 ? event.sessionId : undefined) } catch {}
+    }
+  }), 'advisor-mode.config-sync')
 
   /** Pick the pause notice that matches the cap the task actually reached. */
   function budgetNoticeText(runtimeText, state) {
@@ -1089,10 +1305,15 @@ function applyAdvisorPreset(ctx, config = {}) {
   function effectiveFor(agent) {
     const rootId = rootIdOf(agent)
     const store = freshStore()
-    const resolved = resolveEffectiveConfig(store, rootId, configDefaults)
-    // selection === null means user explicitly disabled advisor ("None")
-    const activeSelection = resolved.selection === null ? undefined : resolved.selection
-    if (rootId !== undefined) {
+    const resolved = resolveEffectiveConfig(store, rootId, configDefaults, {
+      presetId: presetOfAgent(agent),
+      isSubagent: isSubagentAgent(agent),
+    })
+    // selection === null means user explicitly disabled advisor ("None");
+    // `resolved.enabled === false` (v1.1.0) disables the whole capability for
+    // the session without discarding the saved model.
+    const activeSelection = resolved.selection === null || resolved.enabled !== true ? undefined : resolved.selection
+    if (rootId !== undefined && resolved.enabled === true) {
       const state = stateOf(rootId)
       // Keep `null` (None) distinct from `undefined` (not chosen): only a real
       // transition between usable routes may clear the skip/breaker state.
@@ -1176,13 +1397,23 @@ function applyAdvisorPreset(ctx, config = {}) {
   // Prompt section
   // ---------------------------------------------------------------------------
 
-  ctx.effect(() => {
+  // v1.1.0 (DECOUPLE-3): a per-Agent dynamic section. Disabled sessions get an
+  // empty string (zero admitted blocks, zero tokens, safe for complete presets).
+  // `retirement` explains why the instructions vanish when the Host disposes
+  // this row; ordinary on/off transitions are tracked by the system prompt
+  // service itself (we deliberately leave `replacement` unset so both
+  // directions get the right built-in notice).
+  trackEffect(() => {
     const systemPrompt = ctx.get('systemPrompt')
     if (systemPrompt === undefined) return () => {}
     return systemPrompt.section({
       name: 'advisor-mode-protocol',
       order: 120,
-      text: MODE_PROTOCOL,
+      retirement: 'Advisor mode has been turned off for this session. Its instructions no longer apply.',
+      text: (context) => {
+        const agent = context?.agent
+        return agent !== undefined && isAdvisorEnabled(agent) ? MODE_PROTOCOL : ''
+      },
     })
   }, 'advisor-mode.protocol')
 
@@ -1195,9 +1426,17 @@ function applyAdvisorPreset(ctx, config = {}) {
   // opinion, and the selector's hint has to say so. DSH 0.3 does not forward
   // `model/selection` to the browser, so the Host pushes a config event over the
   // stream the selector already listens to instead of waiting for the next poll.
-  ctx.effect(() => ctx.on('session/event', (session, event) => {
+  trackEffect(() => ctx.on('session/event', (session, event) => {
     const sessionId = session?.header?.id
     if (typeof sessionId !== 'string' || sessionId.length === 0) return
+    if (event?.type === 'agent-preset/selected') {
+      // The preset changed: drop the cached id, re-sync every Agent and let the
+      // Host UI re-read the new availability.
+      try { presetCache.delete(session) } catch {}
+      syncAfterPreferenceChange()
+      publishSessionEvent({ sessionId, config: true })
+      return
+    }
     if (event?.type === 'model/selection') {
       publishSessionEvent({ sessionId, config: true })
       return
@@ -1208,6 +1447,10 @@ function applyAdvisorPreset(ctx, config = {}) {
     // A subagent's own history compaction is not the root conversation's: its
     // requirements list lives with the parent, so the event is ignored entirely.
     if (session?.header?.parentSession !== undefined) return
+    // v1.1.0 zero-overhead guard: disabled/excluded sessions allocate nothing.
+    if (event?.type === 'compaction/summary' || event?.type === 'compaction/end') {
+      if (!isSessionEnabled(session)) return
+    }
     if (event?.type === 'compaction/summary') {
       const summary = event.data?.summary ?? event.data?.text ?? event.data?.content
       if (typeof summary === 'string' && summary.length > 0) {
@@ -1227,11 +1470,13 @@ function applyAdvisorPreset(ctx, config = {}) {
       if (agent.session?.header?.parentSession !== undefined) return
       triggerCompactionAudit(rootId, summary, agent)
     }
-  }), 'advisor-mode.model-selection')
+  }, { global: true }), 'advisor-mode.model-selection')
 
   // Cancel any in-flight advisor call immediately when the user sends a new message.
-  ctx.effect(() => ctx.on('agent/inbox/inserted', ({ agent, message }) => {
+  trackEffect(() => ctx.on('agent/inbox/inserted', ({ agent, message }) => {
     if (agent === undefined) return
+    // v1.1.0 zero-overhead guard: disabled sessions allocate no task state.
+    if (!isAdvisorEnabled(agent)) return
     if (message?.role === 'user' && message?.source?.kind === 'user') {
       const rootId = rootIdOf(agent)
       // NEXT-11: a background periodic check belongs to the previous state of
@@ -1264,24 +1509,33 @@ function applyAdvisorPreset(ctx, config = {}) {
 
   // Remember the live root Agent per task so a user-triggered review can find
   // the conversation to read (FEAT-1).
-  ctx.effect(() => ctx.on('agent/created', ({ agent }) => {
+  trackEffect(() => ctx.on('agent/created', ({ agent }) => {
     rememberAgent(agent)
+    syncAgentTools(agent)
   }), 'advisor-mode.agent-index')
+  trackEffect(() => ctx.on('agent/disposed', ({ agent }) => {
+    if (agent === undefined || agent === null) return
+    const rootId = rootIdOf(agent)
+    if (rootId !== undefined && agentsByRoot.get(rootId) === agent) agentsByRoot.delete(rootId)
+  }), 'advisor-mode.agent-disposed')
 
   // FEAT-2: review a plan before it is submitted to the user, and (opt-in)
   // pre-check a high-risk shell command. Both fail open: a missing, failing or
   // interrupted advisor never blocks the call, and an upstream deny/ask decision
   // is preserved untouched.
-  ctx.effect(() => ctx.on('tools/pre-execute', async (execution, next) => {
+  trackEffect(() => ctx.on('tools/pre-execute', async (execution, next) => {
+    const agent = execution?.agent
+    // v1.1.0 zero-overhead guard: disabled sessions never evaluate gates or
+    // run anything; pass straight through to the next policy handler.
+    if (agent !== undefined) {
+      if (isSubagentAgent(agent) || !isAdvisorEnabled(agent)) {
+        return typeof next === 'function' ? await next() : { kind: 'allow' }
+      }
+    }
     const upstream = typeof next === 'function' ? await next() : { kind: 'allow' }
     const decision = upstream ?? { kind: 'allow' }
     if (decision.kind === 'deny' || decision.kind === 'cancel') return decision
-    const agent = execution?.agent
     if (agent === undefined) return decision
-    // A subagent shares the root task's advisor budget but not its gates
-    // (FIX-4): a review driven from a child would settle the parent's counters
-    // and live status on the child's history.
-    if (isSubagentAgent(agent)) return decision
     if (execution.signal?.aborted) return { kind: 'cancel' }
 
     const wantsPlan = gateConfig.reviewPlanBeforeExit && execution.name === 'exit_plan_mode'
@@ -1314,7 +1568,7 @@ function applyAdvisorPreset(ctx, config = {}) {
     }
   }), 'advisor-mode.pre-execute')
 
-  ctx.effect(() => ctx.on('tools/execute', async (execution, next) => {
+  trackEffect(() => ctx.on('tools/execute', async (execution, next) => {
     const agent = execution.agent
     if (agent === undefined) {
       return await next()
@@ -1324,6 +1578,30 @@ function applyAdvisorPreset(ctx, config = {}) {
     // review again, so they are settled before any bookkeeping happens.
     if (ADVISOR_TOOLS.has(execution.name)) {
       return await next()
+    }
+    // v1.1.0 zero-overhead guard: disabled sessions allocate no task state and
+    // never run a git workspace fingerprint. Subagents of an ENABLED root do
+    // count (their writes must mark the parent dirty), so they fall through
+    // with the root's enabled state below.
+    if (!isAdvisorEnabled(agent)) {
+      // A subagent's own preferences resolve off (FIX-4); check its root's
+      // enabled state before deciding it is unmonitored.
+      let rootEnabled = false
+      if (isSubagentAgent(agent)) {
+        try {
+          // Walk all the way to the root task (handles nested subagents too).
+          const rootId = rootIdOf(agent)
+          const rootSession = rootId === undefined ? undefined : ctx.get?.('sessions')?.get?.(rootId)
+          const rootPreset = rootSession === undefined ? presetOfAgent(agent) : presetOfSession(rootSession)
+          rootEnabled = resolveEffectiveConfig(freshStore(), rootId, configDefaults, {
+            presetId: rootPreset,
+            isSubagent: false,
+          }).enabled === true
+        } catch {
+          rootEnabled = false
+        }
+      }
+      if (!rootEnabled) return await next()
     }
     // A completed plan review (`exit_plan_mode` ran, whatever the user
     // answered) ends that gate round: the next plan is reviewed on its own
@@ -1496,15 +1774,21 @@ function applyAdvisorPreset(ctx, config = {}) {
     return true
   }
 
-  ctx.effect(() => ctx.on('agent/pre-step', async (payload, next) => {
+  trackEffect(() => ctx.on('agent/pre-step', async (payload, next) => {
     // The mode lives in preferences the UI can change at any time, so every
-    // proposed step re-derives this Agent's consultation tool set.
-    offerConsultation(payload?.agent)
-    rememberAgent(payload?.agent)
+    // proposed step re-derives this Agent's consultation tool set. This is
+    // pure resolution (no task state, no git).
+    const agent = payload?.agent
+    if (agent === undefined) return await next()
+    // Remember the live root Agent even when disabled (bounded pointer only),
+    // so enabling mid-conversation and pressing "Review now" finds it at once.
+    rememberAgent(agent)
+    syncAgentTools(agent)
+    // v1.1.0 zero-overhead guard: disabled sessions pass straight through.
+    if (!isAdvisorEnabled(agent)) return await next()
     const decision = await next()
     if (!decision || decision.kind !== 'enter') return decision
-    const agent = payload?.agent
-    if (agent === undefined || agent.session?.header?.parentSession !== undefined) return decision
+    if (agent.session?.header?.parentSession !== undefined) return decision
     if (payload.signal?.aborted) return decision
 
     try {
@@ -1667,8 +1951,10 @@ function applyAdvisorPreset(ctx, config = {}) {
     }
   }
 
-  ctx.effect(() => ctx.on('agent/turn-stopping', async ({ agent, turn, signal }) => {
+  trackEffect(() => ctx.on('agent/turn-stopping', async ({ agent, turn, signal }) => {
     if (agent === undefined || agent.session?.header?.parentSession !== undefined) return
+    // v1.1.0 zero-overhead guard: disabled/excluded sessions allocate nothing.
+    if (!isAdvisorEnabled(agent)) return
     rememberAgent(agent)
     const effective = effectiveFor(agent)
     const selection = effective.activeSelection

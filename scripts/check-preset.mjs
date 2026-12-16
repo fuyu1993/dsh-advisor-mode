@@ -182,8 +182,98 @@ try {
   failures++
 }
 
+// ---------------------------------------------------------------------------
+// v1.1.0 (DECOUPLE-6): Host-level mount contract.
+// The runtime is mounted ONCE at the top level of the profile (cross-preset),
+// the compatibility preset must NOT carry a duplicate advisor row, and the Host
+// services the runtime relies on must exist in the installed DSH.
+// ---------------------------------------------------------------------------
+try {
+  const patchText = readFileSync(join(root, 'cordis.patch.yml'), 'utf8')
+  // Top-level rows are the `- id:` lines indented 4 spaces (children of `- insert:`).
+  const topRows = []
+  let current = undefined
+  for (const line of patchText.split(/\r?\n/)) {
+    const top = /^    - id:\s*'?([^'\s]+)'?\s*$/.exec(line)
+    if (top) {
+      current = { id: top[1], name: undefined, block: [] }
+      topRows.push(current)
+      continue
+    }
+    if (/^\S/.test(line)) {
+      current = undefined
+      continue
+    }
+    if (current === undefined) continue
+    current.block.push(line)
+    const name = /^\s+name:\s*'?([^'\s]+)'?\s*$/.exec(line)
+    if (name !== undefined && current.name === undefined) current.name = name[1]
+  }
+  const coreRow = topRows.find(row => row.name === `${SELF}/core`)
+  const apiRow = topRows.find(row => row.name === SELF)
+  if (coreRow === undefined) {
+    console.error(`host mount: cordis.patch.yml has no top-level "${SELF}/core" row.`)
+    failures++
+  } else {
+    const coreText = coreRow.block.join('\n')
+    if (!/defaultEnabled:\s*false/.test(coreText)) {
+      console.error('host mount: the top-level advisor-core row must set defaultEnabled: false.')
+      failures++
+    }
+    if (!/excludedPresets:\s*\[[^\]]*chat/.test(coreText)) {
+      console.error('host mount: the top-level advisor-core row must list chat in excludedPresets.')
+      failures++
+    }
+  }
+  if (apiRow === undefined || !/hostUi:\s*true/.test(apiRow.block.join('\n'))) {
+    console.error(`host mount: cordis.patch.yml has no top-level "${SELF}" hostUi: true row.`)
+    failures++
+  }
+  const duplicated = ours.filter(entry => SELF_NAMES.has(entry.name))
+  if (duplicated.length > 0) {
+    console.error(`host mount: preset-advisor still carries ${duplicated.length} advisor row(s); the Host-level runtime already serves it.`)
+    failures++
+  }
+} catch (error) {
+  console.error(`host mount: cannot read cordis.patch.yml (${error.message}).`)
+  failures++
+}
+
+// DSH 0.3 services / primitives the Host-level runtime depends on.
+for (const specifier of ['@deepseek-ai/dsh-tools/pipeline', '@deepseek-ai/dsh-system-prompt']) {
+  try {
+    requireFrom.resolve(specifier)
+  } catch {
+    console.error(`host contract: ${specifier} does not resolve from this DSH installation.`)
+    failures++
+  }
+}
+try {
+  const toolsEntry = requireFrom.resolve('@deepseek-ai/dsh-tools/pipeline')
+  // Resolve the pipeline entry's first static re-export target (whatever the
+  // bundler chunk is named in this DSH build) and verify the registry symbol.
+  const toolsSource = readFileSync(toolsEntry, 'utf8')
+  const target = /from\s+["'](\.\/[^"']+)["']/.exec(toolsSource)?.[1]
+  const targetSource = target === undefined ? '' : readFileSync(join(dirname(toolsEntry), target), 'utf8')
+  if (!/AgentToolRegistry/.test(toolsSource + targetSource)) {
+    console.error('host contract: @deepseek-ai/dsh-tools/pipeline no longer exports AgentToolRegistry.')
+    failures++
+  }
+} catch {
+  // Resolution failure above is already reported; a bundler layout change only
+  // loses this extra symbol check.
+}
+try {
+  const promptEntry = requireFrom.resolve('@deepseek-ai/dsh-system-prompt')
+  const promptSource = readFileSync(promptEntry, 'utf8')
+  if (!/retirement/.test(promptSource) || !/section\(/.test(promptSource)) {
+    console.error('host contract: @deepseek-ai/dsh-system-prompt no longer supports section({ text, retirement }).')
+    failures++
+  }
+} catch {}
+
 if (failures > 0) {
   console.error(`check:preset: ${failures} problem(s) against ${INSTALL_DIR}`)
   process.exit(1)
 }
-console.log(`check:preset: ${ours.length} rows match Standard${standard.length > 0 ? ` (${standard.length} rows)` : ''} and every package resolves.`)
+console.log(`check:preset: ${ours.length} rows match Standard${standard.length > 0 ? ` (${standard.length} rows)` : ''}, every package resolves, and the Host-level advisor mount contract holds.`)

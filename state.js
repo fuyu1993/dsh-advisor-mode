@@ -26,6 +26,78 @@ export const DEFAULT_INTERVENTION = 'on_demand'
 export const DEFAULT_REVIEW_EVERY_STEPS = 10
 const MAX_PERSISTED_SESSIONS = 200
 
+/** Presets where advisor mode stays off even when the Host mounts the core (v1.1.0). */
+export const DEFAULT_EXCLUDED_PRESETS = ['chat']
+const MAX_EXCLUDED_PRESETS = 64
+const MAX_PRESET_ID_CHARS = 100
+
+/** Normalize one explicit enable switch. Only a real boolean counts. */
+export function normalizeEnabled(value) {
+  return typeof value === 'boolean' ? value : undefined
+}
+
+/**
+ * Normalize `excludedPresets` from runtime config.
+ * Absent config keeps the safe default (`['chat']`); an explicit empty array is
+ * preserved so a user can opt pure-chat presets in.
+ */
+export function normalizeExcludedPresets(raw) {
+  if (raw === undefined) return [...DEFAULT_EXCLUDED_PRESETS]
+  if (!Array.isArray(raw)) return [...DEFAULT_EXCLUDED_PRESETS]
+  const out = []
+  for (const item of raw) {
+    if (typeof item !== 'string') continue
+    const value = item.trim().toLowerCase()
+    if (value.length === 0 || value.length > MAX_PRESET_ID_CHARS || out.includes(value)) continue
+    out.push(value)
+    if (out.length >= MAX_EXCLUDED_PRESETS) break
+  }
+  return out
+}
+
+/** Whether a preset id is excluded from advisor mode (case-insensitive). */
+export function isPresetExcluded(presetId, excludedPresets) {
+  if (typeof presetId !== 'string' || presetId.length === 0) return false
+  const list = Array.isArray(excludedPresets) ? excludedPresets : DEFAULT_EXCLUDED_PRESETS
+  const wanted = presetId.trim().toLowerCase()
+  return list.some(item => typeof item === 'string' && item.trim().toLowerCase() === wanted)
+}
+
+/**
+ * Resolve whether advisor mode is enabled for one session/Agent (DECOUPLE-1).
+ *
+ * Precedence:
+ *   1. a subagent never enables its own advisor (FIX-4);
+ *   2. an excluded preset (`excludedPresets`, default `['chat']`) stays off;
+ *   3. an explicit per-session `enabled` boolean;
+ *   4. legacy sessions recorded with `agentPreset: 'advisor'` default on;
+ *   5. an explicit global `enabled` boolean;
+ *   6. the Host/preset config `defaultEnabled`.
+ *
+ * @param store - durable preference document.
+ * @param options - `{ sessionId, presetId, isSubagent, defaults }`.
+ * @returns `{ enabled, enabledScope, excluded, excludedPresets, defaultEnabled }`.
+ */
+export function resolveAdvisorEnabled(store, options = {}) {
+  const doc = store ?? {}
+  const defaults = options.defaults ?? {}
+  const excludedPresets = normalizeExcludedPresets(defaults.excludedPresets)
+  const defaultEnabled = typeof defaults.defaultEnabled === 'boolean' ? defaults.defaultEnabled : true
+  const base = { excludedPresets, defaultEnabled, excluded: false }
+  if (options.isSubagent === true) return { ...base, enabled: false, enabledScope: 'subagent' }
+  if (isPresetExcluded(options.presetId, excludedPresets)) {
+    return { ...base, enabled: false, enabledScope: 'excluded', excluded: true }
+  }
+  const sessionId = options.sessionId
+  const sessionEntry = typeof sessionId === 'string' && sessionId.length > 0 ? doc.sessions?.[sessionId] : undefined
+  if (sessionEntry !== undefined && typeof sessionEntry.enabled === 'boolean') {
+    return { ...base, enabled: sessionEntry.enabled, enabledScope: 'session' }
+  }
+  if (options.presetId === 'advisor') return { ...base, enabled: true, enabledScope: 'preset' }
+  if (typeof doc.enabled === 'boolean') return { ...base, enabled: doc.enabled, enabledScope: 'global' }
+  return { ...base, enabled: defaultEnabled, enabledScope: 'config' }
+}
+
 export function dshHome() {
   return process.env.DSH_HOME ?? join(homedir(), '.dsh')
 }
@@ -97,8 +169,9 @@ function normalizeScopeEntry(raw) {
   const reviewGuidelines = Object.prototype.hasOwnProperty.call(raw, 'reviewGuidelines')
     ? normalizeReviewGuidelines(raw.reviewGuidelines)
     : undefined
+  const enabled = normalizeEnabled(raw.enabled)
   if (selection === undefined && intervention === undefined && reviewEverySteps === undefined
-    && reviewGuidelines === undefined) {
+    && reviewGuidelines === undefined && enabled === undefined) {
     return undefined
   }
   return {
@@ -106,6 +179,7 @@ function normalizeScopeEntry(raw) {
     ...(intervention === undefined ? {} : { intervention }),
     ...(reviewEverySteps === undefined ? {} : { reviewEverySteps }),
     ...(reviewGuidelines === undefined ? {} : { reviewGuidelines }),
+    ...(enabled === undefined ? {} : { enabled }),
     ...(typeof raw.updatedAt === 'number' ? { updatedAt: raw.updatedAt } : {}),
   }
 }
@@ -116,6 +190,7 @@ function normalizeScopeEntry(raw) {
  */
 export function loadStore() {
   const empty = {
+    enabled: undefined,
     selection: undefined,
     intervention: undefined,
     reviewEverySteps: undefined,
@@ -125,6 +200,7 @@ export function loadStore() {
   try {
     const parsed = JSON.parse(readFileSync(preferenceFilePath(), 'utf8'))
     if (typeof parsed !== 'object' || parsed === null) return empty
+    const enabled = normalizeEnabled(parsed.enabled)
     const selection = parsed.selection === null ? null : normalizeSelection(parsed.selection)
     const intervention = normalizeIntervention(parsed.intervention)
     const reviewEverySteps = normalizeReviewEverySteps(parsed.reviewEverySteps)
@@ -138,7 +214,7 @@ export function loadStore() {
         if (normalized !== undefined) sessions[id] = normalized
       }
     }
-    return { selection, intervention, reviewEverySteps, reviewGuidelines, sessions }
+    return { enabled, selection, intervention, reviewEverySteps, reviewGuidelines, sessions }
   } catch {
     return empty
   }
@@ -169,6 +245,7 @@ export function saveStore(doc) {
     .sort(([, a], [, b]) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
     .slice(0, MAX_PERSISTED_SESSIONS)
   const payload = {
+    ...(typeof doc.enabled === 'boolean' ? { enabled: doc.enabled } : {}),
     ...(doc.selection === undefined ? {} : { selection: doc.selection }),
     ...(doc.intervention === undefined ? {} : { intervention: doc.intervention }),
     ...(doc.reviewEverySteps === undefined ? {} : { reviewEverySteps: doc.reviewEverySteps }),
@@ -191,7 +268,7 @@ export function saveStore(doc) {
  * Resolve the effective advisor settings for a given root session id.
  * Precedence: session override > global saved preference > preset config defaults.
  */
-export function resolveEffectiveConfig(store, sessionId, defaults = {}) {
+export function resolveEffectiveConfig(store, sessionId, defaults = {}, context = {}) {
   const sessionEntry = sessionId !== undefined ? store.sessions?.[sessionId] : undefined
 
   let selection
@@ -241,6 +318,16 @@ export function resolveEffectiveConfig(store, sessionId, defaults = {}) {
     reviewGuidelines = defaultGuidelines
   }
 
+  // v1.1.0 / DECOUPLE-1: the independent enable switch. Callers that only have
+  // a session id (legacy tests, Host UI without a preset) still resolve from
+  // the defaults + preferences; core.js and ui.js pass `{ presetId, isSubagent }`.
+  const enabledInfo = resolveAdvisorEnabled(store, {
+    sessionId,
+    presetId: context.presetId,
+    isSubagent: context.isSubagent === true,
+    defaults,
+  })
+
   return {
     selection,
     selectionScope,
@@ -251,10 +338,19 @@ export function resolveEffectiveConfig(store, sessionId, defaults = {}) {
     ...(reviewGuidelines === undefined ? {} : { reviewGuidelines }),
     ...(reviewGuidelinesDisabled ? { reviewGuidelinesDisabled: true } : {}),
     reviewGuidelinesScope,
+    enabled: enabledInfo.enabled,
+    enabledScope: enabledInfo.enabledScope,
+    excluded: enabledInfo.excluded,
+    excludedPresets: enabledInfo.excludedPresets,
+    defaultEnabled: enabledInfo.defaultEnabled,
+    ...(typeof store.enabled === 'boolean' ? { globalEnabled: store.enabled } : {}),
   }
 }
 
-/** Update global and/or session advisor settings and persist atomically. */
+/**
+ * Update global and/or session advisor settings and persist atomically.
+ * @param {any} input
+ */
 export function writeAdvisorPreference({
   scope = 'global',
   sessionId,
@@ -264,6 +360,8 @@ export function writeAdvisorPreference({
   intervention,
   reviewEverySteps,
   reviewGuidelines,
+  enabled,
+  hasEnabled = false,
 }) {
   const store = loadStore()
   const applyGuidelines = (target, value, sessionTarget = false) => {
@@ -285,6 +383,7 @@ export function writeAdvisorPreference({
   const applyPatch = (target) => {
     const next = { ...(target ?? {}) }
     if (hasSelection) next.selection = selection
+    if (hasEnabled) next.enabled = enabled === true
     if (intervention !== undefined) next.intervention = intervention
     if (reviewEverySteps !== undefined) next.reviewEverySteps = reviewEverySteps
     applyGuidelines(next, reviewGuidelines, true)
@@ -296,6 +395,7 @@ export function writeAdvisorPreference({
     const nextEntry = applyPatch(store.sessions[sessionId])
     if (alsoSetDefault) {
       if (hasSelection) store.selection = selection
+      if (hasEnabled) store.enabled = enabled === true
       if (intervention !== undefined) store.intervention = intervention
       if (reviewEverySteps !== undefined) store.reviewEverySteps = reviewEverySteps
       // Promoting a session setting must not fight the value being promoted:
@@ -313,13 +413,23 @@ export function writeAdvisorPreference({
     else store.sessions[sessionId] = nextEntry
   } else {
     if (hasSelection) store.selection = selection
+    if (hasEnabled) store.enabled = enabled === true
     if (intervention !== undefined) store.intervention = intervention
     if (reviewEverySteps !== undefined) store.reviewEverySteps = reviewEverySteps
     applyGuidelines(store, reviewGuidelines)
-    // When changing global default on a blank session, clear any stale override for it
-    // so the global choice takes immediate effect there too.
+    // When changing a global default on a blank session, clear the overlapping
+    // per-session override for it so the global choice takes immediate effect
+    // there too (v1.1.0: only the fields actually written; an `enabled` toggle
+    // for one blank session survives a later global model change).
     if (typeof sessionId === 'string' && sessionId.length > 0 && store.sessions[sessionId] !== undefined) {
-      delete store.sessions[sessionId]
+      const entry = { ...store.sessions[sessionId] }
+      if (hasSelection) delete entry.selection
+      if (hasEnabled) delete entry.enabled
+      if (intervention !== undefined) delete entry.intervention
+      if (reviewEverySteps !== undefined) delete entry.reviewEverySteps
+      if (reviewGuidelines !== undefined) delete entry.reviewGuidelines
+      if (normalizeScopeEntry(entry) === undefined) delete store.sessions[sessionId]
+      else store.sessions[sessionId] = entry
     }
   }
 
@@ -458,6 +568,32 @@ export function registerRuntimeInstance(instance) {
   }
 }
 
+/** Whether a Host-level (cross-preset) runtime instance is registered (DECOUPLE-4). */
+export function hasHostRuntimeInstance() {
+  for (const instance of runtimeInstances()) {
+    if (instance?.hostMounted === true) return true
+  }
+  return false
+}
+
+/**
+ * Ask every live runtime instance to re-sync its per-Agent tool sets after a
+ * preference change (v1.1.0). `rootId` limits the sync when given.
+ * @returns true when at least one instance accepted the request.
+ */
+export function syncRuntimeInstances(rootId) {
+  let synced = false
+  for (const instance of runtimeInstances()) {
+    try {
+      if (typeof instance.controls?.syncAllAgents === 'function') {
+        instance.controls.syncAllAgents(rootId)
+        synced = true
+      }
+    } catch {}
+  }
+  return synced
+}
+
 function runtimeInstances() {
   return [...globalThis[INSTANCES_KEY]]
 }
@@ -474,6 +610,11 @@ export function getRuntimeControls(rootId) {
         if (instance.hasSession?.(rootId) === true && instance.controls !== undefined) return instance.controls
       } catch {}
     }
+  }
+  // v1.1.0: a Host-level instance serves every preset and blank session, even
+  // before it has observed that session's Agent.
+  for (const instance of runtimeInstances()) {
+    if (instance.hostMounted === true && instance.controls !== undefined) return instance.controls
   }
   // The legacy single slot wins over a generic instance when no rootId was
   // given (existing callers/tests expect setRuntimeControls/undefined), and is
@@ -607,6 +748,11 @@ export function getRuntimeDefaults(rootId) {
         if (instance.hasSession?.(rootId) === true && instance.defaults !== undefined) return instance.defaults
       } catch {}
     }
+  }
+  // v1.1.0: the Host-level runtime publishes defaults (defaultEnabled,
+  // excludedPresets, timeout, ...) for every session/preset.
+  for (const instance of runtimeInstances()) {
+    if (instance.hostMounted === true && instance.defaults !== undefined) return instance.defaults
   }
   // The legacy slot can be stale once the instance that published it was
   // disposed (NEXT-21 review fix); without a live instance it is ignored when

@@ -93,6 +93,21 @@ window.__ModuleLoader__.load({
           thinking: '思考中',
           writing: '生成中',
           sameModelHint: '与当前主模型相同，建议换一个不同或更强的模型以获得交叉视角。',
+          offShort: '已关闭',
+          onShort: '已开启',
+          enableForSession: '为本会话启用顾问',
+          enableForNewChat: '为本次对话启用顾问',
+          defaultEnableNew: '新对话默认启用顾问',
+          defaultEnableHint: '保存为所有新对话的默认开关；单个对话仍可独立开关。',
+          disableMidSessionWarn: '关闭后，本会话会立即移除顾问工具与协议指令（模型选择会保留，下次开启即恢复）；对话中途改动提示词可能影响后续提示词缓存的复用。',
+          disableConfirm: '确认关闭',
+          disableCancel: '取消',
+          disabledHint: '顾问未开启。选择模型或打开开关即可在任意预设中使用顾问。',
+          cmdEnable: '开启顾问（使用已保存的模型）',
+          cmdEnableDetail: '为本会话启用顾问，不改变已选模型',
+          cmdDisable: '关闭顾问（保留已选模型）',
+          cmdDisableDetail: '停止顾问工具与自动审阅，下次可一键恢复',
+          cmdPickModel: '选择模型并开启顾问…',
           restrictedBadge: '受限',
           restrictedHint: '受限模式：该顾问供应商被标记为不可信，只发送脱敏后的对话，不附带仓库 Diff、仓库规则、未跟踪文件摘录与图片。',
           chatRestrictedHint: '受限模式：该顾问只看到脱敏后的对话，不会附带仓库 Diff 或图片。',
@@ -252,6 +267,21 @@ window.__ModuleLoader__.load({
           thinking: 'thinking',
           writing: 'writing',
           sameModelHint: 'Same model as the main agent — pick a different one for a real second opinion.',
+          offShort: 'Off',
+          onShort: 'On',
+          enableForSession: 'Enable advisor for this session',
+          enableForNewChat: 'Enable advisor for this chat',
+          defaultEnableNew: 'Enable advisor by default for new chats',
+          defaultEnableHint: 'Saved as the default switch for new chats; each conversation can still toggle independently.',
+          disableMidSessionWarn: 'Turning off removes the advisor tools and protocol from this session immediately (the chosen model is kept for the next enable). Changing prompts mid-conversation may affect prompt-cache reuse.',
+          disableConfirm: 'Turn off',
+          disableCancel: 'Cancel',
+          disabledHint: 'Advisor is off. Pick a model or turn it on to use the advisor in any preset.',
+          cmdEnable: 'Turn advisor on (use saved model)',
+          cmdEnableDetail: 'Enable the advisor for this session without changing the saved model',
+          cmdDisable: 'Turn advisor off (keep saved model)',
+          cmdDisableDetail: 'Stop advisor tools and automatic reviews; one click restores it',
+          cmdPickModel: 'Pick a model and enable advisor…',
           restrictedBadge: 'Restricted',
           restrictedHint: 'Restricted mode: this advisor provider is marked untrusted. Only the redacted conversation is sent — no repository diff, repository rules, untracked file excerpts or images.',
           chatRestrictedHint: 'Restricted mode: this advisor only sees the redacted conversation, without the repository diff or images.',
@@ -390,6 +420,10 @@ window.__ModuleLoader__.load({
       .dsh-adv-pill:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#2ea8fb);outline-offset:2px}
       .dsh-adv-pill[data-empty=true]{border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary,#2ea8fb) 45%,var(--dsw-alias-border-l2,rgba(127,127,127,.28)));color:var(--dsw-alias-state-business-primary,#2ea8fb)}
       .dsh-adv-pill[data-running=true]{border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary,#2ea8fb) 55%,transparent)}
+      .dsh-adv-pill[data-disabled=true]{color:var(--dsw-alias-label-secondary,#777);border-style:dashed}
+      .dsh-adv-enable-toggle[aria-pressed=false]{opacity:.75}
+      .dsh-adv-disable-confirm{margin:8px 0;padding:8px 10px;border-radius:8px;border:1px solid color-mix(in srgb,var(--dsw-alias-state-warning-primary,#d97706) 40%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-warning-primary,#d97706) 8%,transparent);font-size:12px}
+      .dsh-adv-disable-confirm-actions{display:flex;gap:8px;margin-top:8px}
       .dsh-adv-pill-name{overflow:hidden;text-overflow:ellipsis}
       .dsh-adv-pill-tag{font-size:10px;padding:1px 5px;border-radius:999px;background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#2ea8fb) 14%,transparent);color:var(--dsw-alias-state-business-primary,#2ea8fb);flex:none}
       .dsh-adv-pill-tag[data-warn=true]{background:color-mix(in srgb,var(--dsw-alias-state-warning-primary,#d97706) 15%,transparent);color:var(--dsw-alias-state-warning-primary,#d97706)}
@@ -819,6 +853,22 @@ window.__ModuleLoader__.load({
       // reports them in /state; `advisor` stays the default for older Hosts and
       // before the first load settles.
       let knownAdvisorPresets = new Set(['advisor'])
+      // v1.1.0 (DECOUPLE-5): Host-level cross-preset availability.
+      let knownHostMounted = false
+      let knownExcludedPresets = new Set(['chat'])
+      let knownDefaultEnabled = false
+
+      function rememberCapabilities(state) {
+        if (state === undefined || state === null) return
+        if (Array.isArray(state.advisorPresets) && state.advisorPresets.length > 0) {
+          knownAdvisorPresets = new Set(state.advisorPresets.map(String))
+        }
+        if (typeof state.hostMounted === 'boolean') knownHostMounted = state.hostMounted
+        if (Array.isArray(state.excludedPresets)) {
+          knownExcludedPresets = new Set(state.excludedPresets.map(item => String(item).toLowerCase()))
+        }
+        if (typeof state.defaultEnabled === 'boolean') knownDefaultEnabled = state.defaultEnabled
+      }
 
       function sessionStatus(sessionId) {
         const key = sessionId ?? '__global__'
@@ -826,19 +876,47 @@ window.__ModuleLoader__.load({
         const summary = sessionSummary(sessionId)
         const subagent = isSubagentSession(sessionId) || fetched?.isSubagent === true
         const reactivePreset = summary?.projectionValues?.agentPreset
-        const active = !subagent && (
-          typeof reactivePreset === 'string'
-            ? (fetched !== undefined && fetched.preset === reactivePreset && typeof fetched.active === 'boolean'
-                ? fetched.active
-                : knownAdvisorPresets.has(reactivePreset))
-            : (fetched?.active ?? false)
-        )
+        const presetMatches = fetched !== undefined
+          && (typeof reactivePreset !== 'string' || fetched.preset === undefined || fetched.preset === reactivePreset)
+        // v1.1.0: Host-level mode serves every preset unless excluded.
+        const hostMode = knownHostMounted === true || (fetched !== undefined && typeof fetched.hostMounted === 'boolean' ? fetched.hostMounted : false)
+        let available
+        let enabled
+        let active
+        if (hostMode) {
+          const presetExcluded = typeof reactivePreset === 'string' && knownExcludedPresets.has(reactivePreset.toLowerCase())
+          available = !subagent && !presetExcluded
+          if (presetMatches && typeof fetched.available === 'boolean' && typeof fetched.enabled === 'boolean') {
+            available = !subagent && fetched.available === true
+            enabled = available && fetched.enabled === true
+          } else if (typeof reactivePreset === 'string') {
+            // Before this session's fetch settles: only the legacy advisor
+            // preset is on by default; other presets start off.
+            enabled = available && reactivePreset === 'advisor'
+          } else {
+            enabled = available && (fetched?.enabled === true || (fetched?.enabled === undefined && knownDefaultEnabled === true))
+          }
+          active = available
+        } else {
+          active = !subagent && (
+            typeof reactivePreset === 'string'
+              ? (fetched !== undefined && fetched.preset === reactivePreset && typeof fetched.active === 'boolean'
+                  ? fetched.active
+                  : knownAdvisorPresets.has(reactivePreset))
+              : (fetched?.active ?? false)
+          )
+          available = active
+          enabled = active && (typeof fetched?.enabled === 'boolean' ? fetched.enabled : true)
+        }
         const isBlank = typeof summary?.blank === 'boolean'
           ? summary.blank
           : (fetched?.isBlank ?? true)
         return {
           ...(fetched ?? {}),
           active,
+          available,
+          enabled,
+          hostMounted: hostMode,
           isBlank,
           isSubagent: subagent,
           ready: fetched !== undefined,
@@ -1211,6 +1289,13 @@ window.__ModuleLoader__.load({
                   interval: next.interval ?? prev.interval,
                   requirements: next.requirements,
                   active: next.active ?? prev.active,
+                  available: next.available ?? prev.available,
+                  enabled: next.enabled ?? prev.enabled,
+                  enabledScope: next.enabledScope ?? prev.enabledScope,
+                  hostMounted: next.hostMounted ?? prev.hostMounted,
+                  defaultEnabled: next.defaultEnabled ?? prev.defaultEnabled,
+                  globalEnabled: next.globalEnabled ?? prev.globalEnabled,
+                  excludedPresets: next.excludedPresets ?? prev.excludedPresets,
                   restricted: next.restricted,
                   preset: next.preset ?? prev.preset,
                   advisorPresets: next.advisorPresets ?? prev.advisorPresets,
@@ -1228,9 +1313,10 @@ window.__ModuleLoader__.load({
               if (prev.chatMessages !== undefined) merged.chatMessages = prev.chatMessages
               if (prev.chatBusy !== undefined) merged.chatBusy = prev.chatBusy
             }
-            if (Array.isArray(merged.advisorPresets) && merged.advisorPresets.length > 0) {
-              knownAdvisorPresets = new Set(merged.advisorPresets.map(String))
+            if (Array.isArray(next.advisorPresets) && next.advisorPresets.length > 0) {
+              knownAdvisorPresets = new Set(next.advisorPresets.map(String))
             }
+            rememberCapabilities(next)
             bySession.set(key, merged)
             emit()
             return merged
@@ -1240,6 +1326,23 @@ window.__ModuleLoader__.load({
           })
         inflight.set(inflightKey, promise)
         return promise
+      }
+
+      /**
+       * v1.1.0: one-click enable/disable for the current conversation.
+       * Always writes `scope: 'session'` when a session id exists (even on a
+       * blank conversation, where the primary toggle is per-chat), so the
+       * global default for new chats is only changed through the explicit
+       * "default for new chats" checkbox. `syncAllAgents` runs server-side.
+       */
+      async function setEnabled(sessionId, enabled) {
+        const scope = typeof sessionId === 'string' && sessionId.length > 0 ? 'session' : 'global'
+        return update(sessionId, { enabled: enabled === true, scope })
+      }
+
+      /** v1.1.0: change the global default for new chats explicitly. */
+      async function setDefaultEnabled(sessionId, enabled) {
+        return update(sessionId, { enabled: enabled === true, scope: 'global' })
       }
 
       async function update(sessionId, payload) {
@@ -1260,7 +1363,15 @@ window.__ModuleLoader__.load({
             reviewGuidelinesScope: res.reviewGuidelinesScope,
             restricted: res.restricted,
             liveRestricted: false,
+            ...(typeof res.hostMounted === 'boolean' ? { hostMounted: res.hostMounted } : {}),
+            ...(typeof res.available === 'boolean' ? { available: res.available } : {}),
+            ...(typeof res.enabled === 'boolean' ? { enabled: res.enabled } : {}),
+            ...(res.enabledScope === undefined ? {} : { enabledScope: res.enabledScope }),
+            ...(typeof res.defaultEnabled === 'boolean' ? { defaultEnabled: res.defaultEnabled } : {}),
+            ...(Array.isArray(res.excludedPresets) ? { excludedPresets: res.excludedPresets } : {}),
+            ...(typeof res.globalEnabled === 'boolean' ? { globalEnabled: res.globalEnabled } : {}),
           })
+          rememberCapabilities(res)
         }
         emit()
         await load(sessionId, false, false).catch(() => {})
@@ -1534,6 +1645,8 @@ window.__ModuleLoader__.load({
         dispose,
         load,
         update,
+        setEnabled,
+        setDefaultEnabled,
         openDialog,
         closeDialog,
         getDialog: () => ({ open: dialogOpen, sessionId: dialogSessionId, tab: dialogTab, round: dialogChatRound, prefill: dialogChatPrefill }),
@@ -1585,18 +1698,21 @@ window.__ModuleLoader__.load({
 
       const state = store.sessionStatus(sessionId)
       const isRunning = state?.live?.status === 'running'
+      // v1.1.0: a session with the advisor switched off stays dormant — no SSE
+      // stream and no poll timer until it is enabled (or a review is running).
+      const watching = state?.enabled === true || isRunning
 
       useEffect(() => {
-        if (!state.active || !stream) return
+        if (!watching || !stream) return
         return store.retainEvents(sessionId)
-      }, [store, sessionId, state.active, stream])
+      }, [store, sessionId, watching, stream])
 
       useEffect(() => {
-        if (!state.active || !live) return
+        if (!watching || !live) return
         // Shared per session: one timer serves the pill, the dock, the dialog
         // host and every card instead of one timer each.
         return store.retainPoll(sessionId, isRunning)
-      }, [store, sessionId, state.active, isRunning, live])
+      }, [store, sessionId, watching, isRunning, live])
 
       return state
     }
@@ -1614,6 +1730,7 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState(undefined)
       const [alsoDefault, setAlsoDefault] = useState(false)
+      const [confirmDisable, setConfirmDisable] = useState(false)
       const [intervalDraft, setIntervalDraft] = useState('')
       const [guidelinesDraft, setGuidelinesDraft] = useState('')
       const [guidelinesEditing, setGuidelinesEditing] = useState(false)
@@ -1656,6 +1773,7 @@ window.__ModuleLoader__.load({
         setError(undefined)
         setQuery('')
         setAlsoDefault(false)
+        setConfirmDisable(false)
         setIntervalDraft('')
         // Seed the rules editor from what is saved, so opening the dialog never
         // shows a stale draft from the previous session.
@@ -1758,11 +1876,15 @@ window.__ModuleLoader__.load({
       const applyPatch = async (patch, options = {}) => {
         setBusy(true)
         setError(undefined)
+        // v1.1.0: an explicit patch.scope (per-session enable toggle on a
+        // blank conversation, or a global default write) wins over the form's
+        // default scope.
+        const effectiveScope = patch.scope ?? scope
         try {
           await store.update(sessionId, {
             ...patch,
-            scope,
-            ...(scope === 'session' && alsoDefault && options.alsoDefault !== false ? { alsoSetDefault: true } : {}),
+            scope: effectiveScope,
+            ...(effectiveScope === 'session' && alsoDefault && options.alsoDefault !== false ? { alsoSetDefault: true } : {}),
           })
           return true
         } catch (cause) {
@@ -1778,11 +1900,26 @@ window.__ModuleLoader__.load({
           ?? (current && current.provider === providerId && current.model === modelObj.model
             ? current.reasoningEffort
             : modelObj.defaultEffort)
-        await applyPatch({
+        const patch = {
           provider: providerId,
           model: modelObj.model,
           ...(chosenEffort ? { reasoningEffort: chosenEffort } : {}),
-        })
+        }
+        // v1.1.0: choosing a model in a disabled session turns the advisor on.
+        // On a blank session the model itself still saves globally, while the
+        // enable switch only applies to this blank conversation's session id.
+        if (state.enabled !== true) {
+          if (isBlank && state.hostMounted === true && typeof sessionId === 'string' && sessionId.length > 0) {
+            await applyPatch({ ...patch, scope: 'global' }, { alsoDefault: false })
+            await applyPatch({ enabled: true, scope: 'session' }, { alsoDefault: false })
+            return
+          }
+          // Mid-conversation in Host mode: model + enable both stick to this
+          // session; the checkbox above controls "also default".
+          await applyPatch({ ...patch, enabled: true, ...(state.hostMounted === true ? { scope: 'session' } : {}) })
+          return
+        }
+        await applyPatch(patch)
       }
 
       const pickNone = async () => {
@@ -2038,12 +2175,100 @@ window.__ModuleLoader__.load({
               role: 'tab',
               className: 'dsh-adv-tab dsh-adv-chat-tab',
               'aria-selected': dialogTab === 'chat',
-              disabled: isBlank || current === null || current === undefined,
+              disabled: isBlank || current === null || current === undefined || state.enabled !== true,
               onClick: () => { if (typeof store.setDialogTab === 'function') store.setDialogTab('chat') },
             }, copy.tabChat),
           ]),
           dialogTab === 'chat' ? chatPane : null,
           dialogTab !== 'chat' ? h('div', { className: 'dsh-adv-controls', key: 'controls' }, [
+            // v1.1.0 (DECOUPLE-5): explicit enable switch, independent of the
+            // saved model. Turning off mid-session asks for confirmation.
+            state.hostMounted === true || state.available === true
+              ? h('div', { className: 'dsh-adv-enable-strip', key: 'enable-strip' }, [
+                  h('div', { className: 'dsh-adv-scope', key: 'enable-row' }, [
+                    h('button', {
+                      key: 'enable',
+                      type: 'button',
+                      className: 'dsh-adv-btn dsh-adv-enable-toggle',
+                      'aria-pressed': state.enabled === true,
+                      'data-enabled': state.enabled === true,
+                      disabled: busy || state.live?.status === 'running' && state.enabled === true,
+                      onClick: () => {
+                        // v1.1.0: the primary toggle applies to THIS session
+                        // (blank or active); the global default is the separate
+                        // checkbox below.
+                        const targetScope = typeof sessionId === 'string' && sessionId.length > 0 ? 'session' : 'global'
+                        if (state.enabled === true) {
+                          if (isBlank) {
+                            void applyPatch({ enabled: false, scope: targetScope }, { alsoDefault: false })
+                          } else {
+                            setConfirmDisable(true)
+                          }
+                          return
+                        }
+                        setConfirmDisable(false)
+                        void applyPatch({ enabled: true, scope: targetScope }, { alsoDefault: false })
+                      },
+                    }, state.enabled === true ? copy.onShort : (isBlank ? copy.enableForNewChat : copy.enableForSession)),
+                    state.hostMounted === true
+                      ? h('label', { className: 'dsh-adv-checklabel', key: 'default-enable' }, [
+                          h('input', {
+                            key: 'cb',
+                            type: 'checkbox',
+                            className: 'dsh-adv-default-enable-toggle',
+                            checked: (state.globalEnabled ?? state.defaultEnabled) === true,
+                            disabled: busy,
+                            onChange: (e) => {
+                              const checked = e.target.checked === true
+                              // write through store.update directly: this is an
+                              // explicit global default and never merges with
+                              // the session "also default" checkbox below.
+                              void (async () => {
+                                setBusy(true)
+                                setError(undefined)
+                                try {
+                                  await store.update(sessionId, { enabled: checked, scope: 'global' })
+                                } catch (cause) {
+                                  setError(cause instanceof Error ? cause.message : String(cause))
+                                } finally {
+                                  setBusy(false)
+                                }
+                              })()
+                            },
+                          }),
+                          h('span', { key: 't' }, copy.defaultEnableNew),
+                        ])
+                      : null,
+                  ]),
+                  state.hostMounted === true
+                    ? h('div', { className: 'dsh-adv-hint', key: 'default-enable-hint' }, copy.defaultEnableHint)
+                    : null,
+                  confirmDisable
+                    ? h('div', { className: 'dsh-adv-disable-confirm', key: 'confirm-disable' }, [
+                        h('div', { key: 'warn' }, copy.disableMidSessionWarn),
+                        h('div', { className: 'dsh-adv-disable-confirm-actions', key: 'actions' }, [
+                          h('button', {
+                            key: 'confirm',
+                            type: 'button',
+                            className: 'dsh-adv-btn dsh-adv-disable-confirm-yes',
+                            disabled: busy,
+                            onClick: () => {
+                              setConfirmDisable(false)
+                              void applyPatch({ enabled: false, scope: typeof sessionId === 'string' && sessionId.length > 0 ? 'session' : 'global' }, { alsoDefault: false })
+                            },
+                          }, copy.disableConfirm),
+                          h('button', {
+                            key: 'cancel',
+                            type: 'button',
+                            className: 'dsh-adv-btn dsh-adv-disable-confirm-no',
+                            disabled: busy,
+                            onClick: () => setConfirmDisable(false),
+                          }, copy.disableCancel),
+                        ]),
+                      ])
+                    : null,
+                ])
+              : null,
             h('div', { className: 'dsh-adv-scope', key: 'scope' }, [
               h('span', { key: 'lbl' }, isBlank ? copy.scopeBefore : copy.scopeDuring),
               !isBlank ? h('label', { className: 'dsh-adv-checklabel', key: 'def' }, [
@@ -2456,7 +2681,7 @@ window.__ModuleLoader__.load({
                 }, copy.exportReport)
               : null,
             // FEAT-1: a review the user asks for, without changing the mode.
-            !isBlank && current !== null && current !== undefined
+            !isBlank && current !== null && current !== undefined && state.enabled === true
               ? h('button', {
                   key: 'review',
                   type: 'button',
@@ -2509,9 +2734,13 @@ window.__ModuleLoader__.load({
         return () => window.clearInterval(id)
       }, [running])
 
-      if (!state.active) return null
+      // v1.1.0 (DECOUPLE-5): hero shows a lightweight toggle on every
+      // available preset; the header pill only appears for an enabled session
+      // (or while one is running), so ordinary conversations stay clean.
+      const available = state.available === true || state.active === true
+      if (!available) return null
       if (placement === 'hero' && !state.isBlank) return null
-      if (placement === 'header' && state.isBlank) return null
+      if (placement === 'header' && (state.isBlank || (state.enabled !== true && !running))) return null
 
       const modelName = resolveDisplayName(state)
       const effort = state.selection && state.selection.reasoningEffort
@@ -2529,6 +2758,8 @@ window.__ModuleLoader__.load({
       if (running) {
         const prefix = waitingLabel(live.kind)
         textLabel = elapsedSec >= 2 ? `${prefix} · ${elapsedSec}s` : prefix
+      } else if (state.enabled !== true) {
+        textLabel = `${copy.seat} · ${copy.offShort}`
       } else if (modelName === undefined) {
         textLabel = copy.pick
       } else {
@@ -2539,28 +2770,31 @@ window.__ModuleLoader__.load({
       // tooltip instead of widening it.
       const modeLabel = isProactive ? copy.proactive : isHybrid ? copy.hybrid : copy.onDemand
       const spendText = formatSpend(state.usage)
-      const pillTitle = [
-        copy.title,
-        modelName === undefined ? copy.pick : `${copy.seat}: ${modelName}${effort ? ` (${effort})` : ''}`,
-        `${copy.interventionLabel}: ${modeLabel}`,
-        ...(restrictedNow ? [copy.restrictedHint] : []),
-        ...(spendText === undefined ? [] : [spendText]),
-      ].join(' · ')
+      const pillTitle = state.enabled !== true
+        ? [copy.title, copy.disabledHint].join(' · ')
+        : [
+            copy.title,
+            modelName === undefined ? copy.pick : `${copy.seat}: ${modelName}${effort ? ` (${effort})` : ''}`,
+            `${copy.interventionLabel}: ${modeLabel}`,
+            ...(restrictedNow ? [copy.restrictedHint] : []),
+            ...(spendText === undefined ? [] : [spendText]),
+          ].join(' · ')
 
       return h('button', {
         ref: btnRef,
         type: 'button',
         className: 'dsh-adv-pill',
-        'data-empty': modelName === undefined && !running,
+        'data-empty': state.enabled === true && modelName === undefined && !running,
+        'data-disabled': state.enabled !== true && !running,
         'data-running': running,
         title: pillTitle,
         onClick: () => store.openDialog(sessionId, btnRef.current),
       },
       running ? h('span', { className: 'dsh-adv-dot', 'aria-hidden': true }) : h(AdvisorGlyph),
       h('span', { className: 'dsh-adv-pill-name' }, textLabel),
-      restrictedNow && !running ? h('span', { className: 'dsh-adv-pill-tag', 'data-warn': 'true', title: copy.restrictedHint }, copy.restrictedBadge) : null,
-      isProactive && !running ? h('span', { className: 'dsh-adv-pill-tag' }, copy.proactiveTag) : null,
-      isHybrid && !running ? h('span', { className: 'dsh-adv-pill-tag' }, copy.hybrid) : null)
+      restrictedNow && !running && state.enabled === true ? h('span', { className: 'dsh-adv-pill-tag', 'data-warn': 'true', title: copy.restrictedHint }, copy.restrictedBadge) : null,
+      isProactive && !running && state.enabled === true ? h('span', { className: 'dsh-adv-pill-tag' }, copy.proactiveTag) : null,
+      isHybrid && !running && state.enabled === true ? h('span', { className: 'dsh-adv-pill-tag' }, copy.hybrid) : null)
     }
 
     /**
@@ -2573,7 +2807,7 @@ window.__ModuleLoader__.load({
     function AdvisorReviewButton({ store, ctx, sessionId }) {
       const state = useAdvisorSession(store, ctx, sessionId)
       const [busy, setBusy] = useState(false)
-      if (!state.active || state.isBlank === true) return null
+      if ((state.available !== true && state.active !== true) || state.enabled !== true || state.isBlank === true) return null
       if (state.selection === undefined || state.selection === null) return null
       if (state.live?.status === 'running') return null
 
@@ -2594,15 +2828,19 @@ window.__ModuleLoader__.load({
 
     function AdvisorModelMenuOption({ store, ctx, sessionId, locked, dismiss }) {
       const state = useAdvisorSession(store, ctx, sessionId)
-      if (!state.active) return null
+      // v1.1.0: always present in the composer model menu on every available
+      // preset; its value shows whether the advisor is off or which model runs.
+      if (state.available !== true && state.active !== true) return null
 
       const modelName = resolveDisplayName(state)
       const effort = state.selection && state.selection.reasoningEffort
-      const valueText = modelName === undefined
-        ? copy.pick
-        : effort
-          ? `${modelName} · ${effort}`
-          : modelName
+      const valueText = state.enabled !== true
+        ? copy.offShort
+        : modelName === undefined
+          ? copy.pick
+          : effort
+            ? `${modelName} · ${effort}`
+            : modelName
 
       return h('button', {
         type: 'button',
@@ -2647,7 +2885,9 @@ window.__ModuleLoader__.load({
         return () => window.clearTimeout(id)
       }, [running, liveStatus, liveUpdatedAt])
 
-      if (!state.active || live === undefined) return null
+      const dockAvailable = state.available === true || state.active === true
+      if (!dockAvailable || live === undefined) return null
+      if (state.enabled !== true && !running && live.status !== 'cancelled' && live.status !== 'advice') return null
 
       if (running) {
         const secs = typeof live.startedAt === 'number' ? Math.max(0, Math.floor((now - live.startedAt) / 1000)) : 0
@@ -3053,7 +3293,8 @@ window.__ModuleLoader__.load({
             icon: AdvisorGlyph,
             available: (session) => {
               const sid = session?.sessionId
-              return store.sessionStatus(sid).active === true
+              const status = store.sessionStatus(sid)
+              return status.available === true || status.active === true
             },
             ui: {
               kind: 'popupSelect',
@@ -3068,14 +3309,19 @@ window.__ModuleLoader__.load({
                 const st = await store.load(sid, false)
                 const cur = st.selection
                 const runningReview = st.live?.status === 'running'
+                const enabledNow = typeof st.enabled === 'boolean' ? st.enabled === true : store.sessionStatus(sid).enabled === true
                 const rows = [
                   {
                     id: '__open_dialog__',
                     label: copy.cmdAdvanced,
                     detail: copy.cmdAdvancedDetail,
                   },
+                  // v1.1.0: one-click enable/disable in any available preset.
+                  ...(enabledNow
+                    ? [{ id: '__disable__', label: copy.cmdDisable, detail: copy.cmdDisableDetail }]
+                    : [{ id: '__enable__', label: copy.cmdEnable, detail: copy.cmdEnableDetail }]),
                   // FEAT-1: the dock's two actions are reachable from the command.
-                  ...(st.isBlank === true || cur === null || cur === undefined || runningReview
+                  ...(!enabledNow || st.isBlank === true || cur === null || cur === undefined || runningReview
                     ? []
                     : [{ id: '__review_now__', label: copy.reviewNow, detail: copy.reviewNowHint }]),
                   ...(runningReview ? [{ id: '__cancel_review__', label: copy.cancelAction, detail: copy.cancelRunningHint }] : []),
@@ -3083,7 +3329,7 @@ window.__ModuleLoader__.load({
                     id: '__none__',
                     label: copy.noneRow,
                     detail: copy.noneDesc,
-                    ...(cur === null ? { active: true } : {}),
+                    ...(enabledNow && cur === null ? { active: true } : {}),
                   },
                 ]
                 const modelRows = []
@@ -3119,6 +3365,18 @@ window.__ModuleLoader__.load({
                 }
                 const st = store.sessionStatus(sid)
                 const scopeKind = st.isBlank ? 'global' : 'session'
+                // v1.1.0: enabling/disabling through /advisor targets this
+                // conversation (a blank session has its own id too), never the
+                // global default for new chats.
+                const toggleScope = typeof sid === 'string' && sid.length > 0 ? 'session' : 'global'
+                if (option.id === '__enable__') {
+                  await store.update(sid, { enabled: true, scope: toggleScope })
+                  return
+                }
+                if (option.id === '__disable__') {
+                  await store.update(sid, { enabled: false, scope: toggleScope })
+                  return
+                }
                 if (option.id === '__none__') {
                   await store.update(sid, { clear: true, scope: scopeKind })
                   return
@@ -3133,10 +3391,25 @@ window.__ModuleLoader__.load({
                   const hit = (p.models ?? []).find(m => m.model === model)
                   if (hit?.defaultEffort) defaultEffort = hit.defaultEffort
                 }
+                // v1.1.0: picking a model enables THIS conversation. On a
+                // blank conversation the model still saves as the global
+                // preference (scopeKind) while the enable switch applies to
+                // this conversation's own session id.
+                if (st.enabled !== true && st.hostMounted === true && typeof sid === 'string' && sid.length > 0) {
+                  await store.update(sid, {
+                    provider,
+                    model,
+                    ...(defaultEffort ? { reasoningEffort: defaultEffort } : {}),
+                    scope: scopeKind,
+                  })
+                  await store.update(sid, { enabled: true, scope: 'session' })
+                  return
+                }
                 await store.update(sid, {
                   provider,
                   model,
                   ...(defaultEffort ? { reasoningEffort: defaultEffort } : {}),
+                  ...(st.enabled === true ? {} : { enabled: true }),
                   scope: scopeKind,
                 })
               },

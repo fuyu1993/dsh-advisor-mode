@@ -24,17 +24,19 @@ import {
   getTaskReviews,
   getTaskUsage,
   hasActiveRuntimeSession,
+  hasHostRuntimeInstance,
   loadStoreCached,
   normalizeIntervention,
   normalizeReviewEverySteps,
   normalizeReviewGuidelines,
   resolveEffectiveConfig,
+  syncRuntimeInstances,
   subscribeSessionEvents,
   subscribeLiveStatus,
   usageLine,
   writeAdvisorPreference,
 } from './state.js'
-import { readModelCatalogue, rootSessionIdOf } from './shared.js'
+import { presetIdOfSession, readModelCatalogue, rootSessionIdOf } from './shared.js'
 import { loadSessionHistory, savePersistedRequirements } from './history.js'
 import { buildReportData, buildReviewReport, safeReportFilename } from './report.js'
 import { normalizeUserRequirements, requirementsSnapshot } from './requirements.js'
@@ -152,7 +154,6 @@ function inspectSession(session) {
   if (session === undefined) return { preset: undefined, isBlank: true }
   // The durable `model/selection` event is the only place the session's current
   // model is recorded; the UI uses it to warn when the advisor is the same model.
-  let presetEvent
   let mainModel
   let mainProvider
   let sawMessage = false
@@ -170,21 +171,16 @@ function inspectSession(session) {
             if (typeof value.provider === 'string' && value.provider.length > 0) mainProvider = value.provider
           }
         }
-      } else if (event.type === 'agent-preset/selected') {
-        if (presetEvent === undefined) {
-          const value = event.data?.agentPreset
-          if (typeof value === 'string' && value.length > 0) presetEvent = value
-        }
-      } else if (event.type === 'user/message' || event.type === 'turn/start' || event.type === 'assistant/message') {
-        sawMessage = true
+      } else if (event.type === 'agent-preset/selected' || event.type === 'user/message' || event.type === 'turn/start' || event.type === 'assistant/message') {
+        if (event.type !== 'agent-preset/selected') sawMessage = true
       }
-      if (sawMessage && mainModel !== undefined && presetEvent !== undefined) break
+      if (sawMessage && mainModel !== undefined) break
     }
   } catch {
     // Fall back to immutable header.
   }
   return {
-    preset: presetEvent ?? session.header?.agentPreset,
+    preset: presetIdOfSession(session),
     isBlank: !sawMessage,
     mainModel,
     mainProvider,
@@ -194,6 +190,31 @@ function inspectSession(session) {
 /** Load the durable preferences through the race-safe reader cache. */
 function readPreferences() {
   return loadStoreCached()
+}
+
+/**
+ * Compute the capability flags for one session (v1.1.0 / DECOUPLE-4).
+ *
+ * One helper serves GET /state and every POST /select response so both agree:
+ *   - Host-level runtime (`hostMounted`): every non-subagent, non-excluded
+ *     preset is `available`; `enabled` is the resolved switch.
+ *   - Legacy preset-only mode: only presets carrying a mounted runtime are
+ *     `available`, and `enabled` is `available && effective.enabled`.
+ * `active` is kept as a compatibility alias for "advisor UI applies here".
+ */
+/**
+ * @param {any} ctx
+ * @param {any} options
+ */
+function availabilityOf(ctx, options) {
+  const { rootId, preset, isSubagent, hostMounted, effective, advisorPresets } = options
+  if (hostMounted) {
+    const available = !isSubagent && effective.excluded !== true
+    return { available, enabled: available && effective.enabled === true, active: available }
+  }
+  const computedPresets = advisorPresets ?? advisorPresetsOf(ctx)
+  const presetActive = !isSubagent && (computedPresets.includes(preset) || hasActiveRuntimeSession(rootId))
+  return { available: presetActive, enabled: presetActive && effective.enabled === true, active: presetActive }
 }
 
 export function apply(ctx) {
@@ -235,17 +256,17 @@ export function apply(ctx) {
       const rootId = rootSessionIdOf(ctx, session) ?? sessionId
       const { preset, isBlank, mainModel, mainProvider } = inspectSession(session)
       const advisorPresets = advisorPresetsOf(ctx)
-      // NEXT-21: an advisor-enabled preset is one whose composition mounts the
-      // advisor runtime (the built-in `advisor` preset, or any other preset with
-      // a `@fuyu1993/dsh-advisor-mode/core` row), or a session the runtime has
-      // already observed.
-      const active = !isSubagent && (advisorPresets.includes(preset) || hasActiveRuntimeSession(rootId))
-
       const store = readPreferences()
       // The selector must report what the runtime will actually do, so the
       // preset's published defaults are used instead of hardcoded guesses.
       const defaults = getRuntimeDefaults(rootId)
-      const effective = resolveEffectiveConfig(store, isBlank ? undefined : rootId, defaults)
+      // v1.1.0 (DECOUPLE-4): the Host-level runtime serves every preset; a
+      // preset is "available" unless it is in `excludedPresets` (default chat).
+      const hostMounted = hasHostRuntimeInstance()
+      const effective = resolveEffectiveConfig(store, rootId, defaults, { presetId: preset, isSubagent })
+      const { available, enabled, active } = availabilityOf(ctx, {
+        session, rootId, preset, isSubagent, hostMounted, effective, advisorPresets,
+      })
       // NEXT-20: whether the selected advisor route (and the configured backup)
       // is restricted by the provider trust policy.
       const untrustedProviders = normalizeUntrustedProviders(defaults?.untrustedProviders)
@@ -269,6 +290,13 @@ export function apply(ctx) {
 
       return json(res, 200, {
         active,
+        available,
+        enabled,
+        hostMounted,
+        defaultEnabled: effective.defaultEnabled,
+        enabledScope: effective.enabledScope,
+        excludedPresets: effective.excludedPresets,
+        ...(effective.globalEnabled === undefined ? {} : { globalEnabled: effective.globalEnabled }),
         isBlank,
         advisorPresets,
         ...(typeof preset === 'string' && preset.length > 0 ? { preset } : {}),
@@ -755,10 +783,17 @@ export function apply(ctx) {
           return json(res, 500, { error: `could not clear the session override: ${error instanceof Error ? error.message : String(error)}` })
         }
         const resetDefaults = getRuntimeDefaults(rootId)
-        const effective = resolveEffectiveConfig(store, isBlank ? undefined : rootId, resetDefaults)
+        const resetPresetId = inspectSession(session).preset
+        const resetIsSubagent = session?.header?.parentSession !== undefined
+        const effective = resolveEffectiveConfig(store, rootId, resetDefaults, { presetId: resetPresetId, isSubagent: resetIsSubagent })
+        syncRuntimeInstances(rootId)
         const resetUntrusted = normalizeUntrustedProviders(resetDefaults?.untrustedProviders)
         const resetRestricted = effective.selection !== null && effective.selection !== undefined
           && isUntrustedRoute(effective.selection, resetUntrusted)
+        const resetHostMounted = hasHostRuntimeInstance()
+        const resetFlags = availabilityOf(ctx, {
+          session, rootId, preset: resetPresetId, isSubagent: resetIsSubagent, hostMounted: resetHostMounted, effective,
+        })
         return json(res, 200, {
           ...(resetRestricted ? { restricted: true } : {}),
           ...(effective.selection === undefined ? {} : { selection: effective.selection }),
@@ -770,6 +805,14 @@ export function apply(ctx) {
           ...(effective.reviewGuidelines === undefined ? {} : { reviewGuidelines: effective.reviewGuidelines }),
           ...(effective.reviewGuidelinesDisabled ? { reviewGuidelinesDisabled: true } : {}),
           reviewGuidelinesScope: effective.reviewGuidelinesScope,
+          hostMounted: resetHostMounted,
+          active: resetFlags.active,
+          available: resetFlags.available,
+          enabled: resetFlags.enabled,
+          defaultEnabled: effective.defaultEnabled,
+          enabledScope: effective.enabledScope,
+          excludedPresets: effective.excludedPresets,
+          ...(effective.globalEnabled === undefined ? {} : { globalEnabled: effective.globalEnabled }),
         })
       }
 
@@ -801,6 +844,18 @@ export function apply(ctx) {
           : undefined
       if (body.reviewGuidelines !== undefined && body.reviewGuidelines !== null && reviewGuidelines === undefined) {
         return json(res, 400, { error: 'invalid reviewGuidelines' })
+      }
+
+      // v1.1.0 (DECOUPLE-4): explicit enable switch; independent of the saved
+      // model so turning off keeps the selection for the next enable.
+      let hasEnabled = false
+      let enabled
+      if (body.enabled !== undefined) {
+        if (typeof body.enabled !== 'boolean') {
+          return json(res, 400, { error: 'enabled must be a boolean' })
+        }
+        hasEnabled = true
+        enabled = body.enabled
       }
 
       const clear = body.clear === true || body.provider === null
@@ -838,8 +893,8 @@ export function apply(ctx) {
           }
         }
         hasSelection = true
-      } else if (intervention === undefined && reviewEverySteps === undefined && reviewGuidelines === undefined) {
-        return json(res, 400, { error: 'nothing to update: provide provider/model, clear, intervention, reviewEverySteps, or reviewGuidelines' })
+      } else if (intervention === undefined && reviewEverySteps === undefined && reviewGuidelines === undefined && !hasEnabled) {
+        return json(res, 400, { error: 'nothing to update: provide provider/model, clear, enabled, intervention, reviewEverySteps, or reviewGuidelines' })
       }
 
       let store
@@ -853,13 +908,26 @@ export function apply(ctx) {
           intervention,
           reviewEverySteps,
           reviewGuidelines,
+          enabled,
+          hasEnabled,
         })
       } catch (error) {
         return json(res, 500, { error: `could not save the advisor choice: ${error instanceof Error ? error.message : String(error)}` })
       }
 
       const defaults = getRuntimeDefaults(rootId)
-      const effective = resolveEffectiveConfig(store, isBlank ? undefined : rootId, defaults)
+      const finalPresetId = inspectSession(session).preset
+      const finalIsSubagent = session?.header?.parentSession !== undefined
+      const effective = resolveEffectiveConfig(store, rootId, defaults, { presetId: finalPresetId, isSubagent: finalIsSubagent })
+      // v1.1.0: apply the new enable/mode state to every Agent's tool set and
+      // interrupt work for sessions that just turned off.
+      const finalHostMounted = hasHostRuntimeInstance()
+      if (finalHostMounted) {
+        syncRuntimeInstances(requestedScope === 'session' ? rootId : undefined)
+      }
+      const finalFlags = availabilityOf(ctx, {
+        session, rootId, preset: finalPresetId, isSubagent: finalIsSubagent, hostMounted: finalHostMounted, effective,
+      })
       const untrustedProviders = normalizeUntrustedProviders(defaults?.untrustedProviders)
       const restricted = effective.selection !== null && effective.selection !== undefined
         && isUntrustedRoute(effective.selection, untrustedProviders)
@@ -881,6 +949,14 @@ export function apply(ctx) {
         ...(effective.reviewGuidelines === undefined ? {} : { reviewGuidelines: effective.reviewGuidelines }),
         ...(effective.reviewGuidelinesDisabled ? { reviewGuidelinesDisabled: true } : {}),
         reviewGuidelinesScope: effective.reviewGuidelinesScope,
+        hostMounted: finalHostMounted,
+        active: finalFlags.active,
+        available: finalFlags.available,
+        enabled: finalFlags.enabled,
+        defaultEnabled: effective.defaultEnabled,
+        enabledScope: effective.enabledScope,
+        excludedPresets: effective.excludedPresets,
+        ...(effective.globalEnabled === undefined ? {} : { globalEnabled: effective.globalEnabled }),
       })
     },
   }), 'advisor-mode: select route')

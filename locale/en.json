@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Advisor mode",
-    "description": "Includes Standard's complete toolset plus a user-chosen advisor model (configurable before and during conversations with independent reasoning effort), supporting on-demand consultation, proactive periodic review, and a hybrid of both.",
+    "title": "Advisor",
+    "description": "A cross-preset advisor plugin for any DSH preset (Standard, PTC, Minimal, custom, …): enable or disable it per session with one click from the model menu, hero pill or /advisor — while off it adds no tools or prompt text. Choose an advisor model and reasoning effort before or during conversations, supporting on-demand consultation, periodic review and a hybrid of both.",
     "detail": "docs/DETAIL.md"
   }
 }

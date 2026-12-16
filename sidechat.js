@@ -171,6 +171,9 @@ export function createSideChat(deps) {
     const agent = agentForRoot(rootId)
     if (agent === undefined) return { ok: false, status: 409, error: 'no live session is available to ask' }
     const effective = effectiveFor(agent)
+    // v1.1.0 (DECOUPLE-2): a disabled session cannot ask the advisor through
+    // the side conversation either, even if a model is still remembered.
+    if (effective.enabled !== true) return { ok: false, status: 409, error: 'advisor mode is disabled for this session' }
     const selection = effective.activeSelection
     if (selection === undefined) return { ok: false, status: 400, error: 'no advisor model is selected for this session' }
     const state = stateOf(effective.rootId ?? rootId)
