@@ -439,7 +439,7 @@ assert.equal(dockRendered.type, 'div')
 const dockText = collectText(dockRendered).join('|')
 assert.match(dockText, /顾问暂不可用/)
 assert.match(dockText, /gateway down/)
-const dismissButton = findNode(dockRendered, node => node.props?.className === 'dsh-adv-dock-close')
+const dismissButton = findNode(dockRendered, node => typeof node.props?.className === 'string' && node.props.className.includes('dsh-adv-dock-close'))
 assert.ok(dismissButton, 'the unavailable banner must be dismissible')
 dismissButton.props.onClick()
 assert.equal(dockEl.type(dockEl.props), null, 'dismissing hides the stale banner')
@@ -538,7 +538,7 @@ renderDock('banner-adv')
 await new Promise(resolve => setTimeout(resolve, 0))
 const bannerDock = renderDock('banner-adv')
 assert.match(collectText(bannerDock).join('|'), /顾问暂不可用/)
-const bannerDismiss = findNode(bannerDock, node => node.props?.className === 'dsh-adv-dock-close')
+const bannerDismiss = findNode(bannerDock, node => typeof node.props?.className === 'string' && node.props.className.includes('dsh-adv-dock-close'))
 assert.ok(bannerDismiss, 'the live banner is dismissible')
 bannerDismiss.props.onClick()
 assert.equal(renderDock('banner-adv'), null, 'dismissing hides this conversation\'s banner')
@@ -583,7 +583,7 @@ assert.match(clientSource, /scrollIntoView\(\{ block: 'nearest' \}\)/)
 {
   await primeDockState('thinking-adv')
   const runningDock = renderDock('thinking-adv')
-  const cancelButton = findNode(runningDock, node => node.props?.className === 'dsh-adv-dock-cancel')
+  const cancelButton = findNode(runningDock, node => typeof node.props?.className === 'string' && node.props.className.includes('dsh-adv-dock-cancel'))
   assert.ok(cancelButton, 'the running dock renders a cancel button')
   assert.equal(cancelButton.children?.[0] ?? cancelButton.props?.children, '取消咨询')
   cancelButton.props.onClick()
@@ -602,7 +602,7 @@ assert.match(clientSource, /scrollIntoView\(\{ block: 'nearest' \}\)/)
   const cancelledDock = renderDock('cancel-adv')
   const cancelledText = collectText(cancelledDock).join('|')
   assert.match(cancelledText, /已取消本次顾问咨询/)
-  const closeCancelled = findNode(cancelledDock, node => node.props?.className === 'dsh-adv-dock-close')
+  const closeCancelled = findNode(cancelledDock, node => typeof node.props?.className === 'string' && node.props.className.includes('dsh-adv-dock-close'))
   assert.ok(closeCancelled, 'the cancelled banner is dismissible')
   closeCancelled.props.onClick()
   assert.equal(renderDock('cancel-adv'), null, 'dismissing hides the cancelled banner')
@@ -780,7 +780,7 @@ assert.doesNotMatch(englishText, /本任务顾问用量/)
   assert.ok(advancedSummary)
   assert.equal(collectText(advancedSummary).join(''), '高级与历史')
   assert.ok(findNode(advanced, n => n.props?.className === 'dsh-adv-advanced-body'))
-  assert.ok(findNode(advanced, n => n.props?.className === 'dsh-adv-notify-toggle'), 'notifications live in the advanced section')
+  assert.ok(findNode(advanced, n => typeof n.props?.className === 'string' && n.props.className.includes('dsh-adv-notify-toggle')), 'notifications live in the advanced section')
   assert.ok(findNode(advanced, n => n.props?.['data-chip'] === 'minimal'), 'rule templates live in the advanced section')
   assert.equal(findNode(panel, n => n.props?.className === 'dsh-adv-list'), undefined, 'the overview does not embed the model list')
   assert.ok(findNode(panel, n => n.props?.className === 'dsh-adv-model-row'), 'the summary row opens the model view')
@@ -809,7 +809,7 @@ assert.doesNotMatch(englishText, /本任务顾问用量/)
 
   // UI-05: export is reachable by text from the advanced menu; the old footer
   // actions (review now / refresh / export) are gone from the footer.
-  const moreTrigger = findNode(panel, n => n.props?.className === 'dsh-adv-more-trigger')
+  const moreTrigger = findNode(panel, n => typeof n.props?.className === 'string' && n.props.className.includes('dsh-adv-more-trigger'))
   assert.ok(moreTrigger, 'export lives behind a text menu trigger')
   assert.ok(findNode(panel, n => n.props?.className === 'dsh-adv-btn dsh-adv-export-action'), 'export report stays reachable')
 
@@ -950,6 +950,122 @@ assert.doesNotMatch(englishText, /本任务顾问用量/)
 }
 
 // ---------------------------------------------------------------------------
+// v1.3.1 (UI-08, UI-09, UI-10, UI-14, UI-16): visual scale & settings area.
+// ---------------------------------------------------------------------------
+{
+  await primeDockState('active-adv')
+  store.openDialog('active-adv', null)
+  await new Promise(resolve => setTimeout(resolve, 0))
+  const host131 = heroReg.component({ ...heroReg.opts.inject('blank-adv') }).children[1]
+  const panel131 = host131.type(host131.props)
+  const text131 = collectText(panel131).join('|')
+
+  // UI-14: slim header — one short sentence + 数据范围 disclosure with the full notice.
+  const head131 = findNode(panel131, n => n.props?.className === 'dsh-adv-head')
+  assert.ok(head131, 'dialog header exists')
+  const scopeHelp = findNode(head131, n => n.props?.className === 'dsh-adv-scope-help')
+  assert.ok(scopeHelp, '数据范围 disclosure lives in the header')
+  assert.equal(scopeHelp.type, 'details')
+  const scopeSummary = findNode(scopeHelp, n => n.type === 'summary')
+  assert.ok(scopeSummary)
+  const scopeSummaryText = collectText(scopeSummary).join('|')
+  assert.match(scopeSummaryText, /顾问会审阅完整对话（含工具结果与图片），只给建议，不能改写文件或执行命令。/)
+  assert.match(scopeSummaryText, /数据范围/)
+  const fullDetail = findNode(scopeHelp, n => n.props?.className === 'dsh-adv-head-detail')
+  assert.ok(fullDetail, 'the full data-scope notice is available inside the disclosure')
+  assert.match(collectText(fullDetail).join('|'), /若选择自定义 Provider 或第三方模型，内容将发送给对应服务商/)
+  assert.match(collectText(fullDetail).join('|'), /不能读写文件或执行命令/)
+  // The old always-visible header paragraph is gone.
+  assert.equal(findNodes(head131, n => n.type === 'p' && n.props?.className !== 'dsh-adv-head-detail').length, 0)
+
+  // UI-10: three radio cards carry title + explanation; no old segmented row.
+  const cards = findNodes(panel131, n => n.props?.role === 'radio')
+  assert.equal(cards.length, 3, 'three intervention cards')
+  const cardTitles = cards.map(card => collectText(findNode(card, n => n.props?.className === 'dsh-adv-mode-card-title')).join(''))
+  assert.deepEqual(cardTitles, ['按需咨询', '定期审阅', '混合'])
+  assert.deepEqual(cards.map(card => card.props['aria-checked']), [false, false, true], 'the current hybrid mode is checked')
+  for (const card of cards) {
+    assert.equal(typeof card.props.onClick, 'function')
+    assert.ok(findNode(card, n => n.props?.className === 'dsh-adv-mode-card-desc'), 'each card embeds its description')
+    assert.ok(findNode(card, n => n.props?.className === 'dsh-adv-mode-mark'), 'each card carries a selected marker')
+  }
+  assert.match(collectText(cards[2]).join('|'), /保留 consult_advisor 随时主动求助/)
+  assert.equal((text131.match(/保留 consult_advisor 随时主动求助/g) ?? []).length, 1, 'the explanation lives only inside its card')
+  assert.equal(clientSource.includes('.dsh-adv-seg-btn'), false, 'the old segmented mode controls are gone')
+
+  // UI-10: the interval is one stepper (no preset row, no Apply, no inline width/font).
+  const intervals131 = findNode(panel131, n => n.props?.className === 'dsh-adv-intervals')
+  assert.ok(intervals131, 'the interval stepper is on the first screen')
+  const intervalButtons = findNodes(intervals131, n => n.type === 'button')
+  assert.equal(intervalButtons.length, 2, 'only the − / + stepper buttons remain')
+  assert.deepEqual(intervalButtons.map(b => b.props['aria-label']), ['减少步数', '增加步数'])
+  assert.equal(intervalButtons.some(b => collectText(b).join('') === '应用'), false, 'no separate Apply button')
+  const stepperInput = findNode(intervals131, n => n.type === 'input' && n.props?.type === 'number')
+  assert.ok(stepperInput, 'the numeric interval field stays')
+  assert.equal(stepperInput.props.value, '10')
+  assert.equal(stepperInput.props.style, undefined, 'the interval input has no inline width / font styles')
+  assert.equal(stepperInput.props.className, 'dsh-adv-int-input')
+  assert.equal(stepperInput.props['aria-label'], '巡检间隔')
+  assert.equal(typeof stepperInput.props.onBlur, 'function', 'blur commits the typed interval')
+  assert.equal(typeof stepperInput.props.onKeyDown, 'function', 'Enter commits the typed interval')
+  assert.equal(clientSource.includes("fontSize: '11px'"), false, 'no inline 11px font remains')
+  const beforeStep = fetchCalls.length
+  intervalButtons[1].props.onClick()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.ok(fetchCalls.slice(beforeStep).some(entry => entry.startsWith('POST /api/advisor-mode/select')), 'the + stepper button saves immediately')
+
+  // UI-16: background notifications use the same switch language as the enable switch.
+  const notifySwitch = findNode(panel131, n => typeof n.props?.className === 'string' && n.props.className.includes('dsh-adv-notify-toggle'))
+  assert.ok(notifySwitch, 'notification switch exists')
+  assert.equal(notifySwitch.type, 'button')
+  assert.equal(notifySwitch.props.role, 'switch')
+  assert.equal(notifySwitch.props['aria-checked'], false)
+  assert.equal(notifySwitch.props.disabled, true, 'unsupported notification permission disables the switch')
+  const notifyLabel = findNode(panel131, n => n.props?.className === 'dsh-adv-switch-label')
+  assert.equal(notifyLabel.type, 'label')
+  assert.equal(collectText(notifyLabel).join(''), '后台通知')
+  assert.equal(notifyLabel.props.htmlFor, notifySwitch.props.id, 'clicking the label targets the switch')
+  const notifyStatus = findNode(panel131, n => n.props?.className === 'dsh-adv-notify-status')
+  assert.match(collectText(notifyStatus).join(''), /当前浏览器不支持系统通知/)
+  assert.equal(findNode(panel131, n => n.type === 'input' && n.props?.type === 'checkbox' && typeof n.props?.className === 'string' && n.props.className.includes('notify')), undefined, 'the native notify checkbox is gone')
+  assert.equal((text131.match(/当前浏览器不支持系统通知/g) ?? []).length, 1, 'the permission state is shown once, independently')
+}
+
+// v1.3.1 (UI-16): with a granted permission the notification switch really toggles.
+{
+  const originalNotification = globalThis.Notification
+  globalThis.Notification = Object.assign(function NotificationStub() {}, { permission: 'granted' })
+  try {
+    store.openDialog('active-adv', null)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const renderPanel = () => {
+      const host = heroReg.component({ ...heroReg.opts.inject('blank-adv') }).children[1]
+      return host.type(host.props)
+    }
+    let panelNotified = renderPanel()
+    let notifySwitch = findNode(panelNotified, n => typeof n.props?.className === 'string' && n.props.className.includes('dsh-adv-notify-toggle'))
+    assert.equal(notifySwitch.props['aria-checked'], true, 'granted + enabled reads as on')
+    assert.equal(notifySwitch.props.disabled, false)
+    notifySwitch.props.onClick()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    assert.equal(store.notificationSettings().enabled, false, 'activating the switch turns notifications off')
+    panelNotified = renderPanel()
+    notifySwitch = findNode(panelNotified, n => typeof n.props?.className === 'string' && n.props.className.includes('dsh-adv-notify-toggle'))
+    assert.equal(notifySwitch.props['aria-checked'], false)
+    notifySwitch.props.onClick()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    assert.equal(store.notificationSettings().enabled, true, 'activating the switch again turns notifications back on')
+    panelNotified = renderPanel()
+    const notifyLabelled = findNode(panelNotified, n => n.props?.className === 'dsh-adv-switch-label')
+    assert.equal(notifyLabelled.props.htmlFor, findNode(panelNotified, n => typeof n.props?.className === 'string' && n.props.className.includes('dsh-adv-notify-toggle')).props.id)
+  } finally {
+    await store.setNotificationsEnabled(false).catch(() => {})
+    globalThis.Notification = originalNotification
+  }
+  store.closeDialog()
+}
+
+// ---------------------------------------------------------------------------
 // v1.2.2 layout regression, carried into v1.3.0 (UI-01/UI-02): the dialog is a
 // fixed frame whose header/status bar/tabs/footer never shrink, and exactly
 // one body scroll container (overview / model picker, or the chat message
@@ -959,7 +1075,7 @@ assert.doesNotMatch(englishText, /本任务顾问用量/)
 {
   const cssRule = (selector) => {
     const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    const match = new RegExp(`${escaped}\\{([^}]*)\\}`).exec(clientSource)
+    const match = new RegExp(`(?:^|\\n)\\s*${escaped}\\{([^}]*)\\}`).exec(clientSource)
     assert.ok(match, `missing CSS rule: ${selector}`)
     return match[1]
   }
@@ -1023,6 +1139,59 @@ assert.doesNotMatch(englishText, /本任务顾问用量/)
   assert.ok(!clientSource.includes('state-warning-primary'), 'the non-existent warning token is gone')
   assert.match(cssRule('.dsh-adv-warn'), /color:var\(--dsw-alias-state-warn-primary\)/)
   assert.ok(!/var\(--dsw-[a-z0-9-]+,\s*/.test(clientSource), 'defined DSH tokens carry no hard-coded fallback')
+
+  // -------------------------------------------------------------------------
+  // v1.3.1 (UI-08 / UI-09 / UI-10 / UI-14 / UI-16) static scale contracts.
+  // -------------------------------------------------------------------------
+  // UI-08: exactly four font sizes — 12 aux/badge, 13 body, 14 section, 20 title.
+  const fontSizes = [...new Set([...clientSource.matchAll(/font-size:([0-9.]+)px/g)].map(m => m[1]))].sort((a, b) => Number(a) - Number(b))
+  assert.deepEqual(fontSizes, ['12', '13', '14', '20'], 'the CSS uses the four-step type scale only')
+  for (const selector of ['.dsh-adv-hint', '.dsh-adv-badge', '.dsh-adv-spend', '.dsh-adv-chat-role']) {
+    assert.match(cssRule(selector), /font-size:12px/, `${selector} auxiliary text is 12px`)
+    assert.doesNotMatch(cssRule(selector), /font-size:1[01]px/, `${selector} is no longer 10–11px`)
+  }
+  assert.match(cssRule('.dsh-adv-head h2'), /font-size:20px/)
+  assert.match(cssRule('.dsh-adv-head h2'), /font-weight:600/)
+  for (const selector of ['.dsh-adv-group h3', '.dsh-adv-section-label', '.dsh-adv-interval-label']) {
+    assert.match(cssRule(selector), /font-size:14px/, `${selector} is a 14px section/group title`)
+    assert.match(cssRule(selector), /font-weight:600/)
+  }
+  for (const selector of ['.dsh-adv-row', '.dsh-adv-head-detail', '.dsh-adv-model-row', '.dsh-adv-chat-msg', '.dsh-adv-tool-pre', '.dsh-adv-guidelines-area']) {
+    assert.match(cssRule(selector), /font-size:13px/, `${selector} body text is 13px`)
+    assert.match(cssRule(selector), /line-height:1.5/, `${selector} body line-height is 1.5`)
+  }
+  // UI-08 spacing: every padding / margin / gap pixel value sits on the 4px grid.
+  for (const match of clientSource.matchAll(/(?:^|;|\{)((?:padding|margin|gap|row-gap|column-gap)(?:-[a-z]+)?):([^;}]+)/g)) {
+    for (const px of match[2].matchAll(/([0-9.]+)px/g)) {
+      assert.equal(Number(px[1]) % 4, 0, `${match[1]}:${match[2]} is off the 4px spacing grid`)
+    }
+  }
+  // UI-09: only three DSH radius tokens + pill.
+  const radii = [...clientSource.matchAll(/border-radius:([^;}]+)/g)].map(m => m[1].trim())
+  const allowedRadii = new Set(['999px', 'var(--dsw-radius-sm)', 'var(--dsw-radius-md)', 'var(--dsw-radius-lg)', 'var(--dsw-radius-sm) var(--dsw-radius-sm) 0 0'])
+  for (const radius of radii) assert.ok(allowedRadii.has(radius), `unexpected border-radius: ${radius}`)
+  // UI-09: four button variants (secondary is .dsh-adv-btn) + size modifiers only.
+  const btnCss = cssRule('.dsh-adv-btn')
+  assert.match(btnCss, /min-height:32px/)
+  assert.match(btnCss, /border-radius:var\(--dsw-radius-sm\)/)
+  assert.match(cssRule('.dsh-adv-btn-sm'), /min-height:28px/)
+  assert.match(cssRule('.dsh-adv-icon'), /min-height:32px/)
+  assert.match(cssRule('.dsh-adv-icon'), /width:32px/)
+  assert.match(cssRule('.dsh-adv-icon-sm'), /min-height:28px/)
+  assert.match(cssRule('.dsh-adv-icon-sm'), /width:28px/)
+  assert.match(cssRule('.dsh-adv-ghost'), /border-color:transparent/)
+  assert.match(cssRule('.dsh-adv-primary'), /font-weight:600/)
+  for (const legacy of ['.dsh-adv-int-btn{', '.dsh-adv-action-btn{', '.dsh-adv-effort-btn{', '.dsh-adv-dock-cancel{', '.dsh-adv-seg-btn{', '.dsh-adv-seg{', '.dsh-adv-close:hover']) {
+    assert.ok(!clientSource.includes(legacy), `legacy standalone button style was removed: ${legacy}`)
+  }
+  assert.match(cssRule('.dsh-adv-dock-close'), /font-size:14px/, 'dock close only keeps a glyph-size modifier')
+  // UI-10 / UI-14 / UI-16 static markers.
+  assert.ok(!clientSource.includes("style: { width: '72px'"), 'the interval input no longer has inline width styles')
+  assert.match(cssRule('.dsh-adv-mode-card'), /border-radius:var\(--dsw-radius-md\)/)
+  assert.match(cssRule('.dsh-adv-int-input'), /width:56px/)
+  assert.match(cssRule('.dsh-adv-int-input'), /font-size:13px/)
+  assert.match(cssRule('.dsh-adv-scope-summary'), /display:flex/)
+  assert.match(cssRule('.dsh-adv-switch-label'), /cursor:pointer/)
 }
 
 console.log('advisor-mode client tests passed')

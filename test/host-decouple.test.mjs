@@ -833,6 +833,56 @@ const execFor = (agent, name = 'bash') => ({ agent, name, arguments: {}, callId:
   assert.equal(alsoDefault.props.checked, false)
   assert.doesNotMatch(collectText(dialog).join('|'), /默认仅应用于当前对话/)
   assert.doesNotMatch(collectText(dialog).join('|'), /对话前 · 将保存/)
+
+  // v1.3.1 (UI-10): cards switch the intervention mode and the stepper is a
+  // real draft editor — clearing a field keeps it empty, Escape reverts only
+  // the draft (dialog stays open), blur commits the typed value.
+  const renderStdDialog = () => renderCast(headerReg.component({ ...headerReg.opts.inject('std-host') }).children[2])
+  const findStepperInput = (root) => findAll(root, n => n.type === 'input' && n.props?.className === 'dsh-adv-int-input')[0]
+  let liveDialog = renderStdDialog()
+  const proactiveCard = findAll(liveDialog, n => n.props?.role === 'radio')
+    .find(n => collectText(n).join('').includes('定期审阅'))
+  assert.ok(proactiveCard, 'v1.3.1 intervention cards render as radios')
+  proactiveCard.props.onClick()
+  await new Promise(resolve => setTimeout(resolve, 40))
+  liveDialog = renderStdDialog()
+  const checkedRadio = findAll(liveDialog, n => n.props?.role === 'radio' && n.props['aria-checked'] === true)[0]
+  assert.ok(checkedRadio && collectText(checkedRadio).join('').includes('定期审阅'), 'clicking the card moves the checked state')
+  let liveInput = findStepperInput(liveDialog)
+  assert.ok(liveInput, 'choosing periodic review reveals the interval stepper')
+  assert.equal(liveInput.props.value, '10')
+  // Clear the field: '' must be a real draft, not the "not editing" sentinel.
+  liveInput.props.onChange({ target: { value: '' } })
+  liveDialog = renderStdDialog()
+  liveInput = findStepperInput(liveDialog)
+  assert.equal(liveInput.props.value, '', 'a cleared stepper draft stays empty while editing')
+  // Escape reverts the draft instead of closing the whole dialog.
+  let escapeDefaultPrevented = false
+  let escapeStopped = false
+  liveInput.props.onKeyDown({
+    key: 'Escape',
+    preventDefault: () => { escapeDefaultPrevented = true },
+    stopPropagation: () => { escapeStopped = true },
+    nativeEvent: { stopImmediatePropagation: () => {} },
+  })
+  assert.equal(escapeDefaultPrevented, true, 'Escape on an active draft prevents the default action')
+  assert.equal(escapeStopped, true, 'Escape on an active draft does not bubble to the dialog close handler')
+  assert.equal(store.getDialog().open, true, 'the dialog stays open after Escape reverts an interval draft')
+  liveDialog = renderStdDialog()
+  liveInput = findStepperInput(liveDialog)
+  assert.equal(liveInput.props.value, '10', 'Escape restores the saved interval')
+  // Typing a value and blurring commits it (no Apply button).
+  liveInput.props.onChange({ target: { value: '12' } })
+  liveDialog = renderStdDialog()
+  liveInput = findStepperInput(liveDialog)
+  assert.equal(liveInput.props.value, '12', 'the typed draft is shown')
+  liveInput.props.onBlur()
+  await new Promise(resolve => setTimeout(resolve, 40))
+  assert.equal(store.sessionStatus('std-host').reviewEverySteps, 12, 'blur commits the typed interval')
+  liveDialog = renderStdDialog()
+  liveInput = findStepperInput(liveDialog)
+  assert.equal(liveInput.props.value, '12', 'the committed interval is shown after the round trip')
+
   // v1.3.0 fix: toggling the switch off while the model view is open returns
   // to the overview so the confirmation banner becomes visible there.
   store.setDialogView('models')

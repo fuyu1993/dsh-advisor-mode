@@ -163,6 +163,11 @@ const baseState = (overrides = {}) => ({
   const warn = findAll(panel, node => node.props?.className === 'dsh-adv-warn dsh-adv-restricted-hint')
   assert.equal(warn.length, 1, 'the dialog shows the restricted-mode hint')
   assert.match(collectText(warn[0]).join(''), /受限模式/)
+  // v1.3.1 (UI-14): the restricted notice moved into the slim header and stays
+  // directly visible there (not hidden inside the collapsed 数据范围 details).
+  const headNode = findAll(panel, node => node.props?.className === 'dsh-adv-head')[0]
+  assert.ok(headNode, 'the dialog renders its header')
+  assert.equal(findAll(headNode, node => node.props?.className === 'dsh-adv-warn dsh-adv-restricted-hint').length, 1, 'the restricted hint is visible in the header')
   // v1.3.0 (UI-01): model rows live on the dedicated model view, reached
   // from the one-line summary row in the settings overview.
   assert.equal(findAll(panel, node => node.props?.className === 'dsh-adv-badge' && collectText(node).join('') === '受限').length, 0, 'the overview no longer embeds the model catalogue')

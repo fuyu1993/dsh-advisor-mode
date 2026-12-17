@@ -240,9 +240,10 @@ function renderDialogHost(hostEl) { return hostEl.type(hostEl.props) }
   // NEXT-14: estimated cost appended to the spend line, with the partial-price marker.
   assert.match(text, /~\$0\.045\*/)
   // NEXT-17: background notification toggle is rendered.
-  const toggle = findNode(panel, n => n.props?.className === 'dsh-adv-notify-toggle')
-  assert.ok(toggle, 'notification toggle exists')
-  assert.equal(toggle.props.checked, false)
+  const toggle = findNode(panel, n => typeof n.props?.className === 'string' && n.props.className.includes('dsh-adv-notify-toggle'))
+  assert.ok(toggle, 'notification switch exists')
+  assert.equal(toggle.props.role, 'switch')
+  assert.equal(toggle.props['aria-checked'], false)
   // The default settings view keeps its first textarea as the rules editor.
   assert.equal(findNode(panel, n => n.type === 'textarea').props.value, 'Check concurrency safety.')
   // v0.10 tabs: chat pane not rendered in settings view.
@@ -495,7 +496,7 @@ await resetFeedback()
   const text = collectText(rendered).join('|')
   assert.match(text, /顾问建议/)
   assert.match(text, /Check the retry path/)
-  const dismissBtn = findNode(rendered, n => n.props?.className === 'dsh-adv-action-btn dsh-adv-dock-dismiss')
+  const dismissBtn = findNode(rendered, n => typeof n.props?.className === 'string' && n.props.className.includes('dsh-adv-dock-dismiss'))
   assert.ok(dismissBtn, 'dock advice banner offers dismiss')
   await dismissBtn.props.onClick()
   await new Promise(resolve => setTimeout(resolve, 0))
