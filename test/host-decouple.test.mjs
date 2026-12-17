@@ -13,6 +13,7 @@ const core = await import('../core.js')
 const { offeredToolsFor, consultationOffered, registerAdvisorTools } = await import('../tools.js')
 
 const SELF = '@fuyu1993/dsh-advisor-mode/core'
+const CORDIS_ROOT = Symbol.for('cordis.root')
 
 // ---------------------------------------------------------------------------
 // DECOUPLE-1: enabled / defaultEnabled / excludedPresets precedence
@@ -179,8 +180,7 @@ function createHostHarness(applyFn, config = {}, options = {}) {
     },
   }
   h.gateProbe = { git: 0 }
-  h.ctx = {
-    root: options.root,
+  const rawCtx = {
     logger: { warn: (msg) => { (h.warnings ??= []).push(String(msg)) } },
     tools: options.hostMode ? h.toolsRegistry : h.toolsRegistry,
     get(name) {
@@ -207,6 +207,17 @@ function createHostHarness(applyFn, config = {}, options = {}) {
       }
     },
   }
+  // Like a Cordis plugin context, the harness is a proxy: reading an
+  // undeclared service such as `ctx.root` throws `cannot get property "root"
+  // without inject`. The application root context is only reachable through
+  // the global `cordis.root` symbol (`Context.root`), shared by child scopes.
+  h.ctx = new Proxy(rawCtx, {
+    get(target, prop, receiver) {
+      if (prop === CORDIS_ROOT) return options.root
+      if (prop === 'root') throw new Error('cannot get property "root" without inject')
+      return Reflect.get(target, prop, receiver)
+    },
+  })
   applyFn(h.ctx, config)
   h.on = event => handlers.get(event)?.[0]
   h.onAll = event => handlers.get(event) ?? []

@@ -273,14 +273,28 @@ function hasPresetScope(ctx) {
 }
 
 /**
+ * Cordis stores the application's root context under this global symbol
+ * (exported as `Context.root`). It is not a service: reading `ctx.root` in a
+ * plugin context throws `cannot get property "root" without inject`.
+ * `Symbol.for` resolves the same root without importing Cordis.
+ */
+const CORDIS_ROOT = Symbol.for('cordis.root')
+
+/**
  * Process-wide duplicate-mount guard (v1.1.0 / DECOUPLE-2).
  *
- * Keyed by the Host root (ctx.root ?? ctx.tools ?? ctx). A Host-level instance
- * serves every preset; if one is active, later Host or preset instances on the
- * same Host stand down. A preset instance created before the Host one is asked
- * to stand down when the Host instance registers.
+ * Keyed by the Cordis root context (`ctx[Context.root]`), which the Host plugin
+ * and every preset-scoped child context share. A Host-level instance serves
+ * every preset; if one is active, later Host or preset instances on the same
+ * Host stand down. A preset instance created before the Host one is asked to
+ * stand down when the Host instance registers.
  */
 const hostedMounts = new WeakMap()
+
+/** Read the shared Cordis root context; plain-object harnesses keep the fallback. */
+function hostRootOf(ctx) {
+  return ctx?.[CORDIS_ROOT] ?? ctx?.tools ?? ctx
+}
 
 function applyAdvisorPreset(ctx, config = {}) {
   // -------------------------------------------------------------------------
@@ -292,7 +306,7 @@ function applyAdvisorPreset(ctx, config = {}) {
     || typeof config.defaultEnabled === 'boolean'
     || Array.isArray(config.excludedPresets)
     || servicePresets !== undefined)
-  const mountKey = ctx.root ?? ctx.tools ?? ctx
+  const mountKey = hostRootOf(ctx)
   let hostState = hostedMounts.get(mountKey)
   if (hostState === undefined) {
     hostState = { hostCount: 0, standDown: new Set() }
