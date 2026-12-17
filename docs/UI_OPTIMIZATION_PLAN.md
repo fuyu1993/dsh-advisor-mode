@@ -4,7 +4,7 @@
 > 计划区间：**`v1.3.0` 开线，`v1.3.*` 持续迭代**（完成首批五个版本后继续滚动巡检，不预设封版）  
 > 输入清单：[UI 美化优化建议清单](./UI_OPTIMIZATION_CHECKLIST.md)（22 条，UI-01 ~ UI-22）  
 > 视觉基线：[顾问设置弹窗标注图](./assets/advisor-ui-review.png)  
-> 状态：**v1.3.0 已完成（本地实现、测试与实拍验证，2026-12-17，待发布）；v1.3.1 ~ v1.3.4 未开始**。本文件只负责版本归属与把关；每条的现状、改法与验收见建议清单。版本号是排期标识，实际以 `package.json` 与 git tag 为准。  
+> 状态：**v1.3.0 已发布（2026-12-17，`@fuyu1993/dsh-advisor-mode@1.3.0`，commit `48426cc`，tag `v1.3.0`）；v1.3.1 ~ v1.3.4 未开始**。本文件只负责版本归属与把关；每条的现状、改法与验收见建议清单。版本号是排期标识，实际以 `package.json` 与 git tag 为准。  
 > 范围：仅 UI 结构、视觉与交互微调；不改审阅协议、不改变顾问调用逻辑、不新增功能。主要改 `client.js` 与 `test/client.test.mjs`，不动 `core.js` / `runner.js` / `prompts.js` 等后端模块。
 
 ## 1. 迭代原则
@@ -36,7 +36,7 @@
 
 | 版本 | 状态 | 开始日期 | 发布 commit / 备注 |
 | --- | --- | --- | --- |
-| v1.3.0 | 已完成（本地提交，待发布） | 2026-12-17 | `v1.3.0` 标签 · 截图 `docs/assets/ui-v1.3.0/` · npm publish 未执行 |
+| v1.3.0 | 已发布 | 2026-12-17 | commit `48426cc` · tag `v1.3.0` · npm `@fuyu1993/dsh-advisor-mode@1.3.0`（tag 触发 publish workflow 成功）· 截图 `docs/assets/ui-v1.3.0/` |
 | v1.3.1 | 未开始 | — | — |
 | v1.3.2 | 未开始 | — | — |
 | v1.3.3 | 未开始 | — | — |
@@ -88,7 +88,7 @@
 - 代码：`client.js` 仅改 Web UI（新增 store 级 `dialogView`；CSS token 修复与单滚动骨架；无后端 / 协议改动）。
 - 测试：`test/client.test.mjs` 更新 v1.2.2 CSS 契约并新增 v1.3.0 行为断言；`client-v100` / `host-decouple` 同步新 DOM（`client-v010` 无需改动、原样通过）；`test/v120-packaging.test.mjs` 版本断言更新为 `1.3.0`。
 - 验证：`npm test`（23 个套件）、`npm run typecheck`、`npm run check:preset` 全通过；DSH 0.3.0-rc.3 真实 Web UI（临时 `DSH_HOME` + Playwright）在 1728×1020 / 1280×900 / 1024×600 浅色与深色下实拍，见 `docs/assets/ui-v1.3.0/`。实测首屏无滚动条、单一正文滚动容器、单一 primary（关闭态=启用，开启态=完成，关闭态模型页同样仅启用 CTA 一个 primary）、状态条单行、1024×600 下首屏字段完整可见；模型页在 3 个示例模型的完整目录下验证了模型行 / 徽标 / 推理强度按钮 / 选中态与单滚动区；Tab 焦点陷阱 25 次不逃逸、Shift+Tab 自对话框根正常环绕、视图切换焦点落位正确、Esc 关闭并可重新打开。
-- 发布：`package.json` → `1.3.0`；本地提交并打 `v1.3.0` 标签；npm publish 未执行（待发布）。
+- 发布：`package.json` → `1.3.0`；提交 `48426cc` 并推送 `main` / tag `v1.3.0`；GitHub Actions `publish` 由 tag 触发成功，npm `@fuyu1993/dsh-advisor-mode@1.3.0` 已成为 `latest`。
 
 ### v1.3.1 · 视觉尺度与设置区
 
