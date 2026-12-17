@@ -58,9 +58,15 @@
 - 修复在 DSH 0.3.0-rc.2 / Cordis 4.2 下启动时报 `cannot get property "root" without inject`：`core.js` 不再读取插件上下文中未声明的 `ctx.root`，改为通过 `Context.root`（`Symbol.for('cordis.root')`）读取共享的 Host 根上下文，重复挂载保护语义不变。
 - 回归测试将假上下文改为与 Cordis 一致的严格代理，访问 `ctx.root` 会直接失败；`npm test`（23 个测试套件）与 `npm run typecheck` 通过。
 
+### v1.2.2：顾问设置弹窗模型列表可见性修复
+
+- 修复顾问设置弹窗里搜索框下方的模型列表被上方设置区挤到几乎 0 高度、看不到顾问模型的问题：`.dsh-adv-dialog` 改为固定可视高度并把上方设置区限制为可独立滚动，`.dsh-adv-list` 获得最小高度并独立滚动，搜索框/标题栏/底部按钮不再被压缩。侧边「追问顾问」页签的消息列表同步撑满剩余高度。
+- 该问题只是 CSS Flexbox 布局问题，模型目录与 `/api/advisor-mode/state?providers=1` 数据本身正常；在修复版本安装前可先用 `/advisor` 斜杠命令选择顾问模型并自动开启。
+- 回归保护：`test/client.test.mjs` 增加弹窗布局 CSS 断言；`npm test`（23 个测试套件）、`npm run typecheck`、`npm run check:preset` 通过；同时在 DSH 0.3.0-rc.3 的真实 Web UI（临时 DSH_HOME）用 Playwright 验证了多种视口与追问顾问页签。
+
 ## 从 v1.0 / v1.1 升级（v1.2.0）
 
-1. 把插件升级/安装到 `1.2.0` 或以上（当前版本 `1.2.1`）并重启 DSH。已有 `~/.dsh/advisor-mode.json` 偏好、已选顾问模型、会话级开关与审阅历史无需迁移；新对话在任意预设中通过输入框模型菜单的「顾问 / Advisor」、首页轻量胶囊或 `/advisor` 一键开启即可。
+1. 把插件升级/安装到 `1.2.0` 或以上（当前版本 `1.2.2`）并重启 DSH。已有 `~/.dsh/advisor-mode.json` 偏好、已选顾问模型、会话级开关与审阅历史无需迁移；新对话在任意预设中通过输入框模型菜单的「顾问 / Advisor」、首页轻量胶囊或 `/advisor` 一键开启即可。
 2. 原先的「顾问模式」预设从默认模式选择器中消失，这是预期行为——不再需要单开一个预设，任意预设都能开启顾问。若你曾把 `advisor` 预设写进自定义配置，也请改回任意常规预设并开启顾问开关。
 3. 只有需要**恢复历史 `agentPreset: 'advisor'` 会话**时，才启用 `legacy-preset.patch.yml`（包内导出名 `@fuyu1993/dsh-advisor-mode/legacy-preset.patch.yml`）：
    - **CLI / 自定义 profile 一次性加载**：把它作为额外补丁层传入，例如

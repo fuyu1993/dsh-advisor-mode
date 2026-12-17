@@ -686,4 +686,45 @@ assert.doesNotMatch(englishText, /本任务顾问用量/)
   assert.match(collectText(cDock2.type(cDock2.props)).join('|'), /顾问压缩后核对：需求未丢失/)
 }
 
+
+
+// ---------------------------------------------------------------------------
+// v1.2.2 layout regression: the model list collapsed inside the settings
+// dialog because flex:1 with a 0 flex-basis received no space once the tall
+// settings section (enable strip, notifications, rules editor) consumed the
+// auto-height dialog's max-height. These CSS invariants keep a usable list
+// viewport and make the settings section scroll inside a bounded box.
+// ---------------------------------------------------------------------------
+{
+  const cssRule = (selector) => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const match = new RegExp(`${escaped}\\{([^}]*)\\}`).exec(clientSource)
+    assert.ok(match, `missing CSS rule: ${selector}`)
+    return match[1]
+  }
+  const dialogCss = cssRule('.dsh-adv-dialog')
+  assert.match(dialogCss, /(?:^|;)height:min\([^)]*\)/, 'dialog has a definite height so flex children can share space')
+  assert.match(dialogCss, /flex-direction:column/)
+  assert.match(dialogCss, /overflow-y:auto/, 'dialog can scroll as a last resort on very short viewports')
+  const listCss = cssRule('.dsh-adv-list')
+  assert.match(listCss, /flex:1 1 [1-9]\d*px/, 'model list has a non-zero flex-basis')
+  assert.match(listCss, /min-height:min\(/, 'model list keeps a minimum viewport')
+  assert.match(listCss, /overflow-y:auto/)
+  assert.ok(!/(?:^|;)min-height:0(?:;|$)/.test(listCss), 'model list must not collapse to zero height')
+  const controlsCss = cssRule('.dsh-adv-controls')
+  assert.match(controlsCss, /flex:0 1 auto/)
+  assert.match(controlsCss, /min-height:min\(110px,24vh\)/, 'settings pane keeps a usable floor on short viewports')
+  assert.match(controlsCss, /max-height:min\(/)
+  assert.match(controlsCss, /overflow-y:auto/)
+  assert.match(cssRule('.dsh-adv-controls>*'), /flex-shrink:0/)
+  for (const selector of ['.dsh-adv-head', '.dsh-adv-tabs', '.dsh-adv-search-wrap', '.dsh-adv-error', '.dsh-adv-foot']) {
+    assert.match(cssRule(selector), /flex:none/, `${selector} must not shrink`)
+  }
+  const chatListCss = cssRule('.dsh-adv-chat-list')
+  assert.match(chatListCss, /flex:1 1 0%/)
+  assert.match(chatListCss, /min-height:100px/)
+  assert.match(chatListCss, /max-height:none/)
+  assert.match(cssRule('.dsh-adv-chat>*'), /flex-shrink:0/)
+}
+
 console.log('advisor-mode client tests passed')
