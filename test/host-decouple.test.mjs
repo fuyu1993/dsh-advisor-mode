@@ -816,16 +816,33 @@ const execFor = (agent, name = 'bash') => ({ agent, name, arguments: {}, callId:
   await new Promise(resolve => setTimeout(resolve, 0))
   const dialogHost = headerReg.component({ ...headerReg.opts.inject('std-host') }).children[2]
   const dialog = renderCast(dialogHost)
-  const toggle = findAll(dialog, n => n.props?.className === 'dsh-adv-btn dsh-adv-enable-toggle')[0]
-  assert.ok(toggle, 'dialog renders the explicit enable toggle')
-  assert.ok(collectText(toggle).join('').trim().length > 0, 'enabled toggle button has non-empty label')
-  assert.match(collectText(toggle).join(''), /已开启/)
-  // The global default checkbox is rendered in Host mode and reflects globalEnabled/defaultEnabled.
-  const defaultToggle = findAll(dialog, n => n.props?.className === 'dsh-adv-default-enable-toggle')[0]
-  assert.ok(defaultToggle, 'global default checkbox is rendered')
-  assert.equal(defaultToggle.props.checked, false)
-  toggle.props.onClick()
+  // v1.3.0 (UI-03): the top status bar carries the state summary + a switch.
+  const statusBar = findAll(dialog, n => n.props?.['data-adv-statusbar'] === true)[0]
+  assert.ok(statusBar, 'dialog renders the fixed status summary bar')
+  assert.match(collectText(statusBar).join(''), /已开启/)
+  assert.match(collectText(statusBar).join(''), /M4/)
+  const toggle = findAll(statusBar, n => n.props?.role === 'switch')[0]
+  assert.ok(toggle, 'enabled dialog renders an explicit switch')
+  assert.equal(toggle.props['aria-checked'], true)
+  assert.equal(toggle.props['aria-label'], '启用顾问')
+  // v1.3.0 (UI-06): an active Host chat only shows the secondary also-default
+  // checkbox — the global default entry belongs to the home / new-chat screen.
+  assert.equal(findAll(dialog, n => n.props?.className === 'dsh-adv-default-enable-toggle').length, 0, 'active chat hides the home-only global default checkbox')
+  const alsoDefault = findAll(dialog, n => n.props?.className === 'dsh-adv-also-default-toggle')[0]
+  assert.ok(alsoDefault, 'active Host chat shows the single secondary also-default checkbox')
+  assert.equal(alsoDefault.props.checked, false)
+  assert.doesNotMatch(collectText(dialog).join('|'), /默认仅应用于当前对话/)
+  assert.doesNotMatch(collectText(dialog).join('|'), /对话前 · 将保存/)
+  // v1.3.0 fix: toggling the switch off while the model view is open returns
+  // to the overview so the confirmation banner becomes visible there.
+  store.setDialogView('models')
+  const modelDialog = renderCast(headerReg.component({ ...headerReg.opts.inject('std-host') }).children[2])
+  assert.equal(store.getDialogView(), 'models')
+  const modelSwitch = findAll(modelDialog, n => n.props?.role === 'switch')[0]
+  assert.ok(modelSwitch, 'the model view keeps the status-bar switch visible')
+  modelSwitch.props.onClick()
   await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(store.getDialogView(), 'overview', 'toggling off from the model view returns to the overview for confirmation')
   const dialog2Host = headerReg.component({ ...headerReg.opts.inject('std-host') }).children[2]
   const dialog2 = renderCast(dialog2Host)
   const confirmBox = findAll(dialog2, n => n.props?.className === 'dsh-adv-disable-confirm')[0]
@@ -900,8 +917,8 @@ const execFor = (agent, name = 'bash') => ({ agent, name, arguments: {}, callId:
   await new Promise(r => setTimeout(r, 0))
   const hostEl = hero2.component({ ...hero2.opts.inject('blank-2') }).children[1]
   const dialog = hostEl.type(hostEl.props)
-  const toggle2 = findAll2(dialog, n => n.props?.className === 'dsh-adv-btn dsh-adv-enable-toggle')[0]
-  assert.ok(toggle2, 'blank session dialog has the enable toggle')
+  const toggle2 = findAll2(dialog, n => n.props?.className === 'dsh-adv-btn dsh-adv-primary dsh-adv-enable-cta')[0]
+  assert.ok(toggle2, 'blank session dialog has the primary enable action while the advisor is off')
   toggle2.props.onClick()
   await new Promise(r => setTimeout(r, 0))
   assert.ok(calls2.some(c => c.sessionId === 'blank-2' && c.enabled === true && c.scope === 'session'), 'blank-session primary toggle writes scope:session, not global')

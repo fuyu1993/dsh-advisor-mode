@@ -163,10 +163,15 @@ const baseState = (overrides = {}) => ({
   const warn = findAll(panel, node => node.props?.className === 'dsh-adv-warn dsh-adv-restricted-hint')
   assert.equal(warn.length, 1, 'the dialog shows the restricted-mode hint')
   assert.match(collectText(warn[0]).join(''), /受限模式/)
-  const rowBadges = findAll(panel, node => node.props?.['data-warn'] === true && node.props?.title === undefined ? false : false)
-  // Model rows are memoized nodes produced by the dialog; find the restricted badge among all dsh-adv-badge nodes.
-  const badges = findAll(panel, node => node.props?.className === 'dsh-adv-badge' && collectText(node).join('') === '受限')
-  assert.ok(badges.length >= 1, 'restricted model row carries the badge')
+  // v1.3.0 (UI-01): model rows live on the dedicated model view, reached
+  // from the one-line summary row in the settings overview.
+  assert.equal(findAll(panel, node => node.props?.className === 'dsh-adv-badge' && collectText(node).join('') === '受限').length, 0, 'the overview no longer embeds the model catalogue')
+  store.setDialogView('models')
+  const modelPanel = headerReg.component({ ...headerReg.opts.inject(sid) }).children[2]
+  const modelRendered = modelPanel.type(modelPanel.props)
+  const badges = findAll(modelRendered, node => node.props?.className === 'dsh-adv-badge' && collectText(node).join('') === '受限')
+  assert.ok(badges.length >= 1, 'restricted model row carries the badge on the model view')
+  store.setDialogView('overview')
 
   // Chat tab hint.
   store.setDialogTab('chat')

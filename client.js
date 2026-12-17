@@ -38,9 +38,18 @@ window.__ModuleLoader__.load({
           noneDesc: '不自动或主动调用顾问，仅保留当前预设原有能力',
           title: '顾问设置',
           detail: '主模型在关键节点把完整对话（含工具结果和图片）交给所选顾问模型审阅；若选择自定义 Provider 或第三方模型，内容将发送给对应服务商。顾问只返回建议，不能读写文件或执行命令。',
-          scopeBefore: '对话前 · 将保存为所有新对话的默认顾问配置',
-          scopeDuring: '对话中 · 默认仅应用于当前对话',
+          scopeSessionOnly: '更改仅应用于此对话。',
           alsoDefault: '同时设为新对话默认',
+          modelLabel: '顾问模型',
+          changeModel: '更换',
+          advancedLabel: '高级与历史',
+          backToSettings: '返回设置',
+          moreActions: '更多操作',
+          done: '完成',
+          chatUnavailableBlank: '开始对话后可用于追问。',
+          chatUnavailableEnable: '启用顾问后可用于追问。',
+          chatUnavailableModel: '选择顾问模型后可用于追问。',
+          chatUnavailableBoth: '启用顾问并选择模型后可用于追问。',
           interventionLabel: '介入方式',
           onDemand: '按需咨询',
           onDemandHint: '主模型在动手前、卡住时、换方案前、交付前主动咨询',
@@ -50,6 +59,7 @@ window.__ModuleLoader__.load({
           hybridHint: '保留 consult_advisor 随时主动求助，同时按步数兜底巡检；只读探索权重低，写文件与连续报错会更快触发',
           intervalLabel: '巡检间隔',
           stepsUnit: '步',
+          everySteps: n => `每 ${n} 步`,
           searchPlaceholder: '搜索模型或提供方…',
           loading: '正在读取模型目录…',
           empty: '没有可用的模型路由。',
@@ -95,10 +105,11 @@ window.__ModuleLoader__.load({
           sameModelHint: '与当前主模型相同，建议换一个不同或更强的模型以获得交叉视角。',
           offShort: '已关闭',
           onShort: '已开启',
-          enableForSession: '为本会话启用顾问',
+          statusOff: '未开启',
+          enableForSession: '在此对话启用顾问',
           enableForNewChat: '为本次对话启用顾问',
+          enableSwitchLabel: '启用顾问',
           defaultEnableNew: '新对话默认启用顾问',
-          defaultEnableHint: '保存为所有新对话的默认开关；单个对话仍可独立开关。',
           disableMidSessionWarn: '关闭后，本会话会立即移除顾问工具与协议指令（模型选择会保留，下次开启即恢复）；对话中途改动提示词可能影响后续提示词缓存的复用。',
           disableConfirm: '确认关闭',
           disableCancel: '取消',
@@ -212,9 +223,18 @@ window.__ModuleLoader__.load({
           noneDesc: 'Keep the current preset’s capabilities without calling an advisor model',
           title: 'Advisor settings',
           detail: 'The main model sends the full conversation (including tool results and images) to this model at key moments; custom providers or third-party models receive those contents. The advisor returns advice only and cannot act.',
-          scopeBefore: 'Before conversation · saved as the default advisor config for new chats',
-          scopeDuring: 'In conversation · applies to this chat only by default',
+          scopeSessionOnly: 'Changes apply to this chat only.',
           alsoDefault: 'Also set as default for new chats',
+          modelLabel: 'Advisor model',
+          changeModel: 'Change',
+          advancedLabel: 'Advanced & history',
+          backToSettings: 'Back to settings',
+          moreActions: 'More actions',
+          done: 'Done',
+          chatUnavailableBlank: 'Available after the conversation starts.',
+          chatUnavailableEnable: 'Enable the advisor to ask follow-up questions.',
+          chatUnavailableModel: 'Choose an advisor model to ask follow-up questions.',
+          chatUnavailableBoth: 'Enable the advisor and choose a model to ask follow-up questions.',
           interventionLabel: 'Intervention',
           onDemand: 'On demand',
           onDemandHint: 'Main model calls consult_advisor at key checkpoints',
@@ -224,6 +244,7 @@ window.__ModuleLoader__.load({
           hybridHint: 'Keeps consult_advisor for on-demand help AND runs a periodic backstop; reads cost less, writes and repeated failures trigger sooner',
           intervalLabel: 'Every',
           stepsUnit: 'steps',
+          everySteps: n => `every ${n} steps`,
           searchPlaceholder: 'Search models or providers…',
           loading: 'Loading model directory…',
           empty: 'No model routes are available.',
@@ -269,10 +290,11 @@ window.__ModuleLoader__.load({
           sameModelHint: 'Same model as the main agent — pick a different one for a real second opinion.',
           offShort: 'Off',
           onShort: 'On',
-          enableForSession: 'Enable advisor for this session',
+          statusOff: 'Off',
+          enableForSession: 'Enable advisor for this chat',
           enableForNewChat: 'Enable advisor for this chat',
+          enableSwitchLabel: 'Enable advisor',
           defaultEnableNew: 'Enable advisor by default for new chats',
-          defaultEnableHint: 'Saved as the default switch for new chats; each conversation can still toggle independently.',
           disableMidSessionWarn: 'Turning off removes the advisor tools and protocol from this session immediately (the chosen model is kept for the next enable). Changing prompts mid-conversation may affect prompt-cache reuse.',
           disableConfirm: 'Turn off',
           disableCancel: 'Cancel',
@@ -415,142 +437,201 @@ window.__ModuleLoader__.load({
     }
 
     const css = `
-      .dsh-adv-pill{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border-radius:999px;border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.28));background:var(--dsw-alias-bg-overlay,transparent);color:var(--dsw-alias-label-primary,inherit);font:inherit;font-size:12px;line-height:1;cursor:pointer;white-space:nowrap;max-width:240px;transition:background-color .12s,border-color .12s}
-      .dsh-adv-pill:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12))}
-      .dsh-adv-pill:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#2ea8fb);outline-offset:2px}
-      .dsh-adv-pill[data-empty=true]{border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary,#2ea8fb) 45%,var(--dsw-alias-border-l2,rgba(127,127,127,.28)));color:var(--dsw-alias-state-business-primary,#2ea8fb)}
-      .dsh-adv-pill[data-running=true]{border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary,#2ea8fb) 55%,transparent)}
-      .dsh-adv-pill[data-disabled=true]{color:var(--dsw-alias-label-secondary,#777);border-style:dashed}
-      .dsh-adv-enable-toggle[aria-pressed=false]{opacity:.75}
-      .dsh-adv-disable-confirm{margin:8px 0;padding:8px 10px;border-radius:8px;border:1px solid color-mix(in srgb,var(--dsw-alias-state-warning-primary,#d97706) 40%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-warning-primary,#d97706) 8%,transparent);font-size:12px}
+      .dsh-adv-pill{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border-radius:999px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-overlay);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:1;cursor:pointer;white-space:nowrap;max-width:240px;transition:background-color .12s,border-color .12s}
+      .dsh-adv-pill:hover{background:var(--dsw-alias-interactive-bg-hover)}
+      .dsh-adv-pill:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
+      .dsh-adv-pill[data-empty=true]{border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 45%,var(--dsw-alias-border-l2));color:var(--dsw-alias-state-business-primary)}
+      .dsh-adv-pill[data-running=true]{border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 55%,transparent)}
+      .dsh-adv-pill[data-disabled=true]{color:var(--dsw-alias-label-secondary);border-style:dashed}
+      .dsh-adv-disable-confirm{margin:8px 0;padding:8px 10px;border-radius:8px;border:1px solid color-mix(in srgb,var(--dsw-alias-state-warn-primary) 40%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 8%,transparent);font-size:12px}
       .dsh-adv-disable-confirm-actions{display:flex;gap:8px;margin-top:8px}
       .dsh-adv-pill-name{overflow:hidden;text-overflow:ellipsis}
-      .dsh-adv-pill-tag{font-size:10px;padding:1px 5px;border-radius:999px;background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#2ea8fb) 14%,transparent);color:var(--dsw-alias-state-business-primary,#2ea8fb);flex:none}
-      .dsh-adv-pill-tag[data-warn=true]{background:color-mix(in srgb,var(--dsw-alias-state-warning-primary,#d97706) 15%,transparent);color:var(--dsw-alias-state-warning-primary,#d97706)}
-      .dsh-adv-dot{width:6px;height:6px;border-radius:999px;background:var(--dsw-alias-state-business-primary,#2ea8fb);flex:none;animation:dsh-adv-pulse 1.2s ease-in-out infinite}
+      .dsh-adv-pill-tag{font-size:10px;padding:1px 5px;border-radius:999px;background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 14%,transparent);color:var(--dsw-alias-state-business-primary);flex:none}
+      .dsh-adv-pill-tag[data-warn=true]{background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 15%,transparent);color:var(--dsw-alias-state-warn-primary)}
+      .dsh-adv-dot{width:6px;height:6px;border-radius:999px;background:var(--dsw-alias-state-business-primary);flex:none;animation:dsh-adv-pulse 1.2s ease-in-out infinite}
       @keyframes dsh-adv-pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.82)}}
 
-      .dsh-adv-menu-cell{box-sizing:border-box;border-radius:var(--dsw-radius-md,8px);width:auto;min-width:100%;height:34px;color:var(--dsw-alias-label-primary,inherit);cursor:pointer;text-align:left;background:0 0;border:none;outline:none;align-items:center;gap:6px;padding:0 8px;font:inherit;font-size:13px;line-height:20px;display:flex}
-      .dsh-adv-menu-cell:hover,.dsh-adv-menu-cell:focus-visible{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12))}
+      .dsh-adv-menu-cell{box-sizing:border-box;border-radius:var(--dsw-radius-md);width:auto;min-width:100%;height:34px;color:var(--dsw-alias-label-primary);cursor:pointer;text-align:left;background:0 0;border:none;outline:none;align-items:center;gap:6px;padding:0 8px;font:inherit;font-size:13px;line-height:20px;display:flex}
+      .dsh-adv-menu-cell:hover,.dsh-adv-menu-cell:focus-visible{background:var(--dsw-alias-interactive-bg-hover)}
       .dsh-adv-menu-cell:disabled{opacity:.5;cursor:default}
       .dsh-adv-menu-label{white-space:nowrap;flex:none}
-      .dsh-adv-menu-val{text-overflow:ellipsis;white-space:nowrap;text-align:right;min-width:0;color:var(--dsw-alias-label-tertiary,#888);flex:auto;overflow:hidden;font-size:12px}
-      .dsh-adv-menu-chev{width:12px;height:12px;color:var(--dsw-alias-menu-icon,var(--dsw-alias-label-tertiary,#888));flex:none}
+      .dsh-adv-menu-val{text-overflow:ellipsis;white-space:nowrap;text-align:right;min-width:0;color:var(--dsw-alias-label-tertiary);flex:auto;overflow:hidden;font-size:12px}
+      .dsh-adv-menu-chev{width:12px;height:12px;color:var(--dsw-alias-menu-icon);flex:none}
 
-      .dsh-adv-dock{display:flex;align-items:center;gap:8px;padding:6px 12px;margin-bottom:6px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.22));background:var(--dsw-alias-bg-module-platform,rgba(127,127,127,.06));font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary,#666)}
+      .dsh-adv-dock{display:flex;align-items:center;gap:8px;padding:6px 12px;margin-bottom:6px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-module-platform);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
       .dsh-adv-dock-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       .dsh-adv-dock-close{border:0;background:transparent;color:inherit;cursor:pointer;font-size:14px;padding:0 4px;border-radius:6px;opacity:.75}
-      .dsh-adv-dock-close:hover{opacity:1;background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12))}
-      .dsh-adv-dock-cancel{border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.3));background:transparent;color:inherit;border-radius:7px;padding:1px 8px;font:inherit;font-size:11px;cursor:pointer;flex:none}
-      .dsh-adv-dock-cancel:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12))}
-      .dsh-adv-dock[data-state=cancelled]{border-color:var(--dsw-alias-border-l2,rgba(127,127,127,.22));color:var(--dsw-alias-label-tertiary,#888)}
+      .dsh-adv-dock-close:hover{opacity:1;background:var(--dsw-alias-interactive-bg-hover)}
+      .dsh-adv-dock-cancel{border:1px solid var(--dsw-alias-border-l2);background:transparent;color:inherit;border-radius:7px;padding:1px 8px;font:inherit;font-size:11px;cursor:pointer;flex:none}
+      .dsh-adv-dock-cancel:hover{background:var(--dsw-alias-interactive-bg-hover)}
+      .dsh-adv-dock[data-state=cancelled]{border-color:var(--dsw-alias-border-l2);color:var(--dsw-alias-label-tertiary)}
       .dsh-adv-review-now{flex:none}
 
       .dsh-adv-overlay{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;background:rgba(0,0,0,.38);padding:16px;box-sizing:border-box}
-      .dsh-adv-dialog{width:min(540px,calc(100vw - 32px));height:min(88vh,760px);max-height:calc(100vh - 32px);box-sizing:border-box;display:flex;flex-direction:column;overflow-x:hidden;overflow-y:auto;border-radius:16px;background:var(--dsw-alias-bg-module-platform,#fff);color:var(--dsw-alias-label-primary,#111);box-shadow:0 24px 64px rgba(0,0,0,.32);border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.22))}
-      .dsh-adv-head{flex:none;display:flex;align-items:flex-start;gap:12px;padding:14px 20px 10px;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.12))}
+      .dsh-adv-dialog{width:min(540px,calc(100vw - 32px));height:min(88vh,760px);max-height:calc(100vh - 32px);min-height:0;box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-primary);box-shadow:0 24px 64px rgba(0,0,0,.32);border:1px solid var(--dsw-alias-border-l2)}
+      .dsh-adv-head{flex:none;display:flex;align-items:flex-start;gap:12px;padding:14px 20px 10px;border-bottom:1px solid var(--dsw-alias-border-l1)}
       .dsh-adv-head h2{margin:0;font-size:16px;font-weight:600;line-height:22px}
-      .dsh-adv-head p{margin:4px 0 0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary,#666)}
-      .dsh-adv-close{margin-left:auto;border:0;background:transparent;color:var(--dsw-alias-label-secondary,#666);font-size:18px;line-height:24px;cursor:pointer;border-radius:8px;padding:0 6px}
-      .dsh-adv-close:hover,.dsh-adv-close:focus-visible{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12));outline:none}
+      .dsh-adv-head p{margin:4px 0 0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
+      .dsh-adv-close{margin-left:auto;border:0;background:transparent;color:var(--dsw-alias-label-secondary);font-size:18px;line-height:24px;cursor:pointer;border-radius:8px;padding:0 6px}
+      .dsh-adv-close:hover,.dsh-adv-close:focus-visible{background:var(--dsw-alias-interactive-bg-hover);outline:none}
 
-      .dsh-adv-controls{flex:0 1 auto;min-height:min(110px,24vh);max-height:min(36vh,260px);overflow-y:auto;overscroll-behavior:contain;padding:12px 20px;display:flex;flex-direction:column;gap:10px;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.12));background:var(--dsw-alias-bg-base,transparent)}
+      .dsh-adv-statusbar{flex:none;display:flex;align-items:center;gap:10px;min-width:0;padding:8px 20px;border-bottom:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base)}
+      .dsh-adv-status-main{display:flex;align-items:center;gap:6px;flex:1 1 auto;min-width:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);white-space:nowrap;overflow:hidden}
+      .dsh-adv-status-dot{width:8px;height:8px;border-radius:999px;flex:none;box-sizing:border-box;border:1.5px solid var(--dsw-alias-label-tertiary);background:transparent}
+      .dsh-adv-statusbar[data-enabled=true] .dsh-adv-status-dot{border-color:var(--dsw-alias-state-business-primary);background:var(--dsw-alias-state-business-primary)}
+      .dsh-adv-status-seat{flex:none;font-weight:600;color:var(--dsw-alias-label-primary)}
+      .dsh-adv-status-state{flex:none}
+      .dsh-adv-statusbar[data-enabled=true] .dsh-adv-status-state{color:var(--dsw-alias-state-business-primary)}
+      .dsh-adv-status-sep{flex:none;color:var(--dsw-alias-label-tertiary)}
+      .dsh-adv-status-model{flex:0 1 auto;min-width:0;border:0;padding:0;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-weight:600;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .dsh-adv-status-model:hover{text-decoration:underline}
+      .dsh-adv-status-model:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px;border-radius:4px}
+      .dsh-adv-status-meta{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+      .dsh-adv-switch{position:relative;flex:none;width:36px;height:20px;box-sizing:border-box;padding:0;border-radius:999px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-interactive-bg-hover);cursor:pointer;transition:background-color .15s,border-color .15s}
+      .dsh-adv-switch-thumb{position:absolute;top:2px;left:2px;display:block;width:14px;height:14px;border-radius:999px;background:var(--dsw-alias-label-secondary);transition:transform .15s,background-color .15s}
+      .dsh-adv-switch[aria-checked=true]{background:var(--dsw-alias-state-business-primary);border-color:var(--dsw-alias-state-business-primary)}
+      .dsh-adv-switch[aria-checked=true] .dsh-adv-switch-thumb{transform:translateX(16px);background:var(--dsw-alias-label-on-color)}
+      .dsh-adv-switch:hover{border-color:var(--dsw-alias-state-business-primary)}
+      .dsh-adv-switch:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
+      .dsh-adv-switch:disabled{opacity:.5;cursor:default}
+      .dsh-adv-tab-reason{flex:none;padding:5px 20px 6px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);background:var(--dsw-alias-bg-base);border-bottom:1px solid var(--dsw-alias-border-l1)}
+      .dsh-adv-tab[aria-disabled=true]{color:var(--dsw-alias-label-tertiary);cursor:not-allowed}
+      .dsh-adv-tab[aria-disabled=true]:hover{background:transparent}
 
-      .dsh-adv-controls>*{flex-shrink:0}
-      .dsh-adv-scope{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--dsw-alias-label-secondary,#666)}
+      .dsh-adv-body{flex:1 1 0%;min-height:0;min-width:0;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column}
+      .dsh-adv-overview{padding:12px 20px 16px;gap:12px}
+      .dsh-adv-overview>*{flex-shrink:0}
+      .dsh-adv-models{padding:0}
+      .dsh-adv-models>*{flex-shrink:0}
+      .dsh-adv-models-head{display:flex;align-items:center;gap:10px;padding:10px 20px 0}
+      .dsh-adv-models-title{font-size:13px;font-weight:600;color:var(--dsw-alias-label-primary)}
+      .dsh-adv-back-btn{flex:none}
+      .dsh-adv-model-row{display:flex;align-items:center;gap:8px;width:100%;box-sizing:border-box;padding:10px 12px;border-radius:var(--dsw-radius-md);border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:20px;text-align:left;cursor:pointer}
+      .dsh-adv-model-row:hover{background:var(--dsw-alias-interactive-bg-hover)}
+      .dsh-adv-model-row:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
+      .dsh-adv-model-row-main{display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 auto}
+      .dsh-adv-field-label{flex:none;font-size:12px;color:var(--dsw-alias-label-secondary)}
+      .dsh-adv-model-row-value{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+      .dsh-adv-model-row-action{flex:none;font-size:11px;color:var(--dsw-alias-label-tertiary)}
+      .dsh-adv-field{display:flex;flex-direction:column;gap:4px}
+      .dsh-adv-advanced{display:flex;flex-direction:column;gap:8px;margin-top:2px;padding-top:8px;border-top:1px solid var(--dsw-alias-border-l1)}
+      .dsh-adv-advanced>summary{cursor:pointer;user-select:none;font-size:12px;line-height:18px;font-weight:600;color:var(--dsw-alias-label-secondary)}
+      .dsh-adv-advanced>summary:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px;border-radius:4px}
+      .dsh-adv-advanced[open]>summary{color:var(--dsw-alias-label-primary)}
+      .dsh-adv-advanced-body{display:flex;flex-direction:column;gap:10px;padding-top:8px}
+      .dsh-adv-advanced-body>*{flex-shrink:0}
+      .dsh-adv-history-row{display:flex;align-items:flex-start;gap:8px}
+      .dsh-adv-history-row>:first-child{flex:1 1 auto;min-width:0}
+      .dsh-adv-recent-title{font-size:11px;line-height:18px;color:var(--dsw-alias-label-tertiary)}
+      .dsh-adv-more{position:relative;flex:none;margin-left:auto}
+      .dsh-adv-more-trigger{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:var(--dsw-radius-sm);cursor:pointer;user-select:none;list-style:none;font-size:14px;line-height:1;color:var(--dsw-alias-label-secondary)}
+      .dsh-adv-more-trigger::-webkit-details-marker{display:none}
+      .dsh-adv-more-trigger:hover,.dsh-adv-more[open] .dsh-adv-more-trigger{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+      .dsh-adv-more-trigger:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
+      .dsh-adv-more-list{position:absolute;right:0;top:28px;z-index:2;min-width:132px;padding:4px;display:flex;flex-direction:column;gap:2px;border-radius:var(--dsw-radius-sm);border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-module-platform);box-shadow:0 8px 24px rgba(0,0,0,.18)}
+      .dsh-adv-more-list .dsh-adv-btn{text-align:left;white-space:nowrap;border-color:transparent}
+      .dsh-adv-icon-btn{flex:none;display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;padding:0;border-radius:var(--dsw-radius-sm)}
+      .dsh-adv-search-row{display:flex;align-items:center;gap:8px}
+      .dsh-adv-search-row .dsh-adv-search{flex:1 1 auto;width:auto;min-width:0}
+      .dsh-adv-scope{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--dsw-alias-label-secondary)}
       .dsh-adv-scope-actions{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
-      .dsh-adv-checklabel{display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:var(--dsw-alias-label-primary,inherit);user-select:none}
+      .dsh-adv-checklabel{display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:var(--dsw-alias-label-primary);user-select:none}
       .dsh-adv-seg-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-      .dsh-adv-seg-title{font-size:12px;color:var(--dsw-alias-label-secondary,#666);min-width:56px}
-      .dsh-adv-seg{display:inline-flex;padding:2px;border-radius:9px;background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.1));gap:2px}
-      .dsh-adv-seg-btn{border:0;background:transparent;color:var(--dsw-alias-label-secondary,#666);border-radius:7px;padding:4px 10px;font:inherit;font-size:12px;cursor:pointer;transition:background-color .12s,color .12s}
-      .dsh-adv-seg-btn[aria-pressed=true]{background:var(--dsw-alias-bg-module-platform,#fff);color:var(--dsw-alias-label-primary,#111);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.12)}
-      .dsh-adv-hint{font-size:11px;color:var(--dsw-alias-label-tertiary,#888);line-height:16px}
+      .dsh-adv-seg-title{font-size:12px;color:var(--dsw-alias-label-secondary);min-width:56px}
+      .dsh-adv-seg{display:inline-flex;padding:2px;border-radius:9px;background:var(--dsw-alias-interactive-bg-hover);gap:2px}
+      .dsh-adv-seg-btn{border:0;background:transparent;color:var(--dsw-alias-label-secondary);border-radius:7px;padding:4px 10px;font:inherit;font-size:12px;cursor:pointer;transition:background-color .12s,color .12s}
+      .dsh-adv-seg-btn[aria-pressed=true]{background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-primary);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.12)}
+      .dsh-adv-hint{font-size:11px;color:var(--dsw-alias-label-tertiary);line-height:16px}
       .dsh-adv-intervals{display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap}
-      .dsh-adv-int-btn{border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.25));background:transparent;color:inherit;border-radius:7px;padding:2px 8px;font:inherit;font-size:11px;cursor:pointer}
-      .dsh-adv-int-btn[aria-pressed=true]{border-color:var(--dsw-alias-state-business-primary,#2ea8fb);color:var(--dsw-alias-state-business-primary,#2ea8fb);background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#2ea8fb) 10%,transparent);font-weight:600}
-      .dsh-adv-int-input{width:52px;box-sizing:border-box;border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.25));background:var(--dsw-alias-bg-base,transparent);color:inherit;border-radius:7px;padding:2px 6px;font:inherit;font-size:11px;outline:none;text-align:center}
-      .dsh-adv-int-input:focus{border-color:var(--dsw-alias-state-business-primary,#2ea8fb)}
-      .dsh-adv-guidelines-area{width:100%;box-sizing:border-box;min-height:52px;max-height:100px;margin-top:4px;resize:vertical;border-radius:8px;border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.25));background:var(--dsw-alias-bg-base,transparent);color:inherit;padding:6px 8px;font:inherit;font-size:12px;line-height:17px;outline:none}
-      .dsh-adv-guidelines-area:focus{border-color:var(--dsw-alias-state-business-primary,#2ea8fb)}
+      .dsh-adv-int-btn{border:1px solid var(--dsw-alias-border-l2);background:transparent;color:inherit;border-radius:7px;padding:2px 8px;font:inherit;font-size:11px;cursor:pointer}
+      .dsh-adv-int-btn[aria-pressed=true]{border-color:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-state-business-primary);background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 10%,transparent);font-weight:600}
+      .dsh-adv-int-input{width:52px;box-sizing:border-box;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);color:inherit;border-radius:7px;padding:2px 6px;font:inherit;font-size:11px;outline:none;text-align:center}
+      .dsh-adv-int-input:focus{border-color:var(--dsw-alias-state-business-primary)}
+      .dsh-adv-guidelines-area{width:100%;box-sizing:border-box;min-height:52px;max-height:100px;margin-top:4px;resize:vertical;border-radius:8px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);color:inherit;padding:6px 8px;font:inherit;font-size:12px;line-height:17px;outline:none}
+      .dsh-adv-guidelines-area:focus{border-color:var(--dsw-alias-state-business-primary)}
       .dsh-adv-guidelines{display:flex;flex-direction:column;gap:4px}
       .dsh-adv-guidelines-foot{display:flex;justify-content:flex-end;margin-top:4px}
       .dsh-adv-chips{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-top:2px}
-      .dsh-adv-chips-label{font-size:11px;color:var(--dsw-alias-label-tertiary,#888);margin-right:2px}
+      .dsh-adv-chips-label{font-size:11px;color:var(--dsw-alias-label-tertiary);margin-right:2px}
       .dsh-adv-chip{cursor:pointer}
 
       .dsh-adv-search-wrap{flex:none;padding:10px 20px 6px}
-      .dsh-adv-search{width:100%;box-sizing:border-box;border-radius:9px;border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.25));background:var(--dsw-alias-bg-base,transparent);color:inherit;padding:7px 10px;font:inherit;font-size:13px;outline:none}
-      .dsh-adv-search:focus{border-color:var(--dsw-alias-state-business-primary,#2ea8fb)}
+      .dsh-adv-search{width:100%;box-sizing:border-box;border-radius:9px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);color:inherit;padding:7px 10px;font:inherit;font-size:13px;outline:none}
+      .dsh-adv-search:focus{border-color:var(--dsw-alias-state-business-primary)}
 
-      .dsh-adv-list{flex:1 1 220px;min-height:min(200px,34vh);overflow-y:auto;overscroll-behavior:contain;padding:4px 0 8px}
-      .dsh-adv-status{padding:10px 20px;font-size:12px;color:var(--dsw-alias-label-secondary,#666)}
-      .dsh-adv-error{flex:none;padding:6px 20px;font-size:12px;color:var(--dsw-alias-state-error-primary,#d33)}
+      .dsh-adv-list{padding:4px 0 8px}
+      .dsh-adv-status{padding:10px 20px;font-size:12px;color:var(--dsw-alias-label-secondary)}
+      .dsh-adv-error{flex:none;padding:6px 20px;font-size:12px;color:var(--dsw-alias-state-error-primary)}
       .dsh-adv-group{padding:4px 0 6px}
-      .dsh-adv-group h3{margin:0;padding:6px 20px 4px;font-size:11px;font-weight:600;letter-spacing:.02em;text-transform:uppercase;color:var(--dsw-alias-label-tertiary,#888)}
+      .dsh-adv-group h3{margin:0;padding:6px 20px 4px;font-size:11px;font-weight:600;letter-spacing:.02em;text-transform:uppercase;color:var(--dsw-alias-label-tertiary)}
       .dsh-adv-row{display:flex;align-items:center;gap:10px;width:100%;border:0;background:transparent;color:inherit;text-align:left;padding:8px 20px;font:inherit;font-size:13px;line-height:18px;cursor:pointer}
-      .dsh-adv-row:hover,.dsh-adv-row:focus-visible{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.1));outline:none}
-      .dsh-adv-row[aria-current=true]{background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#2ea8fb) 7%,transparent)}
-      .dsh-adv-row[data-active=true]{background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#2ea8fb) 13%,transparent)}
+      .dsh-adv-row:hover,.dsh-adv-row:focus-visible{background:var(--dsw-alias-interactive-bg-hover);outline:none}
+      .dsh-adv-row[aria-current=true]{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 7%,transparent)}
+      .dsh-adv-row[data-active=true]{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 13%,transparent)}
       .dsh-adv-reset{padding:2px 8px;font-size:11px}
-      .dsh-adv-recent{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary,#888)}
+      .dsh-adv-recent{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
       .dsh-adv-recent summary{cursor:pointer;user-select:none}
-      .dsh-adv-recent-item{padding:2px 0;color:var(--dsw-alias-label-secondary,#666);white-space:normal;word-break:break-word}
-      .dsh-adv-recent-entry{padding:2px 0;color:var(--dsw-alias-label-secondary,#666)}
+      .dsh-adv-recent-item{padding:2px 0;color:var(--dsw-alias-label-secondary);white-space:normal;word-break:break-word}
+      .dsh-adv-recent-entry{padding:2px 0;color:var(--dsw-alias-label-secondary)}
       .dsh-adv-recent-entry summary{cursor:pointer;user-select:none}
-      .dsh-adv-recent-meta{padding:2px 0 0 10px;color:var(--dsw-alias-label-tertiary,#888);font-size:10px}
-      .dsh-adv-recent-body{padding:4px 0 4px 10px;color:var(--dsw-alias-label-secondary,#666);white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto}
-      .dsh-adv-requirements-list{padding:2px 0;max-height:160px;overflow:auto}
+      .dsh-adv-recent-meta{padding:2px 0 0 10px;color:var(--dsw-alias-label-tertiary);font-size:10px}
+      .dsh-adv-recent-body{padding:4px 0 4px 10px;color:var(--dsw-alias-label-secondary);white-space:pre-wrap;word-break:break-word}
+      .dsh-adv-requirements-list{padding:2px 0}
       .dsh-adv-row-main{display:flex;flex-direction:column;min-width:0;flex:1}
       .dsh-adv-row-top{display:flex;align-items:center;gap:6px;min-width:0}
       .dsh-adv-row-name{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       .dsh-adv-row[aria-current=true] .dsh-adv-row-name{font-weight:600}
-      .dsh-adv-badge{font-size:10px;padding:1px 5px;border-radius:5px;border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.25));color:var(--dsw-alias-label-secondary,#666);flex:none}
-      .dsh-adv-badge[data-warn=true]{border-color:color-mix(in srgb,var(--dsw-alias-state-warning-primary,#b45309) 45%,transparent);color:var(--dsw-alias-state-warning-primary,#b45309)}
-      .dsh-adv-tool{margin:2px 0;border-radius:10px;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.18));background:var(--dsw-alias-bg-module-platform,transparent);font-size:12px;line-height:18px}
+      .dsh-adv-badge{font-size:10px;padding:1px 5px;border-radius:5px;border:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary);flex:none}
+      .dsh-adv-badge[data-warn=true]{border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 45%,transparent);color:var(--dsw-alias-state-warn-primary)}
+      .dsh-adv-tool{margin:2px 0;border-radius:10px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-module-platform);font-size:12px;line-height:18px}
       .dsh-adv-tool-head{display:flex;align-items:center;gap:8px;width:100%;border:0;background:transparent;color:inherit;text-align:left;padding:7px 11px;font:inherit;cursor:pointer;border-radius:10px}
-      .dsh-adv-tool-head:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.08))}
-      .dsh-adv-tool-title{font-weight:600;color:var(--dsw-alias-label-primary,inherit);flex:none}
-      .dsh-adv-tool-meta{color:var(--dsw-alias-label-secondary,#666);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
-      .dsh-adv-tool-body{padding:8px 12px 10px;border-top:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.12));display:flex;flex-direction:column;gap:8px}
-      .dsh-adv-tool-sec{font-size:11px;font-weight:600;color:var(--dsw-alias-label-tertiary,#888);margin-bottom:2px}
-      .dsh-adv-tool-pre{margin:0;white-space:pre-wrap;word-break:break-word;font-size:12px;line-height:19px;color:var(--dsw-alias-label-primary,inherit)}
-      .dsh-adv-id{font-size:11px;color:var(--dsw-alias-label-tertiary,#888);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-      .dsh-adv-check{margin-left:auto;color:var(--dsw-alias-state-business-primary,#2ea8fb);font-size:13px;font-weight:700;flex:none}
-      .dsh-adv-spend{font-size:11px;color:var(--dsw-alias-label-tertiary,#888);line-height:16px}
-      .dsh-adv-warn{font-size:11px;line-height:16px;color:var(--dsw-alias-state-warning-primary,#b45309)}
-      .dsh-adv-dock[data-state=unavailable]{border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary,#d33) 40%,transparent);color:var(--dsw-alias-state-error-primary,#d33)}
+      .dsh-adv-tool-head:hover{background:var(--dsw-alias-interactive-bg-hover)}
+      .dsh-adv-tool-title{font-weight:600;color:var(--dsw-alias-label-primary);flex:none}
+      .dsh-adv-tool-meta{color:var(--dsw-alias-label-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
+      .dsh-adv-tool-body{padding:8px 12px 10px;border-top:1px solid var(--dsw-alias-border-l1);display:flex;flex-direction:column;gap:8px}
+      .dsh-adv-tool-sec{font-size:11px;font-weight:600;color:var(--dsw-alias-label-tertiary);margin-bottom:2px}
+      .dsh-adv-tool-pre{margin:0;white-space:pre-wrap;word-break:break-word;font-size:12px;line-height:19px;color:var(--dsw-alias-label-primary)}
+      .dsh-adv-id{font-size:11px;color:var(--dsw-alias-label-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .dsh-adv-check{margin-left:auto;color:var(--dsw-alias-state-business-primary);font-size:13px;font-weight:700;flex:none}
+      .dsh-adv-spend{font-size:11px;color:var(--dsw-alias-label-tertiary);line-height:16px}
+      .dsh-adv-warn{font-size:11px;line-height:16px;color:var(--dsw-alias-state-warn-primary)}
+      .dsh-adv-dock[data-state=unavailable]{border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 40%,transparent);color:var(--dsw-alias-state-error-primary)}
       .dsh-adv-efforts{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:4px 20px 8px 20px}
-      .dsh-adv-efforts-lbl{font-size:11px;color:var(--dsw-alias-label-tertiary,#888)}
-      .dsh-adv-effort-btn{border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.25));background:transparent;color:inherit;border-radius:999px;padding:2px 9px;font:inherit;font-size:11px;cursor:pointer}
-      .dsh-adv-effort-btn[aria-pressed=true]{border-color:var(--dsw-alias-state-business-primary,#2ea8fb);color:var(--dsw-alias-state-business-primary,#2ea8fb);background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#2ea8fb) 12%,transparent);font-weight:600}
+      .dsh-adv-efforts-lbl{font-size:11px;color:var(--dsw-alias-label-tertiary)}
+      .dsh-adv-effort-btn{border:1px solid var(--dsw-alias-border-l2);background:transparent;color:inherit;border-radius:999px;padding:2px 9px;font:inherit;font-size:11px;cursor:pointer}
+      .dsh-adv-effort-btn[aria-pressed=true]{border-color:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-state-business-primary);background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 12%,transparent);font-weight:600}
 
-      .dsh-adv-foot{flex:none;display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:10px 20px 14px;border-top:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.12))}
-      .dsh-adv-btn{border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.3));background:transparent;color:inherit;border-radius:9px;padding:6px 12px;font:inherit;font-size:12px;cursor:pointer}
-      .dsh-adv-btn:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.1))}
+      .dsh-adv-foot{flex:none;display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:10px 20px 14px;border-top:1px solid var(--dsw-alias-border-l1)}
+      .dsh-adv-btn{border:1px solid var(--dsw-alias-border-l2);background:transparent;color:inherit;border-radius:9px;padding:6px 12px;font:inherit;font-size:12px;cursor:pointer}
+      .dsh-adv-btn:hover{background:var(--dsw-alias-interactive-bg-hover)}
       .dsh-adv-btn:disabled{opacity:.5;cursor:default}
-      .dsh-adv-tabs{flex:none;display:flex;gap:4px;padding:8px 20px 0;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.12));background:var(--dsw-alias-bg-base,transparent)}
-      .dsh-adv-tab{border:0;background:transparent;color:var(--dsw-alias-label-secondary,#666);padding:6px 12px;font:inherit;font-size:12px;cursor:pointer;border-bottom:2px solid transparent;border-radius:6px 6px 0 0}
-      .dsh-adv-tab[aria-selected=true]{color:var(--dsw-alias-label-primary,inherit);border-bottom-color:var(--dsw-alias-state-business-primary,#2ea8fb);font-weight:600}
-      .dsh-adv-tab:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.1))}
-      .dsh-adv-chat{flex:1 1 0%;min-height:0;display:flex;flex-direction:column;gap:8px;padding:12px 20px 14px;overflow-y:auto}
+      .dsh-adv-primary{border-color:transparent;background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);font-weight:600}
+      .dsh-adv-primary:hover{background:var(--dsw-alias-button-primary-hover)}
+      .dsh-adv-primary:active{background:var(--dsw-alias-button-primary-dimmed)}
+      .dsh-adv-primary:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
+      .dsh-adv-primary:disabled{opacity:.5;cursor:default;background:var(--dsw-alias-button-primary-dimmed);color:var(--dsw-alias-label-primary-foreground)}
+      .dsh-adv-tabs{flex:none;display:flex;gap:4px;padding:8px 20px 0;border-bottom:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base)}
+      .dsh-adv-tab{border:0;background:transparent;color:var(--dsw-alias-label-secondary);padding:6px 12px;font:inherit;font-size:12px;cursor:pointer;border-bottom:2px solid transparent;border-radius:6px 6px 0 0}
+      .dsh-adv-tab[aria-selected=true]{color:var(--dsw-alias-label-primary);border-bottom-color:var(--dsw-alias-state-business-primary);font-weight:600}
+      .dsh-adv-tab:hover{background:var(--dsw-alias-interactive-bg-hover)}
+      .dsh-adv-chat{flex:1 1 0%;min-height:0;display:flex;flex-direction:column;gap:8px;padding:12px 20px 14px;overflow:hidden}
       .dsh-adv-chat>*{flex-shrink:0}
-      .dsh-adv-chat-list{flex:1 1 0%;min-height:100px;max-height:none;display:flex;flex-direction:column;gap:8px;overflow-y:auto;overscroll-behavior:contain}
+      .dsh-adv-chat-list{flex:1 1 0%;min-height:60px;max-height:none;display:flex;flex-direction:column;gap:8px;overflow-y:auto;overscroll-behavior:contain}
       .dsh-adv-chat-msg{padding:7px 10px;border-radius:9px;font-size:12px;line-height:18px;white-space:pre-wrap;word-break:break-word;max-width:92%}
-      .dsh-adv-chat-msg[data-role=user]{align-self:flex-end;background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#2ea8fb) 12%,transparent);color:var(--dsw-alias-label-primary,inherit)}
-      .dsh-adv-chat-msg[data-role=assistant]{align-self:flex-start;background:var(--dsw-alias-bg-module-platform,rgba(127,127,127,.06));border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.14));color:var(--dsw-alias-label-primary,inherit)}
-      .dsh-adv-chat-role{font-size:10px;font-weight:600;color:var(--dsw-alias-label-tertiary,#888);margin-bottom:2px}
+      .dsh-adv-chat-msg[data-role=user]{align-self:flex-end;background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 12%,transparent);color:var(--dsw-alias-label-primary)}
+      .dsh-adv-chat-msg[data-role=assistant]{align-self:flex-start;background:var(--dsw-alias-bg-module-platform);border:1px solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-primary)}
+      .dsh-adv-chat-role{font-size:10px;font-weight:600;color:var(--dsw-alias-label-tertiary);margin-bottom:2px}
       .dsh-adv-chat-foot{display:flex;align-items:center;gap:6px;justify-content:flex-end;flex-wrap:wrap}
       .dsh-adv-entry-actions,.dsh-adv-tool-actions,.dsh-adv-dock-actions{display:flex;align-items:center;gap:4px;flex-wrap:wrap;padding:4px 0 0}
-      .dsh-adv-action-btn{border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.28));background:transparent;color:inherit;border-radius:7px;padding:1px 8px;font:inherit;font-size:11px;line-height:18px;cursor:pointer;flex:none}
-      .dsh-adv-action-btn:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12))}
-      .dsh-adv-action-btn[data-kind=adopt]{border-color:color-mix(in srgb,var(--dsw-alias-state-success-primary,#16a34a) 45%,transparent);color:var(--dsw-alias-state-success-primary,#16a34a)}
+      .dsh-adv-action-btn{border:1px solid var(--dsw-alias-border-l2);background:transparent;color:inherit;border-radius:7px;padding:1px 8px;font:inherit;font-size:11px;line-height:18px;cursor:pointer;flex:none}
+      .dsh-adv-action-btn:hover{background:var(--dsw-alias-interactive-bg-hover)}
+      .dsh-adv-action-btn[data-kind=adopt]{border-color:color-mix(in srgb,var(--dsw-alias-state-success-primary) 45%,transparent);color:var(--dsw-alias-state-success-primary)}
       .dsh-adv-action-btn:disabled{opacity:.55;cursor:default}
-      .dsh-adv-action-done{font-size:11px;color:var(--dsw-alias-label-tertiary,#888);padding:3px 0 0}
-      .dsh-adv-dock[data-state=advice]{border-color:color-mix(in srgb,var(--dsw-alias-state-warning-primary,#b45309) 45%,transparent);color:var(--dsw-alias-state-warning-primary,#b45309)}
-      .dsh-adv-dock[data-state=blocker]{border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary,#d33) 55%,transparent);color:var(--dsw-alias-state-error-primary,#d33)}
+      .dsh-adv-action-done{font-size:11px;color:var(--dsw-alias-label-tertiary);padding:3px 0 0}
+      .dsh-adv-dock[data-state=advice]{border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 45%,transparent);color:var(--dsw-alias-state-warn-primary)}
+      .dsh-adv-dock[data-state=blocker]{border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 55%,transparent);color:var(--dsw-alias-state-error-primary)}
       .dsh-adv-notify{display:flex;flex-direction:column;gap:2px}
-      .dsh-adv-notify-status{font-size:11px;color:var(--dsw-alias-label-tertiary,#888);line-height:16px}
+      .dsh-adv-notify-status{font-size:11px;color:var(--dsw-alias-label-tertiary);line-height:16px}
     `
 
     function AdvisorGlyph(props) {
@@ -583,6 +664,23 @@ window.__ModuleLoader__.load({
         'aria-hidden': true,
         ...props,
       }, h('path', { d: 'M6 3.5L10.5 8L6 12.5' }))
+    }
+
+    function RefreshGlyph(props) {
+      return h('svg', {
+        viewBox: '0 0 16 16',
+        width: 15,
+        height: 15,
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.5,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': true,
+        ...props,
+      },
+      h('path', { d: 'M13.5 8a5.5 5.5 0 1 1-1.61-3.89' }),
+      h('path', { d: 'M13.5 2.6v2.9h-2.9' }))
     }
 
     function formatContext(ctxWin) {
@@ -714,6 +812,10 @@ window.__ModuleLoader__.load({
       // v0.10.0: dialog tab state lives in the store (shared across hosts and
       // usable from tests through the store seam).
       let dialogTab = 'settings'
+      // v1.3.0: the settings tab has two views — the slim overview and the
+      // dedicated model picker. Navigation lives next to dialogTab so opening
+      // the dialog, switching tabs and tests all share one source of truth.
+      let dialogView = 'overview'
       let dialogChatRound
       let dialogChatPrefill = ''
 
@@ -1435,6 +1537,7 @@ window.__ModuleLoader__.load({
         dialogOpen = true
         dialogReturnFocus = triggerEl
         dialogTab = options.tab === 'chat' ? 'chat' : 'settings'
+        dialogView = 'overview'
         dialogChatRound = typeof options.round === 'number' ? options.round : undefined
         dialogChatPrefill = typeof options.prefill === 'string' ? options.prefill : ''
         if (typeof sessionId === 'string' && sessionId.length > 0) chatSeq.set(sessionId, (chatSeq.get(sessionId) ?? 0) + 1)
@@ -1457,9 +1560,19 @@ window.__ModuleLoader__.load({
         }
       }
 
+      /** v1.3.0: switch between the settings overview and the model picker. */
+      function setDialogView(view) {
+        const next = view === 'models' ? 'models' : 'overview'
+        if (next === dialogView) return
+        dialogView = next
+        emit()
+      }
+
       function setDialogTab(tab, options = {}) {
         const switching = (tab === 'chat' ? 'chat' : 'settings') !== dialogTab
         dialogTab = tab === 'chat' ? 'chat' : 'settings'
+        // Opening the Settings tab always lands on the slim overview.
+        if (dialogTab === 'settings') dialogView = 'overview'
         if (options.round !== undefined) dialogChatRound = options.round
         if (options.prefill !== undefined) dialogChatPrefill = options.prefill
         // Opening the chat tab directly with no round reference starts clean;
@@ -1612,6 +1725,8 @@ window.__ModuleLoader__.load({
         getLocale: () => activeLocaleTag,
         setDialogTab,
         getDialogTab: () => dialogTab,
+        setDialogView,
+        getDialogView: () => dialogView,
         getChatDraft: () => ({ round: dialogChatRound, prefill: dialogChatPrefill }),
         // Editing the textarea consumes only the prefill hint; the referenced
         // advice round stays attached until the question is sent or the chat
@@ -1750,11 +1865,14 @@ window.__ModuleLoader__.load({
       const [exporting, setExporting] = useState(false)
       const dialogRef = useRef(null)
       const searchRef = useRef(null)
+      const summaryRef = useRef(null)
       const listRef = useRef(null)
       const lastDialogOpenRef = useRef(false)
+      const previousViewRef = useRef('overview')
 
       const isPrimary = store.isPrimaryDialogHost(hostId)
       const activeOpen = open && isPrimary
+      const dialogView = store.getDialogView ? store.getDialogView() : 'overview'
 
       // Prefill the side-chat input when opened with a round reference (from
       // the "追问" button). Runs unconditionally before any early return.
@@ -1770,6 +1888,20 @@ window.__ModuleLoader__.load({
         setChatInput('')
         setChatError(undefined)
       }, [activeOpen])
+
+      // v1.3.0 (UI-01): switching between the overview and the model picker
+      // unmounts the control that had focus. Hand focus to the new view's
+      // entry point instead of dropping it on <body>.
+      useEffect(() => {
+        if (!activeOpen) {
+          previousViewRef.current = 'overview'
+          return
+        }
+        if (dialogView === previousViewRef.current) return
+        previousViewRef.current = dialogView
+        if (dialogView === 'models') searchRef.current?.focus?.()
+        else summaryRef.current?.focus?.()
+      }, [activeOpen, dialogView])
 
       useEffect(() => {
         if (!activeOpen) return
@@ -1809,10 +1941,16 @@ window.__ModuleLoader__.load({
             if (focusable.length === 0) return
             const first = focusable[0]
             const last = focusable[focusable.length - 1]
-            if (event.shiftKey && document.activeElement === first) {
+            const active = document.activeElement
+            // The dialog root (tabIndex -1) is the initial focus target; with
+            // it active neither Tab nor Shift+Tab would wrap by default, so
+            // treat the root / an escaped focus as both ends of the ring.
+            const outside = active !== root && typeof root.contains === 'function' && !root.contains(active)
+            const atEdge = active === null || active === undefined || active === root || outside
+            if (event.shiftKey && (atEdge || active === first)) {
               event.preventDefault()
               last.focus()
-            } else if (!event.shiftKey && document.activeElement === last) {
+            } else if (!event.shiftKey && (atEdge || active === last)) {
               event.preventDefault()
               first.focus()
             }
@@ -2135,417 +2273,331 @@ window.__ModuleLoader__.load({
         ]),
       ])
 
-      return ReactDOM.createPortal(
-        h('div', {
-          className: 'dsh-adv-overlay',
-          role: 'presentation',
-          onMouseDown: (e) => {
-            if (e.target === e.currentTarget) store.closeDialog()
-          },
-        }, h('div', {
-          className: 'dsh-adv-dialog',
-          role: 'dialog',
-          'aria-modal': 'true',
-          'aria-label': copy.title,
-          tabIndex: -1,
-          ref: dialogRef,
-        }, [
-          h('div', { className: 'dsh-adv-head', key: 'head' }, [
-            h('div', { key: 'copy' }, [
-              h('h2', { key: 't' }, copy.title),
-              h('p', { key: 'd' }, copy.detail),
-            ]),
-            h('button', {
-              key: 'x',
-              type: 'button',
-              className: 'dsh-adv-close',
-              'aria-label': copy.close,
-              onClick: () => store.closeDialog(),
-            }, '×'),
-          ]),
-          h('div', { className: 'dsh-adv-tabs', key: 'tabs', role: 'tablist' }, [
-            h('button', {
-              key: 'settings',
-              type: 'button',
-              role: 'tab',
-              className: 'dsh-adv-tab',
-              'aria-selected': dialogTab !== 'chat',
-              onClick: () => { if (typeof store.setDialogTab === 'function') store.setDialogTab('settings') },
-            }, copy.tabSettings),
-            h('button', {
-              key: 'chat',
-              type: 'button',
-              role: 'tab',
-              className: 'dsh-adv-tab dsh-adv-chat-tab',
-              'aria-selected': dialogTab === 'chat',
-              disabled: isBlank || current === null || current === undefined || state.enabled !== true,
-              onClick: () => { if (typeof store.setDialogTab === 'function') store.setDialogTab('chat') },
-            }, copy.tabChat),
-          ]),
-          dialogTab === 'chat' ? chatPane : null,
-          dialogTab !== 'chat' ? h('div', { className: 'dsh-adv-controls', key: 'controls' }, [
-            // v1.1.0 (DECOUPLE-5): explicit enable switch, independent of the
-            // saved model. Turning off mid-session asks for confirmation.
-            state.hostMounted === true || state.available === true
-              ? h('div', { className: 'dsh-adv-enable-strip', key: 'enable-strip' }, [
-                  h('div', { className: 'dsh-adv-scope', key: 'enable-row' }, [
-                    h('button', {
-                      key: 'enable',
-                      type: 'button',
-                      className: 'dsh-adv-btn dsh-adv-enable-toggle',
-                      'aria-pressed': state.enabled === true,
-                      'data-enabled': state.enabled === true,
-                      disabled: busy || state.live?.status === 'running' && state.enabled === true,
-                      onClick: () => {
-                        // v1.1.0: the primary toggle applies to THIS session
-                        // (blank or active); the global default is the separate
-                        // checkbox below.
-                        const targetScope = typeof sessionId === 'string' && sessionId.length > 0 ? 'session' : 'global'
-                        if (state.enabled === true) {
-                          if (isBlank) {
-                            void applyPatch({ enabled: false, scope: targetScope }, { alsoDefault: false })
-                          } else {
-                            setConfirmDisable(true)
-                          }
-                          return
-                        }
-                        setConfirmDisable(false)
-                        void applyPatch({ enabled: true, scope: targetScope }, { alsoDefault: false })
-                      },
-                    }, state.enabled === true ? copy.onShort : (isBlank ? copy.enableForNewChat : copy.enableForSession)),
-                    state.hostMounted === true
-                      ? h('label', { className: 'dsh-adv-checklabel', key: 'default-enable' }, [
-                          h('input', {
-                            key: 'cb',
-                            type: 'checkbox',
-                            className: 'dsh-adv-default-enable-toggle',
-                            checked: (state.globalEnabled ?? state.defaultEnabled) === true,
-                            disabled: busy,
-                            onChange: (e) => {
-                              const checked = e.target.checked === true
-                              // write through store.update directly: this is an
-                              // explicit global default and never merges with
-                              // the session "also default" checkbox below.
-                              void (async () => {
-                                setBusy(true)
-                                setError(undefined)
-                                try {
-                                  await store.update(sessionId, { enabled: checked, scope: 'global' })
-                                } catch (cause) {
-                                  setError(cause instanceof Error ? cause.message : String(cause))
-                                } finally {
-                                  setBusy(false)
-                                }
-                              })()
-                            },
-                          }),
-                          h('span', { key: 't' }, copy.defaultEnableNew),
-                        ])
-                      : null,
-                  ]),
-                  state.hostMounted === true
-                    ? h('div', { className: 'dsh-adv-hint', key: 'default-enable-hint' }, copy.defaultEnableHint)
-                    : null,
-                  confirmDisable
-                    ? h('div', { className: 'dsh-adv-disable-confirm', key: 'confirm-disable' }, [
-                        h('div', { key: 'warn' }, copy.disableMidSessionWarn),
-                        h('div', { className: 'dsh-adv-disable-confirm-actions', key: 'actions' }, [
-                          h('button', {
-                            key: 'confirm',
-                            type: 'button',
-                            className: 'dsh-adv-btn dsh-adv-disable-confirm-yes',
-                            disabled: busy,
-                            onClick: () => {
-                              setConfirmDisable(false)
-                              void applyPatch({ enabled: false, scope: typeof sessionId === 'string' && sessionId.length > 0 ? 'session' : 'global' }, { alsoDefault: false })
-                            },
-                          }, copy.disableConfirm),
-                          h('button', {
-                            key: 'cancel',
-                            type: 'button',
-                            className: 'dsh-adv-btn dsh-adv-disable-confirm-no',
-                            disabled: busy,
-                            onClick: () => setConfirmDisable(false),
-                          }, copy.disableCancel),
-                        ]),
-                      ])
-                    : null,
-                ])
-              : null,
-            h('div', { className: 'dsh-adv-scope', key: 'scope' }, [
-              h('span', { key: 'lbl' }, isBlank ? copy.scopeBefore : copy.scopeDuring),
-              !isBlank ? h('label', { className: 'dsh-adv-checklabel', key: 'def' }, [
-                h('input', {
-                  key: 'cb',
-                  type: 'checkbox',
-                  checked: alsoDefault,
-                  onChange: (e) => setAlsoDefault(e.target.checked),
-                }),
-                h('span', { key: 'txt' }, copy.alsoDefault),
-              ]) : null,
-              !isBlank && state.hasSessionOverride === true
+      const chatAvailable = !isBlank && current !== null && current !== undefined && state.enabled === true
+      const chatUnavailableText = isBlank
+        ? copy.chatUnavailableBlank
+        : state.enabled !== true
+          ? (current === null || current === undefined ? copy.chatUnavailableBoth : copy.chatUnavailableEnable)
+          : copy.chatUnavailableModel
+      const modeLabel = intervention === 'hybrid' ? copy.hybrid : intervention === 'proactive' ? copy.proactive : copy.onDemand
+      const currentModelName = current === null || current === undefined ? undefined : resolveDisplayName(state)
+      const modelSummaryText = currentModelName === undefined ? copy.pick : currentModelName
+      const canToggleEnable = state.hostMounted === true || state.available === true
+      const showEnableAction = canToggleEnable && state.enabled !== true
+      const requirementsSectionShown = state.requirements !== undefined
+        && ((state.requirements.items?.length ?? 0) > 0 || requirementsEditing)
+      const requirementsSavePrimary = requirementsSectionShown && !showEnableAction
+      // v1.3.0: exactly one primary action per view — the enable CTA while the
+      // advisor is off (the status bar is shared by overview and model view),
+      // the requirements save while editing, otherwise Done.
+      const footerPrimary = dialogTab !== 'chat' && !showEnableAction
+        && !(dialogView === 'overview' && requirementsEditing && requirementsSectionShown)
+      const toggleEnable = () => {
+        // v1.1.0: the primary toggle applies to THIS conversation (blank or
+        // active); the global default is the separate checkbox.
+        const targetScope = typeof sessionId === 'string' && sessionId.length > 0 ? 'session' : 'global'
+        if (state.enabled === true) {
+          if (isBlank) {
+            void applyPatch({ enabled: false, scope: targetScope }, { alsoDefault: false })
+          } else {
+            setConfirmDisable(true)
+            // The confirmation banner lives in the overview; coming from the
+            // model view we must bring it on screen instead of silently
+            // storing a pending confirmation nobody can see.
+            if (dialogView !== 'overview' && typeof store.setDialogView === 'function') store.setDialogView('overview')
+          }
+          return
+        }
+        setConfirmDisable(false)
+        void applyPatch({ enabled: true, scope: targetScope }, { alsoDefault: false })
+      }
+      const openModels = () => {
+        if (typeof store.setDialogView === 'function') store.setDialogView('models')
+      }
+      const closeModels = () => {
+        if (typeof store.setDialogView === 'function') store.setDialogView('overview')
+      }
+      const refreshModels = () => {
+        void store.load(sessionId, true).catch(e => setError(e instanceof Error ? e.message : String(e)))
+      }
+      const statusControlDisabled = busy || (state.enabled === true && state.live?.status === 'running')
+
+      // UI-03: a fixed one-line status summary right under the title. The
+      // switch is the explicit enable toggle once the advisor is on; while it
+      // is off the same slot carries the real primary "enable" action (UI-04).
+      const statusBar = canToggleEnable
+        ? h('div', {
+            className: 'dsh-adv-statusbar',
+            key: 'statusbar',
+            'data-adv-statusbar': true,
+            'data-enabled': state.enabled === true,
+          }, [
+            h('div', { className: 'dsh-adv-status-main', key: 'main' }, [
+              h('span', { className: 'dsh-adv-status-dot', key: 'dot', 'aria-hidden': true }),
+              h('span', { className: 'dsh-adv-status-seat', key: 'seat' }, copy.seat),
+              h('span', { className: 'dsh-adv-status-state', key: 'state' }, state.enabled === true ? copy.onShort : copy.statusOff),
+              state.enabled === true ? h('span', { className: 'dsh-adv-status-sep', key: 'sep1' }, '·') : null,
+              state.enabled === true
                 ? h('button', {
-                    key: 'reset',
+                    key: 'model',
                     type: 'button',
-                    className: 'dsh-adv-btn dsh-adv-reset',
-                    disabled: busy,
-                    onClick: () => void applyPatch({ reset: true }),
-                  }, copy.followDefault)
+                    className: 'dsh-adv-status-model',
+                    title: copy.modelLabel,
+                    'data-adv-open-models': true,
+                    onClick: openModels,
+                  }, modelSummaryText)
+                : null,
+              state.enabled === true ? h('span', { className: 'dsh-adv-status-sep', key: 'sep2' }, '·') : null,
+              state.enabled === true
+                ? h('span', { className: 'dsh-adv-status-meta', key: 'meta' },
+                    intervention === 'on_demand'
+                      ? modeLabel
+                      : `${modeLabel} · ${copy.everySteps(reviewEverySteps)}`)
                 : null,
             ]),
-            h('div', { className: 'dsh-adv-seg-row', key: 'mode' }, [
-              h('span', { className: 'dsh-adv-seg-title', key: 'lbl' }, copy.interventionLabel),
-              h('div', { className: 'dsh-adv-seg', key: 'seg' }, [
-                h('button', {
-                  key: 'ondemand',
+            state.enabled === true
+              ? h('button', {
+                  key: 'switch',
                   type: 'button',
-                  className: 'dsh-adv-seg-btn',
-                  'aria-pressed': intervention === 'on_demand',
-                  disabled: busy,
-                  onClick: () => void applyPatch({ intervention: 'on_demand' }),
-                }, copy.onDemand),
-                h('button', {
-                  key: 'proactive',
+                  role: 'switch',
+                  className: 'dsh-adv-switch dsh-adv-enable-switch',
+                  'aria-checked': true,
+                  'aria-label': copy.enableSwitchLabel,
+                  title: copy.enableSwitchLabel,
+                  disabled: statusControlDisabled,
+                  onClick: toggleEnable,
+                }, h('span', { className: 'dsh-adv-switch-thumb', key: 'thumb', 'aria-hidden': true }))
+              : h('button', {
+                  key: 'enable',
                   type: 'button',
-                  className: 'dsh-adv-seg-btn',
-                  'aria-pressed': intervention === 'proactive',
-                  disabled: busy,
-                  onClick: () => void applyPatch({ intervention: 'proactive' }),
-                }, copy.proactive),
-                h('button', {
-                  key: 'hybrid',
-                  type: 'button',
-                  className: 'dsh-adv-seg-btn',
-                  'aria-pressed': intervention === 'hybrid',
-                  disabled: busy,
-                  onClick: () => void applyPatch({ intervention: 'hybrid' }),
-                }, copy.hybrid),
-              ]),
-              intervention !== 'on_demand' ? h('div', { className: 'dsh-adv-intervals', key: 'iv' }, [
-                h('span', { className: 'dsh-adv-hint', key: 'il' }, `${copy.intervalLabel} `),
-                ...INTERVAL_OPTIONS.map(n => h('button', {
-                  key: n,
-                  type: 'button',
-                  className: 'dsh-adv-int-btn',
-                  'aria-pressed': reviewEverySteps === n,
-                  disabled: busy,
-                  onClick: () => void applyPatch({ reviewEverySteps: n }),
-                }, `${n} ${copy.stepsUnit}`)),
-                // A session saved with a non-standard interval must show it,
-                // otherwise the row looks like nothing is selected.
-                customInterval ? h('button', {
-                  key: 'custom',
-                  type: 'button',
-                  className: 'dsh-adv-int-btn',
-                  'aria-pressed': true,
-                  disabled: busy,
-                  onClick: () => void applyPatch({ reviewEverySteps }),
-                }, `${reviewEverySteps} ${copy.stepsUnit} · ${copy.intervalCustom}`) : null,
-                h('input', {
-                  key: 'custom-input',
-                  type: 'number',
-                  min: 1,
-                  max: 100,
-                  className: 'dsh-adv-search dsh-adv-int-input',
-                  style: { width: '72px', padding: '2px 8px', fontSize: '11px' },
-                  placeholder: `${copy.intervalLabel} ${reviewEverySteps}`,
-                  value: intervalDraft,
-                  disabled: busy,
-                  onChange: (e) => setIntervalDraft(e.target.value),
-                  onKeyDown: (e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault()
-                      applyInterval()
-                    }
-                  },
-                }),
-                h('button', {
-                  key: 'custom-apply',
-                  type: 'button',
-                  className: 'dsh-adv-int-btn',
-                  disabled: busy || intervalDraft.trim().length === 0,
-                  onClick: () => applyInterval(),
-                }, copy.intervalApply),
-              ]) : null,
-            ]),
-            h('div', { className: 'dsh-adv-hint', key: 'hint' },
-              intervention === 'hybrid' ? copy.hybridHint
-                : intervention === 'proactive' ? copy.proactiveHint
-                  : copy.onDemandHint),
-            sameAsMain ? h('div', { className: 'dsh-adv-warn', key: 'same' }, copy.sameModelHint) : null,
-            state.restricted === true ? h('div', { className: 'dsh-adv-warn dsh-adv-restricted-hint', key: 'restricted' }, copy.restrictedHint) : null,
-            showAdaptive && typeof copy.adaptiveInterval === 'function'
-              ? h('div', { className: 'dsh-adv-hint dsh-adv-adaptive', key: 'adaptive' }, copy.adaptiveInterval(intervalInfo.effective))
-              : null,
-            spendLine === undefined
-              ? null
-              : h('div', { className: 'dsh-adv-spend dsh-adv-spend-line', key: 'spend' }, `${copy.spendLabel}: ${spendLine}`),
-            budgetWarning
-              ? h('div', { className: 'dsh-adv-warn', key: 'budget' }, isCostBudget && typeof copy.costBudgetPausedHint === 'function'
-                ? copy.costBudgetPausedHint(formatUsdSafe(state.budget?.costSpent ?? state.usage?.costUsd ?? 0), formatUsdSafe(state.budget?.costLimit ?? state.maxTaskCostUsd))
-                : copy.budgetPausedHint)
-              : null,
-            h('div', { className: 'dsh-adv-notify', key: 'notify' }, [
-              h('label', { className: 'dsh-adv-checklabel', key: 'l' }, [
-                h('input', {
-                  key: 'cb',
-                  type: 'checkbox',
-                  className: 'dsh-adv-notify-toggle',
-                  checked: notify.enabled === true && notify.permission === 'granted',
-                  disabled: notify.permission === 'unsupported' || notify.permission === 'denied',
-                  onChange: (e) => { void store.setNotificationsEnabled?.(e.target.checked) },
-                }),
-                h('span', { key: 't' }, copy.notifyLabel),
-                h('span', { className: 'dsh-adv-notify-status', key: 's' }, notify.permission === 'unsupported'
-                  ? copy.notifyUnsupported
-                  : notify.permission === 'denied'
-                    ? copy.notifyDenied
-                    : (notify.enabled && notify.permission === 'granted' ? copy.notifyOn : copy.notifyOff)),
-              ]),
-              h('div', { className: 'dsh-adv-hint', key: 'h' }, copy.notifyHint),
-            ]),
-            state.reviews === undefined || state.reviews.reviews === 0
-              ? null
-              : h('div', { className: 'dsh-adv-spend', key: 'reviews' },
-                  `${copy.statsLabel}: ${state.reviews.reviews} ${copy.statsReviews} · ${state.reviews.noConcerns ?? 0} ${copy.statsConcerns} · ${state.reviews.advised} ${copy.statsAdvised}` +
-                    (state.reviews.blockers > 0 ? ` · ${state.reviews.blockers} ${copy.severityBlocker}` : '') +
-                    (state.reviews.majors > 0 ? ` · ${state.reviews.majors} ${copy.severityMajor}` : '') +
-                    (state.reviews.minors > 0 ? ` · ${state.reviews.minors} ${copy.severityMinor}` : '')),
-            state.reviews?.adoption?.total > 0
-              ? h('div', { className: 'dsh-adv-spend', key: 'adoption' },
-                  `${copy.adoptionLabel}: ${state.reviews.adoption.executed}/${state.reviews.adoption.total} (${Math.round(state.reviews.adoption.rate ?? 0)}%)` +
-                  (state.reviews.adoption.pendingBlockers > 0 ? ` · ${state.reviews.adoption.pendingBlockers} !` : ''))
-              : null,
-            state.reviews?.recent?.length > 0
-              ? h('details', { className: 'dsh-adv-recent', key: 'recent' }, [
-                  h('summary', { key: 's' }, `${copy.recentLabel} (${state.reviews.recent.length})`),
-                  // FEAT-7: every entry expands to the full advice body, its
-                  // trigger kind and severity, plus token and timing details.
-                  ...state.reviews.recent.map((item, index) => {
-                    const badge = severityBadge(item.severity)
-                    const meta = [
-                      triggerLabel(item.kind),
-                      badge,
-                      typeof item.durationMs === 'number' && item.durationMs > 0 ? `${(item.durationMs / 1000).toFixed(1)}s` : undefined,
-                      typeof item.inputTokens === 'number' ? `in ${item.inputTokens}` : undefined,
-                      typeof item.outputTokens === 'number' ? `out ${item.outputTokens}` : undefined,
-                      item.model,
-                    ].filter(part => part !== undefined && part !== '').join(' · ')
-                    return typeof item.body === 'string' && item.body.length > 0
-                      ? h('details', { className: 'dsh-adv-recent-entry', key: index }, [
-                          h('summary', { key: 's' }, `[${item.round}] ${item.summary}`),
-                          meta.length === 0 ? null : h('div', { className: 'dsh-adv-recent-meta', key: 'm' }, meta),
-                          h('div', { className: 'dsh-adv-recent-body', key: 'b' }, item.body),
-                        ])
-                      : h('div', { className: 'dsh-adv-recent-item', key: index }, [
-                          h('div', { key: 's' }, `[${item.round}] ${item.summary}`),
-                          meta.length === 0 ? null : h('div', { className: 'dsh-adv-recent-meta', key: 'm' }, meta),
-                        ])
-                  }),
-                  // NEXT-15: every non-clean history entry can be adopted, dismissed or followed up.
-                  h('div', { className: 'dsh-adv-recent-actions', key: 'entry-actions' }, state.reviews.recent
-                    .filter(item => item.noConcerns !== true && item.severity !== 'none' && typeof item.round === 'number' && item.round > 0)
-                    .map(item => h('div', { className: 'dsh-adv-recent-entry-actions', key: `r-${item.round}` }, [
-                      h('div', { className: 'dsh-adv-recent-entry-title', key: 't' }, `[${item.round}] ${item.summary}`),
-                      entryActions(item.round, item.summary),
-                    ]))),
-                ])
-              : null,
-            // NEXT-3: the anchored requirement list, user-editable.
-            state.requirements !== undefined && (state.requirements.items?.length > 0 || requirementsEditing)
-              ? h('details', { className: 'dsh-adv-recent dsh-adv-requirements', key: 'requirements' }, [
-                  h('summary', { key: 's' }, `${copy.requirementsLabel} (${state.requirements.items?.length ?? 0})` +
-                    (state.requirements.stale === true ? ` · ${copy.requirementsStale}` : '')),
-                  h('div', { className: 'dsh-adv-hint', key: 'hint' }, copy.requirementsHint),
-                  requirementsEditing
-                    ? h('textarea', {
-                        className: 'dsh-adv-guidelines-area',
-                        key: 'area',
-                        rows: 3,
-                        placeholder: copy.requirementsPlaceholder,
-                        value: requirementsText,
-                        onChange: (e) => setRequirementsDraft(e.target.value),
-                      })
-                    : h('div', { className: 'dsh-adv-requirements-list', key: 'list' },
-                        ...(state.requirements.items ?? []).map(item =>
-                          h('div', { className: 'dsh-adv-recent-item', key: item.id },
-                            `${item.id} · ${item.text}${item.source === 'user' ? ' ★' : ''}`))),
-                  h('div', { className: 'dsh-adv-guidelines-foot', key: 'foot' },
-                    requirementsEditing
-                      ? h('button', { type: 'button', className: 'dsh-adv-btn dsh-adv-primary', disabled: requirementsBusy, onClick: () => void saveRequirements() }, copy.requirementsSave)
-                      : h('button', {
-                          type: 'button',
-                          className: 'dsh-adv-btn',
-                          onClick: () => {
-                            setRequirementsDraft(requirementItems.map(item => item.text).join('\n'))
-                            setRequirementsEditing(true)
-                          },
-                        }, copy.requirementsEdit)),
-                ])
-              : null,
-            h('div', { className: 'dsh-adv-guidelines', key: 'guidelines' }, [
-              h('div', { className: 'dsh-adv-scope', key: 'head' }, [
-                h('span', { key: 'lbl' }, [
-                  h('span', { key: 't' }, copy.guidelinesLabel),
-                  savedGuidelines.length > 0
-                    ? h('span', { className: 'dsh-adv-badge', key: 'on', style: { marginLeft: '6px' } }, copy.guidelinesActive)
-                    : state.reviewGuidelinesDisabled === true
-                      ? h('span', { className: 'dsh-adv-badge', key: 'off', 'data-warn': true, style: { marginLeft: '6px' } }, copy.guidelinesDisabled)
-                      : null,
-                ]),
-                !isBlank && state.reviewGuidelinesScope === 'session'
-                  ? h('button', {
-                      key: 'inherit',
-                      type: 'button',
-                      className: 'dsh-adv-btn dsh-adv-reset',
-                      disabled: busy,
-                      onClick: () => inheritGuidelines(),
-                    }, copy.guidelinesInherit)
-                  : null,
-              ]),
-              h('div', { className: 'dsh-adv-chips', key: 'chips' }, [
-                h('span', { className: 'dsh-adv-chips-label', key: 'lbl' }, copy.guidelinesTemplates),
-                ...reviewTemplates(copy).map(template => h('button', {
-                  key: template.id,
-                  type: 'button',
-                  className: 'dsh-adv-int-btn dsh-adv-chip',
-                  'data-chip': template.id,
-                  'aria-pressed': draftHasRule(guidelinesValue, template.rule),
-                  disabled: busy,
-                  title: template.rule,
-                  onClick: () => {
-                    // Editing the draft (rather than saving at once) keeps the
-                    // existing explicit "save rules" step in charge.
-                    setGuidelinesEditing(true)
-                    setGuidelinesDraft(toggleRuleLine(guidelinesValue, template.rule))
-                  },
-                }, template.label)),
-                state.repoRulesActive === true
-                  ? h('span', { className: 'dsh-adv-badge', key: 'repo', style: { marginLeft: 'auto' } }, copy.repoRulesBadge)
-                  : null,
-              ]),
-              h('textarea', {
-                key: 'area',
-                className: 'dsh-adv-guidelines-area',
-                placeholder: copy.guidelinesPlaceholder,
-                value: guidelinesValue,
-                disabled: busy,
-                onChange: (e) => {
-                  setGuidelinesEditing(true)
-                  setGuidelinesDraft(e.target.value)
+                  className: 'dsh-adv-btn dsh-adv-primary dsh-adv-enable-cta',
+                  disabled: statusControlDisabled,
+                  onClick: toggleEnable,
+                }, isBlank ? copy.enableForNewChat : copy.enableForSession),
+          ])
+        : null
+
+      // UI-05: the report export now lives in a small text menu inside the
+      // collapsed advanced section, next to review history, instead of the foot.
+      const exportAction = !isBlank && state.ready === true && typeof store.exportReport === 'function'
+        ? h('details', { className: 'dsh-adv-more', key: 'more' }, [
+            h('summary', {
+              key: 's',
+              className: 'dsh-adv-more-trigger',
+              title: copy.moreActions,
+              'aria-label': copy.moreActions,
+            }, '···'),
+            h('div', { className: 'dsh-adv-more-list', key: 'list' }, [
+              h('button', {
+                key: 'export',
+                type: 'button',
+                className: 'dsh-adv-btn dsh-adv-export-action',
+                disabled: exporting,
+                title: copy.exportReportHint,
+                onClick: async () => {
+                  setExporting(true)
+                  setError(undefined)
+                  try {
+                    await store.exportReport(sessionId, store.getLocale?.() === 'en' ? 'en' : 'zh')
+                  } catch (cause) {
+                    setError(`${copy.exportFailed}: ${cause instanceof Error ? cause.message : String(cause)}`)
+                  } finally {
+                    setExporting(false)
+                  }
                 },
-              }),
-              h('div', { className: 'dsh-adv-guidelines-foot', key: 'foot' },
-                h('button', {
-                  key: 'save',
-                  type: 'button',
-                  className: 'dsh-adv-btn',
-                  disabled: busy || !guidelinesEditing,
-                  onClick: () => void saveGuidelines(),
-                }, copy.guidelinesSave)),
+              }, copy.exportReport),
             ]),
-          ]) : null,
-          dialogTab !== 'chat' ? h('div', { className: 'dsh-adv-search-wrap', key: 'search' },
+          ])
+        : null
+
+      // UI-01: everything that is not a first-screen decision lives inside the
+      // collapsed "Advanced & history" disclosure.
+      const advancedContent = [
+        h('div', { className: 'dsh-adv-notify', key: 'notify' }, [
+          h('label', { className: 'dsh-adv-checklabel', key: 'l' }, [
+            h('input', {
+              key: 'cb',
+              type: 'checkbox',
+              className: 'dsh-adv-notify-toggle',
+              checked: notify.enabled === true && notify.permission === 'granted',
+              disabled: notify.permission === 'unsupported' || notify.permission === 'denied',
+              onChange: (e) => { void store.setNotificationsEnabled?.(e.target.checked) },
+            }),
+            h('span', { key: 't' }, copy.notifyLabel),
+            h('span', { className: 'dsh-adv-notify-status', key: 's' }, notify.permission === 'unsupported'
+              ? copy.notifyUnsupported
+              : notify.permission === 'denied'
+                ? copy.notifyDenied
+                : (notify.enabled && notify.permission === 'granted' ? copy.notifyOn : copy.notifyOff)),
+          ]),
+          h('div', { className: 'dsh-adv-hint', key: 'h' }, copy.notifyHint),
+        ]),
+        spendLine === undefined
+          ? null
+          : h('div', { className: 'dsh-adv-spend dsh-adv-spend-line', key: 'spend' }, `${copy.spendLabel}: ${spendLine}`),
+        state.reviews === undefined || state.reviews.reviews === 0
+          ? null
+          : h('div', { className: 'dsh-adv-spend', key: 'reviews' },
+              `${copy.statsLabel}: ${state.reviews.reviews} ${copy.statsReviews} · ${state.reviews.noConcerns ?? 0} ${copy.statsConcerns} · ${state.reviews.advised} ${copy.statsAdvised}` +
+                (state.reviews.blockers > 0 ? ` · ${state.reviews.blockers} ${copy.severityBlocker}` : '') +
+                (state.reviews.majors > 0 ? ` · ${state.reviews.majors} ${copy.severityMajor}` : '') +
+                (state.reviews.minors > 0 ? ` · ${state.reviews.minors} ${copy.severityMinor}` : '')),
+        state.reviews?.adoption?.total > 0
+          ? h('div', { className: 'dsh-adv-spend', key: 'adoption' },
+              `${copy.adoptionLabel}: ${state.reviews.adoption.executed}/${state.reviews.adoption.total} (${Math.round(state.reviews.adoption.rate ?? 0)}%)` +
+              (state.reviews.adoption.pendingBlockers > 0 ? ` · ${state.reviews.adoption.pendingBlockers} !` : ''))
+          : null,
+        h('div', { className: 'dsh-adv-history-row', key: 'history' }, [
+          state.reviews?.recent?.length > 0
+            ? h('details', { className: 'dsh-adv-recent', key: 'recent' }, [
+                h('summary', { key: 's' }, `${copy.recentLabel} (${state.reviews.recent.length})`),
+                // FEAT-7: every entry expands to the full advice body, its
+                // trigger kind and severity, plus token and timing details.
+                ...state.reviews.recent.map((item, index) => {
+                  const badge = severityBadge(item.severity)
+                  const meta = [
+                    triggerLabel(item.kind),
+                    badge,
+                    typeof item.durationMs === 'number' && item.durationMs > 0 ? `${(item.durationMs / 1000).toFixed(1)}s` : undefined,
+                    typeof item.inputTokens === 'number' ? `in ${item.inputTokens}` : undefined,
+                    typeof item.outputTokens === 'number' ? `out ${item.outputTokens}` : undefined,
+                    item.model,
+                  ].filter(part => part !== undefined && part !== '').join(' · ')
+                  return typeof item.body === 'string' && item.body.length > 0
+                    ? h('details', { className: 'dsh-adv-recent-entry', key: index }, [
+                        h('summary', { key: 's' }, `[${item.round}] ${item.summary}`),
+                        meta.length === 0 ? null : h('div', { className: 'dsh-adv-recent-meta', key: 'm' }, meta),
+                        h('div', { className: 'dsh-adv-recent-body', key: 'b' }, item.body),
+                      ])
+                    : h('div', { className: 'dsh-adv-recent-item', key: index }, [
+                        h('div', { key: 's' }, `[${item.round}] ${item.summary}`),
+                        meta.length === 0 ? null : h('div', { className: 'dsh-adv-recent-meta', key: 'm' }, meta),
+                      ])
+                }),
+                // NEXT-15: every non-clean history entry can be adopted, dismissed or followed up.
+                h('div', { className: 'dsh-adv-recent-actions', key: 'entry-actions' }, state.reviews.recent
+                  .filter(item => item.noConcerns !== true && item.severity !== 'none' && typeof item.round === 'number' && item.round > 0)
+                  .map(item => h('div', { className: 'dsh-adv-recent-entry-actions', key: `r-${item.round}` }, [
+                    h('div', { className: 'dsh-adv-recent-entry-title', key: 't' }, `[${item.round}] ${item.summary}`),
+                    entryActions(item.round, item.summary),
+                  ]))),
+              ])
+            : h('span', { className: 'dsh-adv-recent-title', key: 'title' }, copy.recentLabel),
+          exportAction,
+        ]),
+        // NEXT-3: the anchored requirement list, user-editable.
+        state.requirements !== undefined && (state.requirements.items?.length > 0 || requirementsEditing)
+          ? h('details', { className: 'dsh-adv-recent dsh-adv-requirements', key: 'requirements' }, [
+              h('summary', { key: 's' }, `${copy.requirementsLabel} (${state.requirements.items?.length ?? 0})` +
+                (state.requirements.stale === true ? ` · ${copy.requirementsStale}` : '')),
+              h('div', { className: 'dsh-adv-hint', key: 'hint' }, copy.requirementsHint),
+              requirementsEditing
+                ? h('textarea', {
+                    className: 'dsh-adv-guidelines-area',
+                    key: 'area',
+                    rows: 3,
+                    placeholder: copy.requirementsPlaceholder,
+                    value: requirementsText,
+                    onChange: (e) => setRequirementsDraft(e.target.value),
+                  })
+                : h('div', { className: 'dsh-adv-requirements-list', key: 'list' },
+                    ...(state.requirements.items ?? []).map(item =>
+                      h('div', { className: 'dsh-adv-recent-item', key: item.id },
+                        `${item.id} · ${item.text}${item.source === 'user' ? ' ★' : ''}`))),
+              h('div', { className: 'dsh-adv-guidelines-foot', key: 'foot' },
+                requirementsEditing
+                  ? h('button', {
+                      type: 'button',
+                      className: requirementsSavePrimary ? 'dsh-adv-btn dsh-adv-primary dsh-adv-requirements-save' : 'dsh-adv-btn dsh-adv-requirements-save',
+                      disabled: requirementsBusy,
+                      onClick: () => void saveRequirements(),
+                    }, copy.requirementsSave)
+                  : h('button', {
+                      type: 'button',
+                      className: 'dsh-adv-btn',
+                      onClick: () => {
+                        setRequirementsDraft(requirementItems.map(item => item.text).join('\n'))
+                        setRequirementsEditing(true)
+                      },
+                    }, copy.requirementsEdit)),
+            ])
+          : null,
+        h('div', { className: 'dsh-adv-guidelines', key: 'guidelines' }, [
+          h('div', { className: 'dsh-adv-scope', key: 'head' }, [
+            h('span', { key: 'lbl' }, [
+              h('span', { key: 't' }, copy.guidelinesLabel),
+              savedGuidelines.length > 0
+                ? h('span', { className: 'dsh-adv-badge', key: 'on', style: { marginLeft: '6px' } }, copy.guidelinesActive)
+                : state.reviewGuidelinesDisabled === true
+                  ? h('span', { className: 'dsh-adv-badge', key: 'off', 'data-warn': true, style: { marginLeft: '6px' } }, copy.guidelinesDisabled)
+                  : null,
+            ]),
+            !isBlank && state.reviewGuidelinesScope === 'session'
+              ? h('button', {
+                  key: 'inherit',
+                  type: 'button',
+                  className: 'dsh-adv-btn dsh-adv-reset',
+                  disabled: busy,
+                  onClick: () => inheritGuidelines(),
+                }, copy.guidelinesInherit)
+              : null,
+          ]),
+          h('div', { className: 'dsh-adv-chips', key: 'chips' }, [
+            h('span', { className: 'dsh-adv-chips-label', key: 'lbl' }, copy.guidelinesTemplates),
+            ...reviewTemplates(copy).map(template => h('button', {
+              key: template.id,
+              type: 'button',
+              className: 'dsh-adv-int-btn dsh-adv-chip',
+              'data-chip': template.id,
+              'aria-pressed': draftHasRule(guidelinesValue, template.rule),
+              disabled: busy,
+              title: template.rule,
+              onClick: () => {
+                // Editing the draft (rather than saving at once) keeps the
+                // existing explicit "save rules" step in charge.
+                setGuidelinesEditing(true)
+                setGuidelinesDraft(toggleRuleLine(guidelinesValue, template.rule))
+              },
+            }, template.label)),
+            state.repoRulesActive === true
+              ? h('span', { className: 'dsh-adv-badge', key: 'repo', style: { marginLeft: 'auto' } }, copy.repoRulesBadge)
+              : null,
+          ]),
+          h('textarea', {
+            key: 'area',
+            className: 'dsh-adv-guidelines-area',
+            placeholder: copy.guidelinesPlaceholder,
+            value: guidelinesValue,
+            disabled: busy,
+            onChange: (e) => {
+              setGuidelinesEditing(true)
+              setGuidelinesDraft(e.target.value)
+            },
+          }),
+          h('div', { className: 'dsh-adv-guidelines-foot', key: 'foot' },
+            h('button', {
+              key: 'save',
+              type: 'button',
+              className: 'dsh-adv-btn',
+              disabled: busy || !guidelinesEditing,
+              onClick: () => void saveGuidelines(),
+            }, copy.guidelinesSave)),
+        ]),
+      ]
+
+      const modelsPane = h('div', { className: 'dsh-adv-body dsh-adv-models', key: 'models', 'data-adv-view': 'models' }, [
+        h('div', { className: 'dsh-adv-models-head', key: 'models-head' }, [
+          h('button', {
+            key: 'back',
+            type: 'button',
+            className: 'dsh-adv-btn dsh-adv-back-btn',
+            'data-adv-back': true,
+            onClick: closeModels,
+          }, `← ${copy.backToSettings}`),
+          h('span', { className: 'dsh-adv-models-title', key: 'title' }, copy.pick),
+        ]),
+        h('div', { className: 'dsh-adv-search-wrap', key: 'search' }, [
+          h('div', { className: 'dsh-adv-search-row', key: 'row' }, [
             h('input', {
               ref: searchRef,
               type: 'search',
@@ -2573,9 +2625,18 @@ window.__ModuleLoader__.load({
                 }
               },
             }),
-          ) : null,
-          error === undefined ? null : h('div', { className: 'dsh-adv-error', key: 'err' }, `${copy.error}: ${error}`),
-          dialogTab !== 'chat' ? h('div', { className: 'dsh-adv-list', key: 'list', ref: listRef }, [
+            h('button', {
+              key: 'refresh',
+              type: 'button',
+              className: 'dsh-adv-btn dsh-adv-icon-btn dsh-adv-refresh-btn',
+              title: copy.refresh,
+              'aria-label': copy.refresh,
+              disabled: busy,
+              onClick: refreshModels,
+            }, h(RefreshGlyph)),
+          ]),
+        ]),
+        h('div', { className: 'dsh-adv-list', key: 'list', ref: listRef }, [
             h('button', {
               key: '__none__',
               type: 'button',
@@ -2660,65 +2721,275 @@ window.__ModuleLoader__.load({
                       }),
                     ]),
                   ),
-          ]) : null,
-          h('div', { className: 'dsh-adv-foot', key: 'foot' }, [
-            // NEXT-18: one-click Markdown review report.
-            !isBlank && state.ready === true && typeof store.exportReport === 'function'
-              ? h('button', {
-                  key: 'export',
-                  type: 'button',
-                  className: 'dsh-adv-btn dsh-adv-export-action',
-                  disabled: exporting,
-                  title: copy.exportReportHint,
-                  onClick: async () => {
-                    setExporting(true)
-                    setError(undefined)
-                    try {
-                      await store.exportReport(sessionId, store.getLocale?.() === 'en' ? 'en' : 'zh')
-                    } catch (cause) {
-                      setError(`${copy.exportFailed}: ${cause instanceof Error ? cause.message : String(cause)}`)
-                    } finally {
-                      setExporting(false)
-                    }
-                  },
-                }, copy.exportReport)
-              : null,
-            // FEAT-1: a review the user asks for, without changing the mode.
-            !isBlank && current !== null && current !== undefined && state.enabled === true
-              ? h('button', {
-                  key: 'review',
-                  type: 'button',
-                  className: 'dsh-adv-btn dsh-adv-review-action',
-                  disabled: busy || state.live?.status === 'running',
-                  title: copy.reviewNowHint,
-                  onClick: async () => {
-                    setBusy(true)
-                    setError(undefined)
-                    try {
-                      await store.triggerReview(sessionId)
-                      store.closeDialog()
-                    } catch (cause) {
-                      setError(cause instanceof Error ? cause.message : String(cause))
-                    } finally {
-                      setBusy(false)
-                    }
-                  },
-                }, copy.reviewNow)
-              : null,
-            h('button', {
-              key: 'refresh',
-              type: 'button',
-              className: 'dsh-adv-btn',
+        ]),
+      ])
+
+      const scopeWidgets = []
+      if (state.hostMounted === true) {
+        if (isBlank) {
+          // Global default entry appears only on the home / new-chat screen.
+          scopeWidgets.push(h('label', { className: 'dsh-adv-checklabel', key: 'default-enable' }, [
+            h('input', {
+              key: 'cb',
+              type: 'checkbox',
+              className: 'dsh-adv-default-enable-toggle',
+              checked: (state.globalEnabled ?? state.defaultEnabled) === true,
               disabled: busy,
-              onClick: () => void store.load(sessionId, true).catch(e => setError(e instanceof Error ? e.message : String(e))),
-            }, copy.refresh),
+              onChange: (e) => {
+                const checked = e.target.checked === true
+                // write through store.update directly: this is an explicit
+                // global default and never merges with a session change.
+                void (async () => {
+                  setBusy(true)
+                  setError(undefined)
+                  try {
+                    await store.update(sessionId, { enabled: checked, scope: 'global' })
+                  } catch (cause) {
+                    setError(cause instanceof Error ? cause.message : String(cause))
+                  } finally {
+                    setBusy(false)
+                  }
+                })()
+              },
+            }),
+            h('span', { key: 't' }, copy.defaultEnableNew),
+          ]))
+        } else {
+          // UI-06: in an active chat only this one secondary scope checkbox is
+          // shown — no conflicting "applies to this chat only" sentence.
+          scopeWidgets.push(h('label', { className: 'dsh-adv-checklabel', key: 'also-default' }, [
+            h('input', {
+              key: 'cb',
+              type: 'checkbox',
+              className: 'dsh-adv-also-default-toggle',
+              checked: alsoDefault,
+              onChange: (e) => setAlsoDefault(e.target.checked),
+            }),
+            h('span', { key: 'txt' }, copy.alsoDefault),
+          ]))
+        }
+      } else if (!isBlank) {
+        scopeWidgets.push(h('span', { key: 'scope-only' }, copy.scopeSessionOnly))
+      }
+      if (!isBlank && state.hasSessionOverride === true) {
+        scopeWidgets.push(h('button', {
+          key: 'reset',
+          type: 'button',
+          className: 'dsh-adv-btn dsh-adv-reset',
+          disabled: busy,
+          onClick: () => void applyPatch({ reset: true }),
+        }, copy.followDefault))
+      }
+      const scopeRow = scopeWidgets.length > 0 ? h('div', { className: 'dsh-adv-scope', key: 'scope' }, scopeWidgets) : null
+
+      const overviewPane = h('div', { className: 'dsh-adv-body dsh-adv-overview', key: 'overview', 'data-adv-view': 'overview' }, [
+        confirmDisable
+          ? h('div', { className: 'dsh-adv-disable-confirm', key: 'confirm-disable' }, [
+              h('div', { key: 'warn' }, copy.disableMidSessionWarn),
+              h('div', { className: 'dsh-adv-disable-confirm-actions', key: 'actions' }, [
+                h('button', {
+                  key: 'confirm',
+                  type: 'button',
+                  className: 'dsh-adv-btn dsh-adv-disable-confirm-yes',
+                  disabled: busy,
+                  onClick: () => {
+                    setConfirmDisable(false)
+                    void applyPatch({ enabled: false, scope: typeof sessionId === 'string' && sessionId.length > 0 ? 'session' : 'global' }, { alsoDefault: false })
+                  },
+                }, copy.disableConfirm),
+                h('button', {
+                  key: 'cancel',
+                  type: 'button',
+                  className: 'dsh-adv-btn dsh-adv-disable-confirm-no',
+                  disabled: busy,
+                  onClick: () => setConfirmDisable(false),
+                }, copy.disableCancel),
+              ]),
+            ])
+          : null,
+        // UI-01: the model picker is one summary row; the list lives on its own view.
+        h('button', {
+          key: 'model-summary',
+          type: 'button',
+          className: 'dsh-adv-model-row',
+          ref: summaryRef,
+          'data-adv-open-models': true,
+          onClick: openModels,
+        }, [
+          h('span', { className: 'dsh-adv-model-row-main', key: 'm' }, [
+            h('span', { className: 'dsh-adv-field-label', key: 'l' }, copy.modelLabel),
+            h('span', { className: 'dsh-adv-model-row-value', key: 'v' }, modelSummaryText),
+          ]),
+          h('span', { className: 'dsh-adv-model-row-action', key: 'a' }, copy.changeModel),
+          h(ChevronRight, { key: 'c' }),
+        ]),
+        scopeRow,
+        h('div', { className: 'dsh-adv-field', key: 'mode' }, [
+          h('div', { className: 'dsh-adv-seg-row', key: 'row' }, [
+            h('span', { className: 'dsh-adv-seg-title', key: 'lbl' }, copy.interventionLabel),
+            h('div', { className: 'dsh-adv-seg', key: 'seg' }, [
+              h('button', {
+                key: 'ondemand',
+                type: 'button',
+                className: 'dsh-adv-seg-btn',
+                'aria-pressed': intervention === 'on_demand',
+                disabled: busy,
+                onClick: () => void applyPatch({ intervention: 'on_demand' }),
+              }, copy.onDemand),
+              h('button', {
+                key: 'proactive',
+                type: 'button',
+                className: 'dsh-adv-seg-btn',
+                'aria-pressed': intervention === 'proactive',
+                disabled: busy,
+                onClick: () => void applyPatch({ intervention: 'proactive' }),
+              }, copy.proactive),
+              h('button', {
+                key: 'hybrid',
+                type: 'button',
+                className: 'dsh-adv-seg-btn',
+                'aria-pressed': intervention === 'hybrid',
+                disabled: busy,
+                onClick: () => void applyPatch({ intervention: 'hybrid' }),
+              }, copy.hybrid),
+            ]),
+          ]),
+          h('div', { className: 'dsh-adv-hint', key: 'hint' },
+            intervention === 'hybrid' ? copy.hybridHint
+              : intervention === 'proactive' ? copy.proactiveHint
+                : copy.onDemandHint),
+        ]),
+        intervention !== 'on_demand' ? h('div', { className: 'dsh-adv-intervals', key: 'iv' }, [
+          h('span', { className: 'dsh-adv-hint', key: 'il' }, `${copy.intervalLabel} `),
+          ...INTERVAL_OPTIONS.map(n => h('button', {
+            key: n,
+            type: 'button',
+            className: 'dsh-adv-int-btn',
+            'aria-pressed': reviewEverySteps === n,
+            disabled: busy,
+            onClick: () => void applyPatch({ reviewEverySteps: n }),
+          }, `${n} ${copy.stepsUnit}`)),
+          // A session saved with a non-standard interval must show it,
+          // otherwise the row looks like nothing is selected.
+          customInterval ? h('button', {
+            key: 'custom',
+            type: 'button',
+            className: 'dsh-adv-int-btn',
+            'aria-pressed': true,
+            disabled: busy,
+            onClick: () => void applyPatch({ reviewEverySteps }),
+          }, `${reviewEverySteps} ${copy.stepsUnit} · ${copy.intervalCustom}`) : null,
+          h('input', {
+            key: 'custom-input',
+            type: 'number',
+            min: 1,
+            max: 100,
+            className: 'dsh-adv-search dsh-adv-int-input',
+            style: { width: '72px', padding: '2px 8px', fontSize: '11px' },
+            placeholder: `${copy.intervalLabel} ${reviewEverySteps}`,
+            value: intervalDraft,
+            disabled: busy,
+            onChange: (e) => setIntervalDraft(e.target.value),
+            onKeyDown: (e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                applyInterval()
+              }
+            },
+          }),
+          h('button', {
+            key: 'custom-apply',
+            type: 'button',
+            className: 'dsh-adv-int-btn',
+            disabled: busy || intervalDraft.trim().length === 0,
+            onClick: () => applyInterval(),
+          }, copy.intervalApply),
+        ]) : null,
+        sameAsMain ? h('div', { className: 'dsh-adv-warn', key: 'same' }, copy.sameModelHint) : null,
+        state.restricted === true ? h('div', { className: 'dsh-adv-warn dsh-adv-restricted-hint', key: 'restricted' }, copy.restrictedHint) : null,
+        showAdaptive && typeof copy.adaptiveInterval === 'function'
+          ? h('div', { className: 'dsh-adv-hint dsh-adv-adaptive', key: 'adaptive' }, copy.adaptiveInterval(intervalInfo.effective))
+          : null,
+        budgetWarning
+          ? h('div', { className: 'dsh-adv-warn', key: 'budget' }, isCostBudget && typeof copy.costBudgetPausedHint === 'function'
+            ? copy.costBudgetPausedHint(formatUsdSafe(state.budget?.costSpent ?? state.usage?.costUsd ?? 0), formatUsdSafe(state.budget?.costLimit ?? state.maxTaskCostUsd))
+            : copy.budgetPausedHint)
+          : null,
+        h('details', { className: 'dsh-adv-advanced', key: 'advanced' }, [
+          h('summary', { key: 'sum' }, copy.advancedLabel),
+          h('div', { className: 'dsh-adv-advanced-body', key: 'body' }, advancedContent),
+        ]),
+      ])
+
+      return ReactDOM.createPortal(
+        h('div', {
+          className: 'dsh-adv-overlay',
+          role: 'presentation',
+          onMouseDown: (e) => {
+            if (e.target === e.currentTarget) store.closeDialog()
+          },
+        }, h('div', {
+          className: 'dsh-adv-dialog',
+          role: 'dialog',
+          'aria-modal': 'true',
+          'aria-label': copy.title,
+          tabIndex: -1,
+          ref: dialogRef,
+          'data-adv-view': dialogTab === 'chat' ? 'chat' : dialogView,
+        }, [
+          h('div', { className: 'dsh-adv-head', key: 'head' }, [
+            h('div', { key: 'copy' }, [
+              h('h2', { key: 't' }, copy.title),
+              h('p', { key: 'd' }, copy.detail),
+            ]),
+            h('button', {
+              key: 'x',
+              type: 'button',
+              className: 'dsh-adv-close',
+              'aria-label': copy.close,
+              onClick: () => store.closeDialog(),
+            }, '×'),
+          ]),
+          dialogTab !== 'chat' ? statusBar : null,
+          h('div', { className: 'dsh-adv-tabs', key: 'tabs', role: 'tablist' }, [
+            h('button', {
+              key: 'settings',
+              type: 'button',
+              role: 'tab',
+              className: 'dsh-adv-tab',
+              'aria-selected': dialogTab !== 'chat',
+              onClick: () => {
+                setConfirmDisable(false)
+                if (typeof store.setDialogTab === 'function') store.setDialogTab('settings')
+              },
+            }, copy.tabSettings),
+            h('button', {
+              key: 'chat',
+              type: 'button',
+              role: 'tab',
+              className: 'dsh-adv-tab dsh-adv-chat-tab',
+              'aria-selected': dialogTab === 'chat',
+              'aria-disabled': chatAvailable ? undefined : 'true',
+              'aria-describedby': chatAvailable ? undefined : 'dsh-adv-chat-tab-reason',
+              title: chatAvailable ? undefined : chatUnavailableText,
+              onClick: () => {
+                if (!chatAvailable) return
+                setConfirmDisable(false)
+                if (typeof store.setDialogTab === 'function') store.setDialogTab('chat')
+              },
+            }, copy.tabChat),
+          ]),
+          !chatAvailable ? h('div', { className: 'dsh-adv-tab-reason', id: 'dsh-adv-chat-tab-reason', key: 'chat-reason' }, chatUnavailableText) : null,
+          dialogTab === 'chat' ? chatPane : (dialogView === 'models' ? modelsPane : overviewPane),
+          error === undefined ? null : h('div', { className: 'dsh-adv-error', key: 'err' }, `${copy.error}: ${error}`),
+          dialogTab !== 'chat' ? h('div', { className: 'dsh-adv-foot', key: 'foot' }, [
             h('button', {
               key: 'done',
               type: 'button',
-              className: 'dsh-adv-btn',
+              className: footerPrimary ? 'dsh-adv-btn dsh-adv-primary dsh-adv-done-action' : 'dsh-adv-btn dsh-adv-done-action',
               onClick: () => store.closeDialog(),
-            }, copy.close),
-          ]),
+            }, copy.done),
+          ]) : null,
         ])),
         document.body,
       )

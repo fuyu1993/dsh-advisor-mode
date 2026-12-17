@@ -42,6 +42,7 @@ globalThis.fetch = async (url, init) => {
       const noCatalog = urlText.includes('no-catalog')
       return {
         active: !urlText.includes('std-1'),
+        ...(urlText.includes('disabled-adv') ? { enabled: false } : {}),
         isBlank: urlText.includes('blank'),
         selection: { provider: 'mock', model: 'm4', reasoningEffort: 'high' },
         intervention: 'hybrid',
@@ -54,11 +55,13 @@ globalThis.fetch = async (url, init) => {
         selectionScope: urlText.includes('override-only') ? 'global' : 'session',
         mainModel: 'm4',
         mainProvider: 'mock',
-        reviews: {
-          reviews: 3, noConcerns: 2, advised: 1, blockers: 1, majors: 1, minors: 0,
-          adoption: { total: 2, executed: 1, pending: 1, pendingBlockers: 1, rate: 50 },
-          recent: [{ round: 2, kind: 'final', summary: 'Check the retry path', severity: 'blocker', body: 'Full advisor reply body.\nDetailed finding.', inputTokens: 900, outputTokens: 120, durationMs: 2100, model: 'm4' }],
-        },
+        reviews: urlText.includes('empty-adv')
+          ? { reviews: 0, noConcerns: 0, advised: 0, adoption: { total: 0, executed: 0, pending: 0, pendingBlockers: 0, rate: 0 }, recent: [] }
+          : {
+              reviews: 3, noConcerns: 2, advised: 1, blockers: 1, majors: 1, minors: 0,
+              adoption: { total: 2, executed: 1, pending: 1, pendingBlockers: 1, rate: 50 },
+              recent: [{ round: 2, kind: 'final', summary: 'Check the retry path', severity: 'blocker', body: 'Full advisor reply body.\nDetailed finding.', inputTokens: 900, outputTokens: 120, durationMs: 2100, model: 'm4' }],
+            },
         requirements: urlText.includes('stale-req')
           ? { items: [{ id: 'R1', text: 'Keep the API backwards compatible', status: 'open', source: 'advisor' }], stale: true }
           : { items: [{ id: 'R1', text: 'Keep the API backwards compatible', status: 'open', source: 'advisor' }], stale: false },
@@ -164,6 +167,10 @@ const sessionsMap = {
   'stale-req': { id: 'stale-req', blank: false, projectionValues: { agentPreset: 'advisor' } },
   'compact-adv': { id: 'compact-adv', blank: false, projectionValues: { agentPreset: 'advisor' } },
   'std-1': { id: 'std-1', blank: true, projectionValues: { agentPreset: 'standard' } },
+  // v1.3.0: a conversation whose advisor is explicitly switched off.
+  'disabled-adv': { id: 'disabled-adv', blank: false, projectionValues: { agentPreset: 'advisor' } },
+  // v1.3.0: an active conversation with no review history yet.
+  'empty-adv': { id: 'empty-adv', blank: false, projectionValues: { agentPreset: 'advisor' } },
 }
 
 const ctx = {
@@ -210,6 +217,7 @@ const ctx = {
 }
 
 plugin.apply(ctx)
+const store = window.__dshAdvisorStore
 
 // 0. OPT-3: the store owns the single locale subscription; `apply` must not add
 // a second one (it used to bind the same service twice and re-render twice).
@@ -323,9 +331,26 @@ assert.match(dialogText, /1 阻断/)
 // NEXT-3: the anchored requirements list and its editor are shown.
 assert.match(dialogText, /锚定需求清单 \(1\)/)
 assert.match(dialogText, /Keep the API backwards compatible/)
-assert.match(dialogText, /默认/)
 const intervalInput = findNode(dialogPanel, node => node.type === 'input' && node.props?.type === 'number')
 assert.ok(intervalInput, 'a custom review interval input is rendered')
+// v1.3.0 (UI-01): the model catalogue is a dedicated view reached from the
+// one-line model summary row; it is no longer mixed into the first screen.
+assert.equal(panelHas(dialogPanel, 'dsh-adv-list'), false, 'the overview does not render the model list')
+const modelSummary = findNode(dialogPanel, node => node.props?.['data-adv-open-models'] === true)
+assert.ok(modelSummary, 'the overview renders the model summary row')
+modelSummary.props.onClick()
+assert.equal(store.getDialogView(), 'models', 'clicking the model summary opens the model view')
+const modelPanel = heroReg.component({ ...heroReg.opts.inject('blank-adv') }).children[1].type(heroReg.component({ ...heroReg.opts.inject('blank-adv') }).children[1].props)
+const modelText = collectText(modelPanel).join('|')
+assert.match(modelText, /选择顾问模型/)
+assert.match(modelText, /mock \/ m4/)
+assert.match(modelText, /默认/)
+assert.match(modelText, /^.*M4|M4/, 'the model list is rendered')
+assert.ok(findNode(modelPanel, node => node.props?.['data-adv-index'] !== undefined), 'model rows are present in the model view')
+const backButton = findNode(modelPanel, node => node.props?.['data-adv-back'] === true)
+assert.ok(backButton, 'the model view has a back button')
+backButton.props.onClick()
+assert.equal(store.getDialogView(), 'overview', 'the back button returns to the overview')
 
 // 5b. FIX-1: the review stats read `noConcerns` (the field the runtime actually
 // writes); a `concerns` typo used to render `undefined` here.
@@ -388,6 +413,21 @@ function findNode(node, predicate) {
     if (hit !== undefined) return hit
   }
   return undefined
+}
+
+/** v1.3.0 helpers: every matching node, and whether a class is present. */
+function findNodes(node, predicate, acc = []) {
+  if (node === null || node === undefined || typeof node === 'string') return acc
+  if (Array.isArray(node)) {
+    for (const child of node) findNodes(child, predicate, acc)
+    return acc
+  }
+  if (predicate(node)) acc.push(node)
+  for (const child of node.children ?? []) findNodes(child, predicate, acc)
+  return acc
+}
+function panelHas(node, className) {
+  return findNode(node, item => item.props?.className === className) !== undefined
 }
 
 const dockReg = slotRegistrations.get('conversation.composer.dock')
@@ -453,9 +493,13 @@ const overridePanelHost = heroReg.component({ ...heroReg.opts.inject('blank-adv'
 const overridePanel = overridePanelHost.type(overridePanelHost.props)
 const overrideText = collectText(overridePanel).join('|')
 assert.match(overrideText, /跟随全局默认/, 'a session override without a session selection still offers the reset')
+// v1.3.0: the model list lives on its own view (UI-01); open it first.
+store.setDialogView('models')
+const overrideModelHost = heroReg.component({ ...heroReg.opts.inject('blank-adv') }).children[1]
+const overrideModelPanel = overrideModelHost.type(overrideModelHost.props)
 // OPT-6: a rendered row carries the flat index the scroll effect looks up.
 assert.ok(
-  findNode(overridePanel, node => node.props?.['data-adv-index'] === 0) !== undefined,
+  findNode(overrideModelPanel, node => node.props?.['data-adv-index'] === 0) !== undefined,
   'model rows carry data-adv-index for scroll-into-view',
 )
 
@@ -466,6 +510,7 @@ const noCatalogPillEl = noCatalogPillTree.children[0]
 const noCatalogPill = noCatalogPillEl.type(noCatalogPillEl.props)
 noCatalogPill.props.onClick()
 await new Promise(resolve => setTimeout(resolve, 0))
+store.setDialogView('models')
 const noCatalogPanelHost = heroReg.component({ ...heroReg.opts.inject('blank-adv') }).children[1]
 const noCatalogPanel = noCatalogPanelHost.type(noCatalogPanelHost.props)
 const noCatalogText = collectText(noCatalogPanel).join('|')
@@ -583,22 +628,26 @@ assert.match(clientSource, /scrollIntoView\(\{ block: 'nearest' \}\)/)
   assert.equal(blankHeaderTree.children[1].type(blankHeaderTree.children[1].props), null)
 }
 
-// 7l. FEAT-1: the dialog footer offers "review now" for an active conversation
-// with a chosen model, and it posts to the review route.
+// 7l. v1.3.0 (UI-05): the dialog footer only keeps the single primary "Done"
+// action; "review now" is reached from the header button and the advanced
+// section keeps report export behind its text menu.
 {
   await primeDockState('active-adv')
-  headerReg.component({ ...headerReg.opts.inject('active-adv') }).children[0].type(headerReg.component({ ...headerReg.opts.inject('active-adv') }).children[0].props).props.onClick()
+  const pillForFooter = headerReg.component({ ...headerReg.opts.inject('active-adv') }).children[0]
+  pillForFooter.type(pillForFooter.props).props.onClick()
   await new Promise(resolve => setTimeout(resolve, 0))
   const reviewPanelHost = heroReg.component({ ...heroReg.opts.inject('blank-adv') }).children[1]
   const reviewPanel = reviewPanelHost.type(reviewPanelHost.props)
-  const reviewAction = findNode(reviewPanel, node => node.props?.className === 'dsh-adv-btn dsh-adv-review-action')
-  assert.ok(reviewAction, 'the dialog footer renders a review-now button')
-  assert.equal(collectText(reviewAction).join(''), '立即审阅')
-  const before = fetchCalls.filter(entry => entry.startsWith('POST /api/advisor-mode/review')).length
-  reviewAction.props.onClick()
-  await new Promise(resolve => setTimeout(resolve, 0))
-  const after = fetchCalls.filter(entry => entry.startsWith('POST /api/advisor-mode/review')).length
-  assert.equal(after, before + 1, 'the footer action starts a review')
+  const reviewFooter = findNode(reviewPanel, node => node.props?.className === 'dsh-adv-foot')
+  assert.ok(reviewFooter, 'the dialog footer is rendered')
+  const footerButtons = findNodes(reviewFooter, node => node.type === 'button')
+  assert.equal(footerButtons.length, 1, 'the footer keeps exactly one button')
+  assert.match(footerButtons[0].props.className, /dsh-adv-primary/, 'Done is the footer primary')
+  assert.equal(collectText(footerButtons[0]).join(''), '完成')
+  assert.equal(findNode(reviewFooter, node => node.props?.className === 'dsh-adv-btn dsh-adv-review-action'), undefined, 'review now is no longer duplicated in the footer')
+  assert.equal(findNode(reviewFooter, node => node.props?.className === 'dsh-adv-btn dsh-adv-export-action'), undefined, 'export is no longer in the footer')
+  const headerReview = headerReg.component({ ...headerReg.opts.inject('active-adv') }).children[1].type(headerReg.component({ ...headerReg.opts.inject('active-adv') }).children[1].props)
+  assert.match(collectText(headerReview).join('|'), /立即审阅/, 'the header keeps the review-now entry')
 }
 
 // 7m. FEAT-1: /advisor lists the manual review row (and cancel only while running).
@@ -689,11 +738,223 @@ assert.doesNotMatch(englishText, /本任务顾问用量/)
 
 
 // ---------------------------------------------------------------------------
-// v1.2.2 layout regression: the model list collapsed inside the settings
-// dialog because flex:1 with a 0 flex-basis received no space once the tall
-// settings section (enable strip, notifications, rules editor) consumed the
-// auto-height dialog's max-height. These CSS invariants keep a usable list
-// viewport and make the settings section scroll inside a bounded box.
+// v1.3.0 (UI-01 ~ UI-07, UI-15): dialog skeleton behaviour.
+// ---------------------------------------------------------------------------
+{
+  await primeDockState('active-adv')
+  const headerTree130 = headerReg.component({ ...headerReg.opts.inject('active-adv') })
+  headerTree130.children[0].type(headerTree130.children[0].props).props.onClick()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  const panel = heroReg.component({ ...heroReg.opts.inject('blank-adv') }).children[1].type(heroReg.component({ ...heroReg.opts.inject('blank-adv') }).children[1].props)
+  const text = collectText(panel).join('|')
+  const dialog130 = findNode(panel, n => n.props?.className === 'dsh-adv-dialog')
+  assert.ok(dialog130)
+  assert.equal(dialog130.props['data-adv-view'], 'overview')
+
+  // UI-03: fixed status summary with state, model, mode and interval + a switch.
+  const statusbar = findNode(panel, n => n.props?.['data-adv-statusbar'] === true)
+  assert.ok(statusbar, 'status summary bar exists')
+  assert.equal(statusbar.props['data-enabled'], true)
+  const statusText = collectText(statusbar).join('')
+  assert.match(statusText, /顾问/)
+  assert.match(statusText, /已开启/)
+  assert.match(statusText, /M4/)
+  assert.match(statusText, /混合/)
+  assert.match(statusText, /每 10 步/)
+  const switchButton = findNode(statusbar, n => n.props?.role === 'switch')
+  assert.ok(switchButton, 'the enabled status bar carries an explicit switch')
+  assert.equal(switchButton.props['aria-checked'], true)
+  assert.equal(switchButton.props['aria-label'], '启用顾问')
+  assert.match(switchButton.props.className, /dsh-adv-switch/)
+  // Clicking the model summary in the status bar goes to the model view too.
+  findNode(statusbar, n => n.props?.['data-adv-open-models'] === true).props.onClick()
+  assert.equal(store.getDialogView(), 'models', 'the status-bar model summary opens the model view')
+  store.setDialogView('overview')
+
+  // UI-01: first screen carries only the slim decisions; secondary content is
+  // inside the collapsed "Advanced & history" disclosure.
+  const advanced = findNode(panel, n => n.props?.className === 'dsh-adv-advanced')
+  assert.ok(advanced, 'advanced & history disclosure exists')
+  assert.equal(advanced.type, 'details')
+  const advancedSummary = findNode(advanced, n => n.type === 'summary')
+  assert.ok(advancedSummary)
+  assert.equal(collectText(advancedSummary).join(''), '高级与历史')
+  assert.ok(findNode(advanced, n => n.props?.className === 'dsh-adv-advanced-body'))
+  assert.ok(findNode(advanced, n => n.props?.className === 'dsh-adv-notify-toggle'), 'notifications live in the advanced section')
+  assert.ok(findNode(advanced, n => n.props?.['data-chip'] === 'minimal'), 'rule templates live in the advanced section')
+  assert.equal(findNode(panel, n => n.props?.className === 'dsh-adv-list'), undefined, 'the overview does not embed the model list')
+  assert.ok(findNode(panel, n => n.props?.className === 'dsh-adv-model-row'), 'the summary row opens the model view')
+  assert.ok(findNode(panel, n => n.props?.className === 'dsh-adv-intervals'), 'interval controls stay on the first screen')
+
+  // UI-02: a single .dsh-adv-body, and no old scrolling controls pane.
+  assert.equal(findNodes(panel, n => typeof n.props?.className === 'string' && n.props.className.split(' ').includes('dsh-adv-body')).length, 1)
+  assert.equal(findNode(panel, n => n.props?.className === 'dsh-adv-controls'), undefined)
+
+  // UI-04: exactly one primary button in this view (Done).
+  const primaries = findNodes(panel, n => n.type === 'button' && typeof n.props?.className === 'string' && n.props.className.split(' ').includes('dsh-adv-primary'))
+  assert.equal(primaries.length, 1, 'one primary per view')
+  assert.match(primaries[0].props.className, /dsh-adv-done-action/)
+  assert.equal(collectText(primaries[0]).join(''), '完成')
+  const footer130 = findNode(panel, n => n.props?.className === 'dsh-adv-foot')
+  assert.equal(findNodes(footer130, n => n.type === 'button').length, 1, 'the footer only keeps Done')
+
+  // UI-06: no conflicting scope sentences on the same screen. The Host-mode
+  // "also default" checkbox is covered by host-decouple tests; here (legacy
+  // preset mode) a single helper sentence is shown.
+  assert.match(text, /更改仅应用于此对话。/)
+  assert.doesNotMatch(text, /同时设为新对话默认/)
+  assert.doesNotMatch(text, /新对话默认启用顾问/)
+  assert.doesNotMatch(text, /默认仅应用于当前对话/)
+  assert.doesNotMatch(text, /对话前 · 将保存/)
+
+  // UI-05: export is reachable by text from the advanced menu; the old footer
+  // actions (review now / refresh / export) are gone from the footer.
+  const moreTrigger = findNode(panel, n => n.props?.className === 'dsh-adv-more-trigger')
+  assert.ok(moreTrigger, 'export lives behind a text menu trigger')
+  assert.ok(findNode(panel, n => n.props?.className === 'dsh-adv-btn dsh-adv-export-action'), 'export report stays reachable')
+
+  // UI-07: enabled + model chosen in an active chat → chat tab is available.
+  const chatTab = findNode(panel, n => n.props?.className === 'dsh-adv-tab dsh-adv-chat-tab')
+  assert.ok(chatTab)
+  assert.equal(chatTab.props['aria-disabled'], undefined)
+  assert.equal(chatTab.props['aria-describedby'], undefined)
+  assert.equal(findNode(panel, n => n.props?.className === 'dsh-adv-tab-reason'), undefined)
+
+  // Switching view via the summary row.
+  findNode(panel, n => n.props?.className === 'dsh-adv-model-row').props.onClick()
+  assert.equal(store.getDialogView(), 'models')
+  const modelPanel = heroReg.component({ ...heroReg.opts.inject('blank-adv') }).children[1].type(heroReg.component({ ...heroReg.opts.inject('blank-adv') }).children[1].props)
+  assert.equal(findNode(modelPanel, n => n.props?.className === 'dsh-adv-dialog').props['data-adv-view'], 'models')
+  assert.ok(findNode(modelPanel, n => n.type === 'input' && n.props?.type === 'search'), 'model view has the search field')
+  const refresh = findNode(modelPanel, n => typeof n.props?.className === 'string' && n.props.className.includes('dsh-adv-refresh-btn'))
+  assert.ok(refresh, 'refresh is an icon button in the model view')
+  assert.equal(refresh.props.title, '刷新模型')
+  assert.equal(refresh.props['aria-label'], '刷新模型')
+  const modelPrimaries = findNodes(modelPanel, n => n.type === 'button' && typeof n.props?.className === 'string' && n.props.className.split(' ').includes('dsh-adv-primary'))
+  assert.equal(modelPrimaries.length, 1, 'the model view has a single primary (Done)')
+  assert.match(modelPrimaries[0].props.className, /dsh-adv-done-action/)
+  const modelFooter = findNode(modelPanel, n => n.props?.className === 'dsh-adv-foot')
+  assert.equal(findNodes(modelFooter, n => n.type === 'button').length, 1)
+  findNode(modelPanel, n => n.props?.['data-adv-back'] === true).props.onClick()
+  assert.equal(store.getDialogView(), 'overview')
+
+  // v1.3.0 fix: toggling the switch off from the model view must not be a
+  // silent no-op — the dialog returns to the overview where the confirmation
+  // banner lives (the banner itself is covered by host-decouple's stateful VM).
+  findNode(panel, n => n.props?.className === 'dsh-adv-model-row').props.onClick()
+  assert.equal(store.getDialogView(), 'models')
+  const modelPanelForSwitch = heroReg.component({ ...heroReg.opts.inject('blank-adv') }).children[1].type(heroReg.component({ ...heroReg.opts.inject('blank-adv') }).children[1].props)
+  const switchInModels = findNode(modelPanelForSwitch, n => n.props?.role === 'switch')
+  assert.ok(switchInModels, 'the status-bar switch stays visible on the model view')
+  switchInModels.props.onClick()
+  assert.equal(store.getDialogView(), 'overview', 'toggling off from the model view returns to the overview for confirmation')
+}
+
+// v1.3.0 fix: an active conversation without review history still exposes the
+// export menu beside the 审阅历史 label inside the advanced section.
+{
+  await primeDockState('empty-adv')
+  store.openDialog('empty-adv', null)
+  await new Promise(resolve => setTimeout(resolve, 0))
+  const emptyPanel = heroReg.component({ ...heroReg.opts.inject('blank-adv') }).children[1].type(heroReg.component({ ...heroReg.opts.inject('blank-adv') }).children[1].props)
+  const historyRow = findNode(emptyPanel, n => n.props?.className === 'dsh-adv-history-row')
+  assert.ok(historyRow, 'the history row is rendered even without history')
+  assert.ok(findNode(historyRow, n => n.props?.className === 'dsh-adv-recent-title'), 'a plain 审阅历史 label replaces the empty history details')
+  const moreMenu = findNode(historyRow, n => n.props?.className === 'dsh-adv-more')
+  assert.ok(moreMenu, 'the export menu is rendered next to the label')
+  assert.ok(findNode(moreMenu, n => n.props?.className === 'dsh-adv-btn dsh-adv-export-action'), 'export report is reachable without prior review history')
+  store.closeDialog()
+}
+
+// v1.3.0: closed-state CTA, single-primary rule and the explained chat tab.
+{
+  await primeDockState('disabled-adv')
+  // A disabled chat has no header pill: open via the model-menu entry, which
+  // calls the same store.openDialog as the other entry points.
+  store.openDialog('disabled-adv', null)
+  await new Promise(resolve => setTimeout(resolve, 0))
+  const panelOff = heroReg.component({ ...heroReg.opts.inject('blank-adv') }).children[1].type(heroReg.component({ ...heroReg.opts.inject('blank-adv') }).children[1].props)
+  const statusOff = findNode(panelOff, n => n.props?.['data-adv-statusbar'] === true)
+  assert.ok(statusOff, 'closed status bar exists')
+  assert.equal(statusOff.props['data-enabled'], false)
+  const offStatusText = collectText(statusOff).join('')
+  assert.match(offStatusText, /顾问/)
+  assert.match(offStatusText, /未开启/)
+  const cta = findNode(statusOff, n => n.type === 'button' && typeof n.props?.className === 'string' && n.props.className.includes('dsh-adv-enable-cta'))
+  assert.ok(cta, 'closed state shows the real primary enable action')
+  assert.match(cta.props.className, /dsh-adv-primary/)
+  assert.equal(collectText(cta).join(''), '在此对话启用顾问')
+  assert.equal(findNode(statusOff, n => n.props?.role === 'switch'), undefined, 'closed state uses the primary CTA, not a faded switch')
+  const offPrimaries = findNodes(panelOff, n => n.type === 'button' && typeof n.props?.className === 'string' && n.props.className.split(' ').includes('dsh-adv-primary'))
+  assert.equal(offPrimaries.length, 1, 'the enable action is the only primary while the advisor is off')
+  assert.equal(offPrimaries[0], cta)
+  const doneOff = findNode(panelOff, n => typeof n.props?.className === 'string' && n.props.className.includes('dsh-adv-done-action'))
+  assert.ok(doneOff)
+  assert.doesNotMatch(doneOff.props.className, /dsh-adv-primary/, 'Done is not a second primary while the enable CTA is shown')
+
+  // v1.3.0 fix: the status bar is shared by the overview and the model view,
+  // so the closed-state CTA stays the only primary on the model view too.
+  findNode(panelOff, n => n.props?.className === 'dsh-adv-model-row').props.onClick()
+  assert.equal(store.getDialogView(), 'models')
+  const panelOffModels = heroReg.component({ ...heroReg.opts.inject('blank-adv') }).children[1].type(heroReg.component({ ...heroReg.opts.inject('blank-adv') }).children[1].props)
+  const offModelPrimaries = findNodes(panelOffModels, n => n.type === 'button' && typeof n.props?.className === 'string' && n.props.className.split(' ').includes('dsh-adv-primary'))
+  assert.equal(offModelPrimaries.length, 1, 'the closed-state model view still has exactly one primary')
+  assert.ok(offModelPrimaries[0].props.className.includes('dsh-adv-enable-cta'), 'the shared status-bar enable CTA is the single primary')
+  const doneOffModels = findNode(panelOffModels, n => typeof n.props?.className === 'string' && n.props.className.includes('dsh-adv-done-action'))
+  assert.ok(doneOffModels, 'Done is still present on the model view')
+  assert.doesNotMatch(doneOffModels.props.className, /dsh-adv-primary/, 'Done is not a second primary on the closed-state model view')
+  findNode(panelOffModels, n => n.props?.['data-adv-back'] === true).props.onClick()
+  assert.equal(store.getDialogView(), 'overview')
+
+  // UI-07: the unavailable chat tab is explained and cannot be activated.
+  const chatTabOff = findNode(panelOff, n => n.props?.className === 'dsh-adv-tab dsh-adv-chat-tab')
+  assert.equal(chatTabOff.props['aria-disabled'], 'true')
+  assert.equal(chatTabOff.props['aria-describedby'], 'dsh-adv-chat-tab-reason')
+  const reason = findNode(panelOff, n => n.props?.id === 'dsh-adv-chat-tab-reason')
+  assert.ok(reason, 'a visible reason explains the unavailable tab')
+  assert.equal(collectText(reason).join(''), '启用顾问后可用于追问。')
+  chatTabOff.props.onClick()
+  assert.equal(store.getDialogTab(), 'settings', 'clicking the unavailable tab does not switch')
+
+  // UI-06: legacy active chat explains the scope in one sentence only.
+  const offText = collectText(panelOff).join('|')
+  assert.match(offText, /更改仅应用于此对话。/)
+  assert.doesNotMatch(offText, /同时设为新对话默认/)
+
+  // UI-04: clicking the closed-state primary enables via the session scope.
+  const beforeOff = fetchCalls.length
+  cta.props.onClick()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.ok(fetchCalls.slice(beforeOff).some(entry => entry.startsWith('POST /api/advisor-mode/select')), 'the closed-state CTA enables the advisor')
+}
+
+// v1.3.0: a blank conversation explains why follow-up chat is unavailable;
+// the zh/en dictionaries keep exactly the same keys (UI-07 / DoD copy parity).
+{
+  await primeDockState('blank-adv')
+  store.openDialog('blank-adv', null)
+  await new Promise(resolve => setTimeout(resolve, 0))
+  const blankPanel = heroReg.component({ ...heroReg.opts.inject('blank-adv') }).children[1].type(heroReg.component({ ...heroReg.opts.inject('blank-adv') }).children[1].props)
+  const blankReason = findNode(blankPanel, n => n.props?.id === 'dsh-adv-chat-tab-reason')
+  assert.ok(blankReason)
+  assert.equal(collectText(blankReason).join(''), '开始对话后可用于追问。')
+  store.closeDialog()
+
+  const zhStart = clientSource.indexOf('      zh: {')
+  const enStart = clientSource.indexOf('      en: {')
+  const copyEnd = clientSource.indexOf('    let copy = copies', enStart)
+  const keyRe = /^ {10}([a-zA-Z0-9_]+):/gm
+  const zhKeys = [...clientSource.slice(zhStart, enStart).matchAll(keyRe)].map(m => m[1]).sort()
+  const enKeys = [...clientSource.slice(enStart, copyEnd).matchAll(keyRe)].map(m => m[1]).sort()
+  assert.deepEqual(zhKeys, enKeys, 'zh and en copy dictionaries keep the same keys')
+}
+
+// ---------------------------------------------------------------------------
+// v1.2.2 layout regression, carried into v1.3.0 (UI-01/UI-02): the dialog is a
+// fixed frame whose header/status bar/tabs/footer never shrink, and exactly
+// one body scroll container (overview / model picker, or the chat message
+// list) is active at a time. The model list keeps its full height inside that
+// body instead of being squeezed by the settings section.
 // ---------------------------------------------------------------------------
 {
   const cssRule = (selector) => {
@@ -703,28 +964,65 @@ assert.doesNotMatch(englishText, /本任务顾问用量/)
     return match[1]
   }
   const dialogCss = cssRule('.dsh-adv-dialog')
-  assert.match(dialogCss, /(?:^|;)height:min\([^)]*\)/, 'dialog has a definite height so flex children can share space')
+  assert.match(dialogCss, /(?:^|;)height:min\([^)]*\)/, 'dialog has a definite height so flex children share space')
   assert.match(dialogCss, /flex-direction:column/)
-  assert.match(dialogCss, /overflow-y:auto/, 'dialog can scroll as a last resort on very short viewports')
+  assert.match(dialogCss, /overflow:hidden/, 'dialog never scrolls itself')
+  assert.doesNotMatch(dialogCss, /overflow-y:auto/)
+  assert.match(dialogCss, /var\(--dsw-radius-lg\)/, 'dialog reuses the DSH radius scale')
+
+  const bodyCss = cssRule('.dsh-adv-body')
+  assert.match(bodyCss, /flex:1 1 0%/, 'the body takes the remaining height')
+  assert.match(bodyCss, /min-height:0/)
+  assert.match(bodyCss, /overflow-y:auto/, 'the body is the single scrolling pane')
+  const overviewCss = cssRule('.dsh-adv-overview')
+  assert.match(overviewCss, /padding:/)
+  assert.doesNotMatch(overviewCss, /overflow/)
+  assert.doesNotMatch(cssRule('.dsh-adv-models'), /overflow/)
+
+  // v1.2.2 regression: the model list is no longer a constrained internal
+  // scroller; it flows naturally and can never be squeezed to zero height.
   const listCss = cssRule('.dsh-adv-list')
-  assert.match(listCss, /flex:1 1 [1-9]\d*px/, 'model list has a non-zero flex-basis')
-  assert.match(listCss, /min-height:min\(/, 'model list keeps a minimum viewport')
-  assert.match(listCss, /overflow-y:auto/)
-  assert.ok(!/(?:^|;)min-height:0(?:;|$)/.test(listCss), 'model list must not collapse to zero height')
-  const controlsCss = cssRule('.dsh-adv-controls')
-  assert.match(controlsCss, /flex:0 1 auto/)
-  assert.match(controlsCss, /min-height:min\(110px,24vh\)/, 'settings pane keeps a usable floor on short viewports')
-  assert.match(controlsCss, /max-height:min\(/)
-  assert.match(controlsCss, /overflow-y:auto/)
-  assert.match(cssRule('.dsh-adv-controls>*'), /flex-shrink:0/)
-  for (const selector of ['.dsh-adv-head', '.dsh-adv-tabs', '.dsh-adv-search-wrap', '.dsh-adv-error', '.dsh-adv-foot']) {
+  assert.doesNotMatch(listCss, /overflow/, 'the model list does not scroll on its own')
+  assert.doesNotMatch(listCss, /max-height/)
+  assert.doesNotMatch(listCss, /min-height/)
+  assert.ok(!clientSource.includes('.dsh-adv-controls'), 'the old nested scrolling controls pane is removed')
+  // The only overflow-y:auto rules in the dialog are the body and the chat list.
+  const scrollers = [...clientSource.matchAll(/\.(dsh-adv-[a-z0-9-]+)\{[^}]*overflow(?:-y)?:auto/g)].map(m => m[1])
+  assert.deepEqual([...new Set(scrollers)].sort(), ['dsh-adv-body', 'dsh-adv-chat-list'].sort(), 'only one body scroller can be mounted at a time')
+  for (const selector of ['.dsh-adv-head', '.dsh-adv-statusbar', '.dsh-adv-tabs', '.dsh-adv-tab-reason', '.dsh-adv-search-wrap', '.dsh-adv-error', '.dsh-adv-foot']) {
     assert.match(cssRule(selector), /flex:none/, `${selector} must not shrink`)
   }
+  const chatCss = cssRule('.dsh-adv-chat')
+  assert.match(chatCss, /flex:1 1 0%/)
+  assert.match(chatCss, /min-height:0/)
+  assert.match(chatCss, /overflow:hidden/)
   const chatListCss = cssRule('.dsh-adv-chat-list')
   assert.match(chatListCss, /flex:1 1 0%/)
-  assert.match(chatListCss, /min-height:100px/)
+  assert.match(chatListCss, /overflow-y:auto/)
   assert.match(chatListCss, /max-height:none/)
   assert.match(cssRule('.dsh-adv-chat>*'), /flex-shrink:0/)
+
+  // UI-04: a real primary variant; closed-state enable no longer looks disabled.
+  const primaryCss = cssRule('.dsh-adv-primary')
+  assert.match(primaryCss, /background:var\(--dsw-alias-button-primary-fill\)/)
+  assert.match(primaryCss, /color:var\(--dsw-alias-label-primary-foreground\)/)
+  assert.match(cssRule('.dsh-adv-primary:hover'), /button-primary-hover/)
+  assert.match(cssRule('.dsh-adv-primary:focus-visible'), /outline:2px solid/)
+  assert.match(cssRule('.dsh-adv-primary:disabled'), /opacity:/)
+  assert.ok(!clientSource.includes('.dsh-adv-enable-toggle[aria-pressed=false]{opacity:.75}'), 'closed state is no longer faded')
+  assert.match(cssRule('.dsh-adv-statusbar'), /display:flex/)
+  assert.match(cssRule('.dsh-adv-status-main'), /white-space:nowrap/, 'status summary stays on one line')
+  assert.match(cssRule('.dsh-adv-history-row>:first-child'), /flex:1 1 auto/, 'the history label/details stretch so the export menu stays right-aligned')
+  assert.match(cssRule('.dsh-adv-more'), /margin-left:auto/, 'the export menu trigger is pinned to the right edge')
+  assert.match(cssRule('.dsh-adv-models>*'), /flex-shrink:0/, 'model view children do not shrink inside the body scroller')
+  assert.match(cssRule('.dsh-adv-switch'), /border-radius:999px/)
+  assert.match(cssRule('.dsh-adv-switch[aria-checked=true]'), /background:var\(--dsw-alias-state-business-primary\)/)
+
+  // UI-15: only defined DSH tokens are referenced, and their fallbacks are
+  // gone so a misspelled token can no longer hide behind a hard-coded colour.
+  assert.ok(!clientSource.includes('state-warning-primary'), 'the non-existent warning token is gone')
+  assert.match(cssRule('.dsh-adv-warn'), /color:var\(--dsw-alias-state-warn-primary\)/)
+  assert.ok(!/var\(--dsw-[a-z0-9-]+,\s*/.test(clientSource), 'defined DSH tokens carry no hard-coded fallback')
 }
 
 console.log('advisor-mode client tests passed')
