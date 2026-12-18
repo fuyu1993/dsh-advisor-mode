@@ -11,8 +11,9 @@
  *   3. `conversation.session.header.actions` — compact status/selector pill in
  *      the conversation header (during conversation).
  *   4. `/advisor` slash command via `commandUi` (both before & during).
- *   5. `conversation.composer.dock` — live status bar when an advisor call or
- *      periodic review is running (or just completed silently).
+ *   5. `conversation.input.dock` — live status card in the composer stack
+ *      directly above the input bar when an advisor call is running (or just
+ *      completed silently).
  */
 window.__ModuleLoader__.load({
   id: '@fuyu1993/dsh-advisor-mode',
@@ -468,15 +469,27 @@ window.__ModuleLoader__.load({
       .dsh-adv-entry-actions,.dsh-adv-tool-actions,.dsh-adv-dock-actions{display:flex;align-items:center;gap:4px;flex-wrap:wrap;padding:4px 0 0}
 
       /* v1.3.1 · type scale: 12 (aux/badge) · 13 (body) · 14 (section/group) · 20 (dialog title); body line-height 1.5 */
-      .dsh-adv-pill{display:inline-flex;align-items:center;gap:8px;min-height:28px;padding:4px 12px;border-radius:999px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-overlay);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:1.4;cursor:pointer;white-space:nowrap;max-width:240px;transition:background-color .12s,border-color .12s}
-      .dsh-adv-pill:hover{background:var(--dsw-alias-interactive-bg-hover)}
+      /* v1.3.3 · UI-17: one pill language for off / on / running — text + icon + colour */
+      .dsh-adv-pill{display:inline-flex;align-items:center;gap:8px;min-height:28px;padding:4px 8px 4px 12px;border-radius:999px;border:1px solid transparent;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:1.4;cursor:pointer;white-space:nowrap;max-width:240px;transition:background-color .12s,border-color .12s,color .12s}
+      /* DSH's titleRow is an inline-size container with clipped non-shrinking actions: the header cap follows it so the title keeps its room. */
+      .dsh-adv-pill[data-placement=header]{max-width:200px;max-width:min(200px,30cqw)}
+      @container (max-width: 620px){.dsh-adv-pill[data-placement=header] .dsh-adv-pill-tag:not([data-warn=true]){display:none}}
+      .dsh-adv-pill:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
       .dsh-adv-pill:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
-      .dsh-adv-pill[data-empty=true]{border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 45%,var(--dsw-alias-border-l2));color:var(--dsw-alias-state-business-primary)}
-      .dsh-adv-pill[data-running=true]{border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 55%,transparent)}
-      .dsh-adv-pill[data-disabled=true]{color:var(--dsw-alias-label-secondary);border-style:dashed}
-      .dsh-adv-pill-name{overflow:hidden;text-overflow:ellipsis}
-      .dsh-adv-pill-tag{display:inline-flex;align-items:center;min-height:24px;font-size:12px;line-height:1.4;padding:0 8px;border-radius:999px;background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 14%,transparent);color:var(--dsw-alias-state-business-primary);flex:none}
-      .dsh-adv-pill-tag[data-warn=true]{background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 15%,transparent);color:var(--dsw-alias-state-warn-primary)}
+      .dsh-adv-pill[data-state=on]{border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 35%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 12%,transparent);color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 55%,var(--dsw-alias-label-primary))}
+      .dsh-adv-pill[data-state=on]:hover{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 18%,transparent)}
+      /* A real blue fill in both themes; mixing with label-primary deepens it in light and lightens it in dark so label-primary-foreground keeps 5:1+ */
+      .dsh-adv-pill[data-state=running]{border-color:transparent;background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 88%,var(--dsw-alias-label-primary));color:var(--dsw-alias-label-primary-foreground)}
+      .dsh-adv-pill[data-state=running]:hover{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 80%,var(--dsw-alias-label-primary))}
+      .dsh-adv-pill-name{min-width:0;overflow:hidden;text-overflow:ellipsis}
+      .dsh-adv-pill>svg{flex:none}
+      .dsh-adv-pill-tag{display:inline-flex;align-items:center;min-height:24px;font-size:12px;line-height:1.4;padding:0 8px;border-radius:999px;background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 14%,transparent);color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 50%,var(--dsw-alias-label-primary));flex:none}
+      .dsh-adv-pill-tag[data-warn=true]{background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 15%,transparent);color:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 40%,var(--dsw-alias-label-primary))}
+      .dsh-adv-pill-chev{flex:none;opacity:.65}
+      .dsh-adv-pill[data-state=running] .dsh-adv-pill-chev{opacity:.9}
+      .dsh-adv-spinner{flex:none;animation:dsh-adv-spin .9s linear infinite}
+      @keyframes dsh-adv-spin{to{transform:rotate(360deg)}}
+      @media (prefers-reduced-motion: reduce){.dsh-adv-spinner{animation:none}}
       .dsh-adv-dot{width:8px;height:8px;border-radius:999px;background:var(--dsw-alias-state-business-primary);flex:none;animation:dsh-adv-pulse 1.2s ease-in-out infinite}
       @keyframes dsh-adv-pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.82)}}
       .dsh-adv-disable-confirm{margin:0;padding:12px;border-radius:var(--dsw-radius-sm);border:1px solid color-mix(in srgb,var(--dsw-alias-state-warn-primary) 40%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 8%,transparent);font-size:13px;line-height:1.5}
@@ -489,12 +502,27 @@ window.__ModuleLoader__.load({
       .dsh-adv-menu-val{text-overflow:ellipsis;white-space:nowrap;text-align:right;min-width:0;color:var(--dsw-alias-label-tertiary);flex:auto;overflow:hidden;font-size:12px;line-height:1.5}
       .dsh-adv-menu-chev{width:12px;height:12px;color:var(--dsw-alias-menu-icon);flex:none}
 
-      .dsh-adv-dock{display:flex;align-items:center;gap:8px;padding:8px 12px;margin-bottom:8px;border-radius:var(--dsw-radius-md);border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-module-platform);font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary)}
-      .dsh-adv-dock-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-      .dsh-adv-dock[data-state=cancelled]{border-color:var(--dsw-alias-border-l2);color:var(--dsw-alias-label-tertiary)}
-      .dsh-adv-dock[data-state=unavailable]{border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 40%,transparent);color:var(--dsw-alias-state-error-primary)}
-      .dsh-adv-dock[data-state=advice]{border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 45%,transparent);color:var(--dsw-alias-state-warn-primary)}
-      .dsh-adv-dock[data-state=blocker]{border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 55%,transparent);color:var(--dsw-alias-state-error-primary)}
+      /* v1.3.3 · UI-19: two-line dock; every state carries text + icon + colour, never colour alone */
+      /* v1.3.3 follow-up: the small dock rides the composer input dock (above the input card), centred like the GoalBar card. */
+      .dsh-adv-dock{display:flex;align-items:flex-start;gap:8px;box-sizing:border-box;width:max-content;max-width:min(720px,calc(100% - 32px));margin:0 auto;padding:8px 12px;border-radius:var(--dsw-radius-md);border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-module-platform);font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);box-shadow:0 8px 24px rgba(0,0,0,.14)}
+      .dsh-adv-dock-icon{display:inline-flex;flex:none;align-items:center;justify-content:center;width:20px;height:20px}
+      .dsh-adv-dock-main{display:flex;flex:1 1 auto;flex-direction:column;gap:4px;min-width:0}
+      .dsh-adv-dock-title{display:flex;flex-wrap:wrap;align-items:center;gap:4px;min-width:0;font-size:13px;font-weight:600;line-height:1.5;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}
+      .dsh-adv-dock-elapsed{font-weight:400;color:var(--dsw-alias-label-secondary)}
+      .dsh-adv-dock-meta{min-width:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
+      .dsh-adv-dock[data-state=running] .dsh-adv-dock-icon{color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 55%,var(--dsw-alias-label-primary))}
+      /* Titles stay label-primary (9:1+) in both themes; the icon carries a readable mix of the semantic hue. */
+      .dsh-adv-dock[data-state=no_concerns]{border-color:color-mix(in srgb,var(--dsw-alias-state-success-primary) 40%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 10%,var(--dsw-alias-bg-module-platform))}
+      .dsh-adv-dock[data-state=no_concerns] .dsh-adv-dock-icon{color:color-mix(in srgb,var(--dsw-alias-state-success-primary) 55%,var(--dsw-alias-label-primary))}
+      .dsh-adv-dock[data-state=cancelled]{border-color:var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-secondary)}
+      .dsh-adv-dock[data-state=cancelled] .dsh-adv-dock-icon,.dsh-adv-dock[data-state=cancelled] .dsh-adv-dock-title{color:var(--dsw-alias-label-secondary)}
+      .dsh-adv-dock[data-state=unavailable]{border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 40%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 8%,var(--dsw-alias-bg-module-platform))}
+      .dsh-adv-dock[data-state=unavailable] .dsh-adv-dock-icon{color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 55%,var(--dsw-alias-label-primary))}
+      .dsh-adv-dock[data-state=advice]{border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 45%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 10%,var(--dsw-alias-bg-module-platform))}
+      .dsh-adv-dock[data-state=advice] .dsh-adv-dock-icon{color:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 55%,var(--dsw-alias-label-primary))}
+      .dsh-adv-dock[data-state=blocker]{border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 55%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 9%,var(--dsw-alias-bg-module-platform))}
+      .dsh-adv-dock[data-state=blocker] .dsh-adv-dock-icon{color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 55%,var(--dsw-alias-label-primary))}
+      .dsh-adv-dock>.dsh-adv-dock-actions{flex:none;padding:0}
       .dsh-adv-review-now{flex:none}
 
       .dsh-adv-overlay{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;background:rgba(0,0,0,.38);padding:16px;box-sizing:border-box}
@@ -766,6 +794,129 @@ window.__ModuleLoader__.load({
       },
       h('path', { d: 'M1.5 8s2.4-4.2 6.5-4.2S14.5 8 14.5 8 12.1 12.2 8 12.2 1.5 8 1.5 8z' }),
       h('circle', { cx: 8, cy: 8, r: 2.1 }))
+    }
+
+    /** UI-17: the off-state glyph is a plain power symbol, not the active ring. */
+    function PowerGlyph(props) {
+      return h('svg', {
+        viewBox: '0 0 16 16',
+        width: 15,
+        height: 15,
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.5,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': true,
+        ...props,
+      },
+      h('path', { d: 'M8 2.2v5.4' }),
+      h('path', { d: 'M4.9 4.4a5.1 5.1 0 1 0 6.2 0' }))
+    }
+
+    /** UI-17 / UI-19: a rotating ring replaces the pulsing dot for running states. */
+    function SpinnerGlyph(props) {
+      return h('svg', {
+        viewBox: '0 0 16 16',
+        width: 14,
+        height: 14,
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.8,
+        strokeLinecap: 'round',
+        className: 'dsh-adv-spinner',
+        'aria-hidden': true,
+        ...props,
+      },
+      h('circle', { cx: 8, cy: 8, r: 5.6, opacity: .28 }),
+      h('path', { d: 'M8 2.4a5.6 5.6 0 0 1 5.6 5.6' }))
+    }
+
+    /** UI-18: "review now" is a play-in-ring action, never a second status pill. */
+    function ReviewNowGlyph(props) {
+      return h('svg', {
+        viewBox: '0 0 16 16',
+        width: 15,
+        height: 15,
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.5,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': true,
+        ...props,
+      },
+      h('circle', { cx: 8, cy: 8, r: 5.75 }),
+      h('path', { d: 'M6.8 5.6L10.2 8l-3.4 2.4z', fill: 'currentColor', stroke: 'none' }))
+    }
+
+    /** UI-19 settled-state glyphs: success check, error alert, neutral minus, advice spark. */
+    function SuccessGlyph(props) {
+      return h('svg', {
+        viewBox: '0 0 16 16',
+        width: 15,
+        height: 15,
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.5,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': true,
+        ...props,
+      },
+      h('circle', { cx: 8, cy: 8, r: 5.75 }),
+      h('path', { d: 'M5.2 8.3l1.9 1.9 3.7-4' }))
+    }
+
+    function AlertGlyph(props) {
+      return h('svg', {
+        viewBox: '0 0 16 16',
+        width: 15,
+        height: 15,
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.5,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': true,
+        ...props,
+      },
+      h('circle', { cx: 8, cy: 8, r: 5.75 }),
+      h('path', { d: 'M8 4.8v3.9' }),
+      h('circle', { cx: 8, cy: 11.1, r: .7, fill: 'currentColor', stroke: 'none' }))
+    }
+
+    function NeutralGlyph(props) {
+      return h('svg', {
+        viewBox: '0 0 16 16',
+        width: 15,
+        height: 15,
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.5,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': true,
+        ...props,
+      },
+      h('circle', { cx: 8, cy: 8, r: 5.75 }),
+      h('path', { d: 'M5.3 8h5.4' }))
+    }
+
+    function SparkGlyph(props) {
+      return h('svg', {
+        viewBox: '0 0 16 16',
+        width: 15,
+        height: 15,
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.5,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': true,
+        ...props,
+      },
+      h('path', { d: 'M8 2.5C8.6 5.2 10.3 6.9 13 7.5C10.3 8.1 8.6 9.8 8 12.5C7.4 9.8 5.7 8.1 3 7.5C5.7 6.9 7.4 5.2 8 2.5Z' }))
     }
 
     function formatContext(ctxWin) {
@@ -3278,21 +3429,30 @@ window.__ModuleLoader__.load({
             ...(spendText === undefined ? [] : [spendText]),
           ].join(' · ')
 
+      // UI-17: exactly three states (off / on / running) drive one shared look
+      // in both the hero and the session header. Old attributes stay for the
+      // host contract tests, but visuals key off data-state only.
+      const pillState = running ? 'running' : state.enabled !== true ? 'off' : 'on'
+
       return h('button', {
         ref: btnRef,
         type: 'button',
         className: 'dsh-adv-pill',
+        'data-state': pillState,
+        'data-placement': placement,
         'data-empty': state.enabled === true && modelName === undefined && !running,
-        'data-disabled': state.enabled !== true && !running,
+        'data-disabled': pillState === 'off',
         'data-running': running,
         title: pillTitle,
         onClick: () => store.openDialog(sessionId, btnRef.current),
       },
-      running ? h('span', { className: 'dsh-adv-dot', 'aria-hidden': true }) : h(AdvisorGlyph),
-      h('span', { className: 'dsh-adv-pill-name' }, textLabel),
-      restrictedNow && !running && state.enabled === true ? h('span', { className: 'dsh-adv-pill-tag', 'data-warn': 'true', title: copy.restrictedHint }, copy.restrictedBadge) : null,
-      isProactive && !running && state.enabled === true ? h('span', { className: 'dsh-adv-pill-tag' }, copy.proactiveTag) : null,
-      isHybrid && !running && state.enabled === true ? h('span', { className: 'dsh-adv-pill-tag' }, copy.hybrid) : null)
+      running ? h(SpinnerGlyph, { key: 'icon' }) : pillState === 'off' ? h(PowerGlyph, { key: 'icon' }) : h(AdvisorGlyph, { key: 'icon' }),
+      h('span', { className: 'dsh-adv-pill-name', key: 'name' }, textLabel),
+      restrictedNow && !running && state.enabled === true ? h('span', { className: 'dsh-adv-pill-tag', 'data-warn': 'true', title: copy.restrictedHint, key: 'restricted' }, copy.restrictedBadge) : null,
+      isProactive && !running && state.enabled === true ? h('span', { className: 'dsh-adv-pill-tag', key: 'proactive' }, copy.proactiveTag) : null,
+      isHybrid && !running && state.enabled === true ? h('span', { className: 'dsh-adv-pill-tag', key: 'hybrid' }, copy.hybrid) : null,
+      // UI-17: the trailing chevron marks the pill as an expandable settings entry.
+      h(ChevronRight, { className: 'dsh-adv-pill-chev', key: 'chevron' }))
     }
 
     /**
@@ -3309,10 +3469,14 @@ window.__ModuleLoader__.load({
       if (state.selection === undefined || state.selection === null) return null
       if (state.live?.status === 'running') return null
 
+      // UI-18: a quiet icon button instead of a second pill — the accessible
+      // name and the native tooltip keep both "review now" and its hint.
       return h('button', {
         type: 'button',
-        className: 'dsh-adv-pill dsh-adv-review-now',
+        className: 'dsh-adv-btn dsh-adv-ghost dsh-adv-icon dsh-adv-review-now',
         title: copy.reviewNowHint,
+        'aria-label': copy.reviewNow,
+        'aria-busy': busy ? 'true' : undefined,
         disabled: busy,
         'data-running': busy,
         onClick: () => {
@@ -3320,8 +3484,7 @@ window.__ModuleLoader__.load({
           void store.triggerReview(sessionId).catch(() => {}).finally(() => setBusy(false))
         },
       },
-      busy ? h('span', { className: 'dsh-adv-dot', 'aria-hidden': true }) : h(AdvisorGlyph),
-      h('span', { className: 'dsh-adv-pill-name' }, copy.reviewNow))
+      busy ? h(SpinnerGlyph) : h(ReviewNowGlyph))
     }
 
     function AdvisorModelMenuOption({ store, ctx, sessionId, locked, dismiss }) {
@@ -3387,49 +3550,68 @@ window.__ModuleLoader__.load({
       if (!dockAvailable || live === undefined) return null
       if (state.enabled !== true && !running && live.status !== 'cancelled' && live.status !== 'advice') return null
 
+      // UI-19: one two-line shell for the running dock and every settled
+      // banner. Icon, title colour and background change together, so a state
+      // is never encoded by colour alone.
+      const renderDockFrame = (kind, Icon, title, detail, trailing) => h('div', {
+        className: kind === 'advice' || kind === 'blocker' ? 'dsh-adv-dock dsh-adv-advice-dock' : 'dsh-adv-dock',
+        role: 'status',
+        'data-state': kind,
+      }, [
+        h('span', { className: 'dsh-adv-dock-icon', key: 'icon' }, h(Icon)),
+        h('div', { className: 'dsh-adv-dock-main', key: 'main' }, [
+          h('div', { className: 'dsh-adv-dock-title', key: 'title' }, title),
+          detail === undefined || detail === '' ? null : h('div', { className: 'dsh-adv-dock-meta', key: 'detail' }, detail),
+        ]),
+        trailing === undefined ? null : trailing,
+      ])
+      const closeDockButton = h('button', {
+        key: 'x',
+        type: 'button',
+        className: 'dsh-adv-btn dsh-adv-ghost dsh-adv-icon dsh-adv-icon-sm dsh-adv-dock-close',
+        'aria-label': copy.close,
+        onClick: () => store.dismissNoConcerns(sessionId, live.updatedAt),
+      }, '×')
+
       if (running) {
         const secs = typeof live.startedAt === 'number' ? Math.max(0, Math.floor((now - live.startedAt) / 1000)) : 0
         const head = waitingLabel(live.kind)
-        let line = `${head} (${live.model})`
-        if (live.fallback === true) line += copy.fallbackSuffix
-        if (live.restricted === true) line += ` · ${copy.restrictedBadge}`
+        const metaNodes = []
+        const pushMeta = part => {
+          if (metaNodes.length > 0) metaNodes.push(' · ')
+          metaNodes.push(part)
+        }
+        if (typeof live.model === 'string' && live.model.length > 0) pushMeta(live.model)
+        if (live.fallback === true) pushMeta(copy.fallbackSuffix.replace(/^\s*·\s*/, ''))
+        if (live.restricted === true) pushMeta(copy.restrictedBadge)
         // One formatter for the dock and the in-flight card, so the two can
         // never describe the same call differently.
         const progressLine = formatLiveProgress(live)
-        if (progressLine !== undefined) line += ` · ${progressLine}`
-        if (secs >= 15) line += ` · ${copy.waitedPrefix} ${secs}s`
-        if (secs >= 35) line += ` · ${copy.interruptHint(formatTimeout(state.timeoutSeconds))}`
-        return h('div', { className: 'dsh-adv-dock', role: 'status' }, [
-          h('span', { className: 'dsh-adv-dot', key: 'd', 'aria-hidden': true }),
-          h('span', { className: 'dsh-adv-dock-text', key: 't' }, line),
-          // FEAT-1: cancel the running consultation without sending a message.
-          h('button', {
-            key: 'cancel',
-            type: 'button',
-            className: 'dsh-adv-btn dsh-adv-btn-sm dsh-adv-dock-cancel',
-            title: copy.cancelAction,
-            onClick: () => {
-              void store.cancelReview(sessionId).catch(() => {})
-            },
-          }, copy.cancelAction),
-        ])
+        if (progressLine !== undefined) pushMeta(progressLine)
+        // The ticking counters are visual only: both the elapsed span above and
+        // this waited span are hidden from the live region, so only milestone
+        // text changes (progress phase, >=35s timeout hint) are announced.
+        if (secs >= 15) pushMeta(h('span', { key: 'waited', 'aria-hidden': 'true' }, `${copy.waitedPrefix} ${secs}s`))
+        if (secs >= 35) pushMeta(copy.interruptHint(formatTimeout(state.timeoutSeconds)))
+        return renderDockFrame('running', SpinnerGlyph, [
+          h('span', { key: 'headline' }, head),
+          secs > 0 ? h('span', { className: 'dsh-adv-dock-elapsed', key: 'elapsed', 'aria-hidden': 'true' }, `· ${secs}s`) : null,
+        ], metaNodes.length === 0 ? undefined : metaNodes, h('button', {
+          key: 'cancel',
+          type: 'button',
+          className: 'dsh-adv-btn dsh-adv-btn-sm dsh-adv-dock-cancel',
+          title: copy.cancelAction,
+          onClick: () => {
+            void store.cancelReview(sessionId).catch(() => {})
+          },
+        }, copy.cancelAction))
       }
 
       // FEAT-1: the consultation was cancelled from here; say so briefly.
       if (live.status === 'cancelled' && typeof live.updatedAt === 'number'
         && live.updatedAt > store.getDismissedAt(sessionId)
         && Date.now() - live.updatedAt < 8_000) {
-        return h('div', { className: 'dsh-adv-dock', role: 'status', 'data-state': 'cancelled' }, [
-          h(AdvisorGlyph, { key: 'g' }),
-          h('span', { className: 'dsh-adv-dock-text', key: 't' }, copy.cancelledHint),
-          h('button', {
-            key: 'x',
-            type: 'button',
-            className: 'dsh-adv-btn dsh-adv-ghost dsh-adv-icon dsh-adv-icon-sm dsh-adv-dock-close',
-            'aria-label': copy.close,
-            onClick: () => store.dismissNoConcerns(sessionId, live.updatedAt),
-          }, '×'),
-        ])
+        return renderDockFrame('cancelled', NeutralGlyph, copy.cancelledHint, undefined, closeDockButton)
       }
 
       // A failed automatic review used to be completely invisible: the advisor
@@ -3437,35 +3619,15 @@ window.__ModuleLoader__.load({
       if (live.status === 'unavailable' && typeof live.updatedAt === 'number'
         && live.updatedAt > store.getDismissedAt(sessionId)
         && Date.now() - live.updatedAt < 20_000) {
-        const detail = typeof live.summary === 'string' && live.summary.length > 0 ? `: ${live.summary}` : ''
-        return h('div', { className: 'dsh-adv-dock', role: 'status', 'data-state': 'unavailable' }, [
-          h(AdvisorGlyph, { key: 'g' }),
-          h('span', { className: 'dsh-adv-dock-text', key: 't' }, `${copy.unavailableHint}${detail}`),
-          h('button', {
-            key: 'x',
-            type: 'button',
-            className: 'dsh-adv-btn dsh-adv-ghost dsh-adv-icon dsh-adv-icon-sm dsh-adv-dock-close',
-            'aria-label': copy.close,
-            onClick: () => store.dismissNoConcerns(sessionId, live.updatedAt),
-          }, '×'),
-        ])
+        const detail = typeof live.summary === 'string' && live.summary.length > 0 ? live.summary : undefined
+        return renderDockFrame('unavailable', AlertGlyph, copy.unavailableHint, detail, closeDockButton)
       }
 
       const dismissedAt = store.getDismissedAt(sessionId)
       if (live.status === 'no_concerns' && typeof live.updatedAt === 'number'
         && live.updatedAt > dismissedAt && Date.now() - live.updatedAt < 15_000) {
-        const stepPart = live.step !== undefined ? ` (${copy.stepPrefix}${live.step}${copy.stepSuffix})` : ''
-        return h('div', { className: 'dsh-adv-dock', role: 'status' }, [
-          h(AdvisorGlyph, { key: 'g' }),
-          h('span', { className: 'dsh-adv-dock-text', key: 't' }, `${noConcernsLabel(live.kind)}${stepPart}`),
-          h('button', {
-            key: 'x',
-            type: 'button',
-            className: 'dsh-adv-btn dsh-adv-ghost dsh-adv-icon dsh-adv-icon-sm dsh-adv-dock-close',
-            'aria-label': copy.close,
-            onClick: () => store.dismissNoConcerns(sessionId, live.updatedAt),
-          }, '×'),
-        ])
+        const stepDetail = live.step === undefined ? undefined : `${copy.stepPrefix}${live.step}${copy.stepSuffix}`
+        return renderDockFrame('no_concerns', SuccessGlyph, noConcernsLabel(live.kind), stepDetail, closeDockButton)
       }
 
       // NEXT-15: a fresh major/blocker advice banner lets the user adopt,
@@ -3477,10 +3639,9 @@ window.__ModuleLoader__.load({
       if (adviceSeverity !== undefined && live.status === 'advice' && typeof live.updatedAt === 'number'
         && live.updatedAt > dismissedAt && Date.now() - live.updatedAt < 30_000 && liveStance === undefined) {
         const stateKey = adviceSeverity === 'blocker' ? 'blocker' : 'advice'
-        const summaryText = typeof live.summary === 'string' && live.summary.length > 0 ? ` · ${live.summary}` : ''
-        return h('div', { className: 'dsh-adv-dock dsh-adv-advice-dock', role: 'status', 'data-state': stateKey }, [
-          h(AdvisorGlyph, { key: 'g' }),
-          h('span', { className: 'dsh-adv-dock-text', key: 't' }, `${adviceSeverity === 'blocker' ? `[${copy.severityBlocker}] ` : ''}${copy.adviceBannerTitle}${summaryText}`),
+        const title = `${adviceSeverity === 'blocker' ? `[${copy.severityBlocker}] ` : ''}${copy.adviceBannerTitle}`
+        const detail = typeof live.summary === 'string' && live.summary.length > 0 ? live.summary : undefined
+        return renderDockFrame(stateKey, adviceSeverity === 'blocker' ? AlertGlyph : SparkGlyph, title, detail,
           h('span', { className: 'dsh-adv-dock-actions', key: 'a' }, [
             adviceRound !== undefined && typeof live.updatedAt === 'number'
               ? h('button', {
@@ -3515,8 +3676,7 @@ window.__ModuleLoader__.load({
               'aria-label': copy.close,
               onClick: () => store.dismissNoConcerns(sessionId, live.updatedAt),
             }, '×'),
-          ]),
-        ])
+          ]))
       }
 
       return null
@@ -3756,9 +3916,10 @@ window.__ModuleLoader__.load({
           h(AdvisorDialogHost, { store, ctx, hostId: `header:${props.sessionId ?? ''}` }),
         )))
 
-        // 4) Live consultation / periodic review dock above composer.
-        ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
-          name: 'conversation.composer.dock',
+        // 4) Live consultation / periodic review dock in the composer stack
+        // above the input card (same zone as the GoalBar / Todo cards).
+        ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
+          name: 'conversation.input.dock',
           id: 'advisor-live-dock',
           order: 30,
           inject: sessionId => ({ sessionId }),

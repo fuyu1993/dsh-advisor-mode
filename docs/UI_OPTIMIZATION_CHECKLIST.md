@@ -3,7 +3,7 @@
 > 审查基线：`v1.2.2`（`d2c84de`，2026-12-17）  
 > 审查范围：顾问模式 Web UI —— 新会话 hero 胶囊、会话顶部 header 胶囊、模型菜单「顾问」入口、顾问设置弹窗、追问顾问、运行状态 dock、`consult_advisor` 工具卡片。  
 > 依据：DSH 桌面端 WebView 实拍（浅色主题、标准模式、顾问关闭态，窗口 1728×1020），以及 [`client.js`](../client.js) 的 JSX / CSS 与 DSH 主题样式（`base.css` / `design-platform.css`）。  
-> 状态：**v1.3.0 + v1.3.1 + v1.3.2 已完成 UI-01 ~ UI-16（2026-12-18）**；其余待 v1.3.3+ 实施。与 [`OPTIMIZATION_CHECKLIST.md`](./OPTIMIZATION_CHECKLIST.md) 的已完成项不重复；后端功能与审阅协议不在范围内。  
+> 状态：**v1.3.0 + v1.3.1 + v1.3.2 + v1.3.3 已完成 UI-01 ~ UI-19（2026-12-18）**；其余（UI-20 ~ UI-22）待 v1.3.4 实施。与 [`OPTIMIZATION_CHECKLIST.md`](./OPTIMIZATION_CHECKLIST.md) 的已完成项不重复；后端功能与审阅协议不在范围内。  
 > 相关文档：[1.3.* UI 优化计划清单](./UI_OPTIMIZATION_PLAN.md) · [优化清单](./OPTIMIZATION_CHECKLIST.md) · [测试用例清单](./TEST_CHECKLIST.md)
 
 ![顾问设置弹窗 UI 审查标注：① 主操作弱化 ② 作用域说法冲突 ③ 内容被截断 ④ 模型行过密 ⑤ 底部按钮同权](./assets/advisor-ui-review.png)
@@ -121,17 +121,17 @@
 
 ## P2 · 运行态表面与交互细节
 
-- [ ] **UI-17 · 胶囊的三种状态用同一套语言**（M）
+- [x] **UI-17 · 胶囊的三种状态用同一套语言**（M） · v1.3.3
   - **现状**：hero / header / review 共用 `.dsh-adv-pill`（[#L2786-L2800](../client.js#L2786-L2800)）；关闭态用虚线灰字（[#L423](../client.js#L423)），开启态只是默认描边，运行中则是蓝边 + 6px 脉冲点，彼此区分主要靠文案。
   - **建议**：定义固定状态——关闭 = 中性 ghost（不要虚线）；开启 = 浅蓝底 + 蓝字；运行中 = 蓝底 + spinner（取代脉冲点）；受限 / 定期模式只作为附加的小徽标。末尾加一个小 chevron，说明它是可展开的设置入口，而不是纯状态标签。hero 与 header 复用完全相同的外观。
   - **验收**：三种状态在 100% 缩放下可区分；不单靠颜色区分；暗色主题对比度达标；胶囊不再像“禁用的筛选器”。
 
-- [ ] **UI-18 · 「立即审阅」与设置胶囊区分主次**（S）
+- [x] **UI-18 · 「立即审阅」与设置胶囊区分主次**（S） · v1.3.3
   - **现状**：`AdvisorReviewButton` 直接复用 `dsh-adv-pill dsh-adv-review-now`，而 `.dsh-adv-review-now` 只有 `flex:none`（[#L2810-L2829](../client.js#L2810-L2829)、[#L447](../client.js#L447)）；header 里两个胶囊相邻且同款。
   - **建议**：改成 icon button（如扫描 / 播放样式）+ tooltip「立即审阅当前进展」；默认弱化，hover 时可显示文字。键盘聚焦有 `aria-label`，仍从 header 的 actions 槽位暴露。
   - **验收**：header 变窄；「配置」与「执行一次审阅」不再被认成同一个按钮；功能入口与 `title` 保留。
 
-- [ ] **UI-19 · 运行中的 dock 改成两行，状态不只换边框色**（M）
+- [x] **UI-19 · 运行中的 dock 改成两行，状态不只换边框色**（M） · v1.3.3
   - **现状**：运行态把模型、备用路由、受限、进度、已等待、打断提示拼成一条字符串，套在单行 `ellipsis` 的 `.dsh-adv-dock-text` 里（[#L2895-L2920](../client.js#L2895-L2920)）；`no_concerns`、`unavailable`、`cancelled`、`advice` 基本都是同一个样式，只换文字和边框颜色。
   - **建议**：两行结构——主句「顾问正在交付复核 · 12s」+ 次行「DeepSeek-V4.1-Flash · 生成中 120 字」；右侧固定「取消」。完成后用语义色：无问题 = success 图标 + 淡绿底、不可用 = error、已取消 = neutral、建议 = 琥珀、blocker = 红。保留 `role="status"` 和现有 TTL 自动消失逻辑。
   - **验收**：1280 与 1024 宽度下关键信息不被截断；取消按钮始终可见；每种状态有文字 + 图标 + 颜色三重编码。

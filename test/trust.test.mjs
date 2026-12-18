@@ -480,7 +480,7 @@ const SECRET_DIFF_MARKER = 'changed-by-trust-test'
   assert.match(client, /'data-warn': true, key: 'restricted', title: copy\.restrictedHint \}, copy\.restrictedBadge\)/)
   assert.match(client, /dsh-adv-restricted-hint', key: 'restricted' \}, copy\.restrictedHint\)/)
   assert.match(client, /dsh-adv-restricted-hint', key: 'restricted' \}, copy\.chatRestrictedHint\)/)
-  assert.match(client, /live\.restricted === true\) line \+= ` · \$\{copy\.restrictedBadge\}`/)
+  assert.match(client, /if \(live\.restricted === true\) pushMeta\(copy\.restrictedBadge\)/)
   assert.match(client, /state\.restricted === true \|\| \(state\.live\?\.status === 'running' && state\.live\?\.restricted === true\)/)
 }
 

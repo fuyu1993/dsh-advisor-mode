@@ -217,7 +217,7 @@ function buttonName(node) {
 }
 const headerReg = slotRegistrations.get('conversation.session.header.actions')
 const heroReg = slotRegistrations.get('conversation.hero.options')
-const dockReg = slotRegistrations.get('conversation.composer.dock')
+const dockReg = slotRegistrations.get('conversation.input.dock')
 const toolReg = slotRegistrations.get('tool.call.toolview')
 function openPanel(sessionId) {
   // Open through the primary (hero) dialog host: the store is shared.

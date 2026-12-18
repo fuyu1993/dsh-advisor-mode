@@ -957,6 +957,49 @@ const execFor = (agent, name = 'bash') => ({ agent, name, arguments: {}, callId:
   assert.ok(selectCalls.some(call => call.sessionId === 'std-host' && call.enabled === false))
   assert.equal(store.sessionStatus('std-host').enabled, false)
   assert.equal(store.sessionStatus('std-host').selection.model, 'm4')
+
+  // v1.3.3 (UI-17 / UI-18 / UI-19): the same session moves off → on → running
+  // → clean without remounting; the pill, review button and two-line dock all
+  // follow the injected live state.
+  await cmd.ui.onSelect({ id: '__enable__' }, { sessionId: 'std-host' })
+  assert.equal(store.sessionStatus('std-host').enabled, true, 'the session is enabled again for the live-state checks')
+  const renderStdHeader = () => headerReg.component({ ...headerReg.opts.inject('std-host') })
+  let stdPill = renderStdHeader().children[0].type(renderStdHeader().children[0].props)
+  assert.equal(stdPill.props['data-state'], 'on')
+  let stdReview = renderStdHeader().children[1].type(renderStdHeader().children[1].props)
+  assert.equal(stdReview.props['aria-label'], '立即审阅')
+  store.injectLive('std-host', { status: 'running', kind: 'manual', provider: 'mock', model: 'm4', startedAt: Date.now() - 4000, updatedAt: Date.now() })
+  stdPill = renderStdHeader().children[0].type(renderStdHeader().children[0].props)
+  assert.equal(stdPill.props['data-state'], 'running')
+  assert.equal(stdPill.props['data-running'], true)
+  assert.match(collectText(stdPill).join('|'), /顾问手动审阅中/)
+  assert.equal(renderStdHeader().children[1].type(renderStdHeader().children[1].props), null, 'review now hides while running')
+  const dockReg = slots.get('conversation.input.dock')
+  const renderStdDock = () => renderCast(dockReg.component({ ...dockReg.opts.inject('std-host') }).children[0])
+  const stdRunDock = renderStdDock()
+  assert.equal(stdRunDock.props.role, 'status')
+  assert.equal(stdRunDock.props['data-state'], 'running')
+  assert.match(collectText(stdRunDock).join('|'), /顾问手动审阅中/)
+  assert.match(collectText(stdRunDock).join('|'), /m4/)
+  assert.ok(findAll(stdRunDock, n => typeof n.props?.className === 'string' && n.props.className.includes('dsh-adv-dock-cancel')).length === 1, 'cancel stays mounted in the stateful render')
+  // Settled clean: pill back to on, review returns, dock turns success.
+  store.injectLive('std-host', { status: 'no_concerns', kind: 'manual', provider: 'mock', model: 'm4', updatedAt: Date.now() })
+  stdPill = renderStdHeader().children[0].type(renderStdHeader().children[0].props)
+  assert.equal(stdPill.props['data-state'], 'on')
+  const stdReviewVNode = renderStdHeader().children[1]
+  const stdReviewBack = stdReviewVNode.type(stdReviewVNode.props)
+  assert.equal(stdReviewBack.props['aria-label'], '立即审阅')
+  const stdDoneDock = renderStdDock()
+  assert.equal(stdDoneDock.props['data-state'], 'no_concerns')
+  assert.match(collectText(stdDoneDock).join('|'), /顾问手动审阅：没有发现问题/)
+  // Clicking review flips the icon button into its busy spinner state, then back.
+  stdReviewBack.props.onClick()
+  const stdBusyReview = renderStdHeader().children[1].type(renderStdHeader().children[1].props)
+  assert.equal(stdBusyReview.props['aria-busy'], 'true', 'review now exposes aria-busy while the POST is in flight')
+  assert.equal(stdBusyReview.props.disabled, true)
+  await new Promise(resolve => setTimeout(resolve, 20))
+  const stdIdleReview = renderStdHeader().children[1].type(renderStdHeader().children[1].props)
+  assert.notEqual(stdIdleReview.props['aria-busy'], 'true', 'review now returns to idle after the request settles')
 }
 
 

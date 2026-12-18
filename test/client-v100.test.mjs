@@ -111,7 +111,7 @@ function findAll(node, predicate, acc = []) {
 }
 const headerReg = slotRegistrations.get('conversation.session.header.actions')
 const heroReg = slotRegistrations.get('conversation.hero.options')
-const dockReg = slotRegistrations.get('conversation.composer.dock')
+const dockReg = slotRegistrations.get('conversation.input.dock')
 const renderPill = (sessionId) => headerReg.component({ ...headerReg.opts.inject(sessionId) }).children[0].type(headerReg.component({ ...headerReg.opts.inject(sessionId) }).children[0].props)
 const renderDock = (sessionId) => {
   const tree = dockReg.component({ ...dockReg.opts.inject(sessionId) })

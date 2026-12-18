@@ -247,7 +247,7 @@ assert.equal(localeListeners.size, 1, 'the locale service is subscribed exactly 
 assert.ok(slotRegistrations.has('conversation.hero.options'))
 assert.ok(slotRegistrations.has('conversation.input.model.options'))
 assert.ok(slotRegistrations.has('conversation.session.header.actions'))
-assert.ok(slotRegistrations.has('conversation.composer.dock'))
+assert.ok(slotRegistrations.has('conversation.input.dock'))
 assert.ok(slotRegistrations.has('tool.call.toolview'))
 assert.ok(commands.has('advisor'))
 
@@ -450,7 +450,7 @@ function panelHas(node, className) {
   return findNode(node, item => item.props?.className === className) !== undefined
 }
 
-const dockReg = slotRegistrations.get('conversation.composer.dock')
+const dockReg = slotRegistrations.get('conversation.input.dock')
 const dockTree = dockReg.component({ ...dockReg.opts.inject('active-adv') })
 await new Promise(resolve => setTimeout(resolve, 0))
 const dockEl = dockTree.children[0]
@@ -636,7 +636,13 @@ assert.match(clientSource, /scrollIntoView\(\{ block: 'nearest' \}\)/)
   assert.equal(reviewHeaderTree.children[0].type(reviewHeaderTree.children[0].props).type, 'button', 'children[0] is still the pill')
   const reviewButtonEl = reviewHeaderTree.children[1].type(reviewHeaderTree.children[1].props)
   assert.equal(reviewButtonEl.type, 'button')
-  assert.match(collectText(reviewButtonEl).join('|'), /立即审阅/)
+  // v1.3.3 (UI-18): an icon-only ghost button keeps its accessible name + tooltip.
+  assert.equal(reviewButtonEl.props['aria-label'], '立即审阅')
+  assert.match(reviewButtonEl.props.title, /审阅当前进展/)
+  assert.match(reviewButtonEl.props.className, /dsh-adv-ghost/)
+  assert.match(reviewButtonEl.props.className, /dsh-adv-icon/)
+  assert.ok(!reviewButtonEl.props.className.includes('dsh-adv-pill'), 'review now is no longer a second pill')
+  assert.equal(collectText(reviewButtonEl).join(''), '', 'the icon button carries no visible label')
   reviewButtonEl.props.onClick()
   await new Promise(resolve => setTimeout(resolve, 0))
   assert.ok(
@@ -667,7 +673,8 @@ assert.match(clientSource, /scrollIntoView\(\{ block: 'nearest' \}\)/)
   assert.equal(findNode(reviewFooter, node => node.props?.className === 'dsh-adv-btn dsh-adv-review-action'), undefined, 'review now is no longer duplicated in the footer')
   assert.equal(findNode(reviewFooter, node => node.props?.className === 'dsh-adv-btn dsh-adv-export-action'), undefined, 'export is no longer in the footer')
   const headerReview = headerReg.component({ ...headerReg.opts.inject('active-adv') }).children[1].type(headerReg.component({ ...headerReg.opts.inject('active-adv') }).children[1].props)
-  assert.match(collectText(headerReview).join('|'), /立即审阅/, 'the header keeps the review-now entry')
+  assert.equal(headerReview.props['aria-label'], '立即审阅', 'the header keeps the review-now entry')
+  assert.match(headerReview.props.title, /审阅当前进展/)
 }
 
 // 7m. FEAT-1: /advisor lists the manual review row (and cancel only while running).
@@ -747,7 +754,7 @@ assert.doesNotMatch(englishText, /本任务顾问用量/)
 
   // Compaction dock copy (zh): running and clean statuses have their own text.
   store.injectLive('compact-adv', { status: 'running', kind: 'compaction', provider: 'mock', model: 'm4', phase: 'writing', startedAt: Date.now(), progress: 12, updatedAt: Date.now() })
-  const dockReg2 = slotRegistrations.get('conversation.composer.dock')
+  const dockReg2 = slotRegistrations.get('conversation.input.dock')
   const cDock = dockReg2.component({ ...dockReg2.opts.inject('compact-adv') }).children[0]
   assert.match(collectText(cDock.type(cDock.props)).join('|'), /顾问核对压缩摘要中/)
   store.injectLive('compact-adv', { status: 'no_concerns', kind: 'compaction', provider: 'mock', model: 'm4', updatedAt: Date.now() })
@@ -1201,6 +1208,182 @@ assert.doesNotMatch(englishText, /本任务顾问用量/)
 }
 
 // ---------------------------------------------------------------------------
+// v1.3.3 (UI-17, UI-18, UI-19): runtime surfaces — pill three states, quiet
+// review-now icon button, two-line semantic dock.
+// ---------------------------------------------------------------------------
+{
+  // UI-17: off / on / running share one pill component but differ in text,
+  // glyph and data-state (never colour alone). Off is a neutral ghost.
+  sessionsMap['blank-disabled-adv'] = { id: 'blank-disabled-adv', blank: true, projectionValues: { agentPreset: 'advisor' } }
+  await store.load('blank-disabled-adv', false, true)
+  const offHero = heroReg.component({ ...heroReg.opts.inject('blank-disabled-adv') }).children[0]
+  const offPill = offHero.type(offHero.props)
+  assert.equal(offPill.type, 'button')
+  assert.equal(offPill.props['data-state'], 'off')
+  assert.equal(offPill.props['data-disabled'], true)
+  assert.equal(offPill.props['data-running'], false)
+  assert.match(collectText(offPill).join('|'), /顾问 · 已关闭/)
+  assert.equal(offPill.children[0].type.name, 'PowerGlyph', 'off uses the power glyph')
+  assert.equal(offPill.children[offPill.children.length - 1].props.className, 'dsh-adv-pill-chev', 'the pill ends with an expandable chevron')
+
+  const onPillHost = headerReg.component({ ...headerReg.opts.inject('active-adv') })
+  const onButton = onPillHost.children[0].type(onPillHost.children[0].props)
+  assert.equal(onButton.props['data-state'], 'on')
+  assert.equal(onButton.props['data-running'], false)
+  assert.equal(onButton.children[0].type.name, 'AdvisorGlyph', 'on uses the active ring glyph')
+  assert.match(collectText(onButton).join('|'), /M4 \(高\)/)
+  const onTags = findNodes(onButton, n => n.props?.className === 'dsh-adv-pill-tag')
+  assert.deepEqual(onTags.map(t => collectText(t).join('')), ['混合'], 'mode stays a small add-on badge')
+  assert.equal(onButton.children[onButton.children.length - 1].props.className, 'dsh-adv-pill-chev')
+
+  const runningPillHost = headerReg.component({ ...headerReg.opts.inject('thinking-adv') })
+  const runningPill = runningPillHost.children[0].type(runningPillHost.children[0].props)
+  assert.equal(runningPill.props['data-state'], 'running')
+  assert.equal(runningPill.props['data-running'], true)
+  assert.equal(runningPill.children[0].type.name, 'SpinnerGlyph', 'running uses a spinner instead of the pulsing dot')
+  assert.equal(findNodes(runningPill, n => n.props?.className === 'dsh-adv-pill-tag').length, 0, 'no mode badges clutter the running pill')
+  assert.equal(runningPill.children[runningPill.children.length - 1].props.className, 'dsh-adv-pill-chev')
+  assert.equal(runningPill.props['data-placement'], 'header')
+  assert.equal(headerReg.component({ ...headerReg.opts.inject('thinking-adv') }).children[1].type(headerReg.component({ ...headerReg.opts.inject('thinking-adv') }).children[1].props), null, 'review now hides while a review runs')
+
+  // hero and header render the same pill shape for the same state.
+  await store.load('blank-adv', false, true)
+  store.injectLive('blank-adv', { status: 'running', kind: 'manual', provider: 'mock', model: 'm4', startedAt: Date.now() - 3000, updatedAt: Date.now() })
+  const heroRunningHost = heroReg.component({ ...heroReg.opts.inject('blank-adv') })
+  const heroRunning = heroRunningHost.children[0].type(heroRunningHost.children[0].props)
+  assert.equal(heroRunning.props['data-placement'], 'hero')
+  const pillShape = (node) => ({
+    className: node.props.className,
+    state: node.props['data-state'],
+    running: node.props['data-running'],
+    icon: node.children[0].type.name,
+    chevron: node.children[node.children.length - 1].props.className,
+  })
+  assert.deepEqual(pillShape(heroRunning), pillShape(runningPill), 'hero and header reuse the exact same pill appearance')
+
+  // UI-18: review now is a ghost icon button (see 7k), not a pill; its label
+  // stays in aria-label and its hint in title.
+  const reviewHost = headerReg.component({ ...headerReg.opts.inject('active-adv') })
+  const reviewBtn = reviewHost.children[1].type(reviewHost.children[1].props)
+  assert.equal(reviewBtn.props['aria-label'], '立即审阅')
+  assert.equal(reviewBtn.props.title, '让顾问现在审阅当前进展')
+  assert.equal(reviewBtn.children[0].type.name, 'ReviewNowGlyph')
+  assert.ok(!String(reviewBtn.props.className).includes('dsh-adv-pill'))
+
+  // UI-19: running dock is two lines: headline + elapsed on the first, model
+  // and stream progress on the second; cancel is a separate flex:none button.
+  store.injectLive('thinking-adv', { status: 'running', kind: 'final', provider: 'mock', model: 'DeepSeek-V4.1-Flash', fallback: true, restricted: true, phase: 'writing', reasoning: 12, progress: 120, startedAt: Date.now() - 12_400, updatedAt: Date.now() })
+  const runDock = renderDock('thinking-adv')
+  assert.equal(runDock.type, 'div')
+  assert.equal(runDock.props.role, 'status')
+  assert.equal(runDock.props['data-state'], 'running')
+  const runTitle = findNode(runDock, n => n.props?.className === 'dsh-adv-dock-title')
+  const runMeta = findNode(runDock, n => n.props?.className === 'dsh-adv-dock-meta')
+  assert.ok(runTitle && runMeta, 'the running dock has a headline line and a detail line')
+  assert.match(collectText(runTitle).join(''), /顾问交付复核中/)
+  assert.match(collectText(runTitle).join(''), /· 12s/)
+  const runMetaText = collectText(runMeta).join('')
+  assert.match(runMetaText, /DeepSeek-V4\.1-Flash/)
+  assert.match(runMetaText, /备用路由/)
+  assert.match(runMetaText, /受限/)
+  assert.match(runMetaText, /生成中 120字/)
+  assert.doesNotMatch(runMetaText, /已等待/, 'waited hint only appears from 15s')
+  assert.equal(runDock.children.flat(Infinity).filter(Boolean).length, 3, 'icon + main + cancel')
+  assert.equal(findNode(runDock, n => n.props?.className === 'dsh-adv-dot'), undefined, 'the pulsing dot left the dock')
+  assert.equal(findNode(runDock, n => n.props?.className === 'dsh-adv-dock-icon').children[0].type.name, 'SpinnerGlyph')
+  const runCancel = findNode(runDock, n => typeof n.props?.className === 'string' && n.props.className.includes('dsh-adv-dock-cancel'))
+  assert.ok(runCancel, 'cancel is always rendered beside the two lines')
+  assert.match(runCancel.props.className, /dsh-adv-btn/, 'cancel keeps flex:none from the shared button base')
+
+  store.injectLive('thinking-adv', { status: 'running', kind: 'final', provider: 'mock', model: 'm4', phase: 'thinking', reasoning: 0, progress: 0, startedAt: Date.now() - 40_000, updatedAt: Date.now() })
+  const slowDock = renderDock('thinking-adv')
+  const slowMeta = collectText(findNode(slowDock, n => n.props?.className === 'dsh-adv-dock-meta')).join('')
+  assert.match(slowMeta, /思考中/)
+  assert.match(slowMeta, /已等待 40s/)
+  assert.match(slowMeta, /单次最长 2 分钟/)
+  const waitedNode = findNode(slowDock, n => n.props?.['aria-hidden'] === 'true' && collectText(n).join('') === '已等待 40s')
+  assert.ok(waitedNode, 'the ticking waited counter is hidden from the live region (only milestones are announced)')
+
+  // Missing elapsed / progress must not leave a "0s", NaN or dangling separator.
+  store.injectLive('thinking-adv', { status: 'running', kind: 'periodic', provider: 'mock', model: 'm4', updatedAt: Date.now() })
+  const bareDock = renderDock('thinking-adv')
+  const bareTitle = collectText(findNode(bareDock, n => n.props?.className === 'dsh-adv-dock-title')).join('')
+  const bareMeta = collectText(findNode(bareDock, n => n.props?.className === 'dsh-adv-dock-meta')).join('')
+  assert.match(bareTitle, /顾问定期巡检中/)
+  assert.doesNotMatch(bareTitle, /NaN|·\s*0s/)
+  assert.equal(bareMeta, 'm4', 'no progress leaves just the model, with no dangling separator')
+
+  // English locale keeps the raw running labels (UI-17 copy stays bilingual).
+  localeActive = 'en-US'
+  for (const listener of localeListeners) listener()
+  try {
+    const enDock = renderDock('thinking-adv')
+    assert.match(collectText(enDock).join('|'), /Advisor periodic check/)
+    const enPillHost = headerReg.component({ ...headerReg.opts.inject('thinking-adv') })
+    const enPill = enPillHost.children[0].type(enPillHost.children[0].props)
+    assert.equal(enPill.props['data-state'], 'running')
+    assert.match(collectText(enPill).join('|'), /Advisor periodic check/)
+  } finally {
+    localeActive = 'zh-CN'
+    for (const listener of localeListeners) listener()
+  }
+
+  // Settled states: each carries text + its own glyph + a semantic data-state.
+  const settle = (live) => {
+    store.injectLive('thinking-adv', { provider: 'mock', model: 'm4', updatedAt: Date.now(), ...live })
+    return renderDock('thinking-adv')
+  }
+  const iconOf = (dock) => findNode(dock, n => n.props?.className === 'dsh-adv-dock-icon').children[0].type.name
+  const cleanDock = settle({ status: 'no_concerns', kind: 'periodic', step: 10 })
+  assert.equal(cleanDock.props['data-state'], 'no_concerns')
+  assert.equal(cleanDock.props.role, 'status')
+  assert.equal(iconOf(cleanDock), 'SuccessGlyph')
+  assert.match(collectText(cleanDock).join('|'), /顾问定期巡检：没有发现问题/)
+  assert.match(collectText(cleanDock).join('|'), /第10步/)
+  assert.ok(findNode(cleanDock, n => typeof n.props?.className === 'string' && n.props.className.includes('dsh-adv-dock-close')))
+  const cleanNoStep = settle({ status: 'no_concerns', kind: 'manual' })
+  assert.equal(findNode(cleanNoStep, n => n.props?.className === 'dsh-adv-dock-meta'), undefined, 'no step means no empty detail line')
+  assert.doesNotMatch(collectText(cleanNoStep).join('|'), /undefined/)
+
+  const failedDock = settle({ status: 'unavailable', kind: 'final', summary: 'gateway down' })
+  assert.equal(failedDock.props['data-state'], 'unavailable')
+  assert.equal(iconOf(failedDock), 'AlertGlyph')
+  assert.match(collectText(failedDock).join('|'), /顾问暂不可用/)
+  assert.match(collectText(failedDock).join('|'), /gateway down/)
+
+  const cancelledDock = settle({ status: 'cancelled', kind: 'manual' })
+  assert.equal(cancelledDock.props['data-state'], 'cancelled')
+  assert.equal(iconOf(cancelledDock), 'NeutralGlyph')
+  assert.match(collectText(cancelledDock).join('|'), /已取消本次顾问咨询/)
+
+  const adviceDock = settle({ status: 'advice', severity: 'major', round: 3, summary: 'Check the retry path' })
+  assert.equal(adviceDock.props['data-state'], 'advice')
+  assert.equal(iconOf(adviceDock), 'SparkGlyph')
+  assert.match(collectText(adviceDock).join('|'), /顾问建议/)
+  assert.match(collectText(adviceDock).join('|'), /Check the retry path/)
+  assert.match(collectText(adviceDock).join('|'), /采纳/)
+  const adviceActions = findNode(adviceDock, n => n.props?.className === 'dsh-adv-dock-actions')
+  assert.ok(adviceActions, 'advice keeps its action group beside the two lines')
+  for (const actionClass of ['dsh-adv-dock-adopt', 'dsh-adv-dock-dismiss', 'dsh-adv-dock-ask', 'dsh-adv-dock-close']) {
+    assert.ok(findNode(adviceActions, n => typeof n.props?.className === 'string' && n.props.className.includes(actionClass)), `advice keeps ${actionClass}`)
+  }
+  const blockerDock = settle({ status: 'advice', severity: 'blocker', round: 4, summary: 'Critical bug' })
+  assert.equal(blockerDock.props['data-state'], 'blocker')
+  assert.equal(iconOf(blockerDock), 'AlertGlyph')
+  assert.match(collectText(blockerDock).join('|'), /\[阻断\] 顾问建议/)
+  assert.match(collectText(blockerDock).join('|'), /Critical bug/)
+  assert.equal(settle({ status: 'advice', severity: 'minor', round: 5, summary: 'nit' }), null, 'minor advice stays on the quiet path')
+
+  // TTL: a stale banner is still hidden (unchanged auto-dismiss logic).
+  store.injectLive('thinking-adv', { status: 'no_concerns', kind: 'periodic', provider: 'mock', model: 'm4', updatedAt: Date.now() - 20_000 })
+  assert.equal(renderDock('thinking-adv'), null, 'a no_concerns banner still expires after 15s')
+
+  // Reset the fixtures other blocks rely on.
+  await store.load('blank-adv', false, true)
+  await store.load('thinking-adv', false, true)
+}
+
+// ---------------------------------------------------------------------------
 // v1.2.2 layout regression, carried into v1.3.0 (UI-01/UI-02): the dialog is a
 // fixed frame whose header/status bar/tabs/footer never shrink, and exactly
 // one body scroll container (overview / model picker, or the chat message
@@ -1351,6 +1534,72 @@ assert.doesNotMatch(englishText, /本任务顾问用量/)
   assert.match(cssRule('.dsh-adv-models'), /scroll-padding-top:calc\(var\(--dsh-adv-sticky-top,81px\) \+ 36px\)/, 'arrow-key scrolling keeps the highlighted row clear of the sticky search bar / group heading')
   // The shared effort dictionary exists in both locales (key parity test below covers keys).
   assert.match(clientSource, /effortNames: \{ off: '关闭', none: '关闭', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '极高', max: '最高' \}/)
+
+  // -------------------------------------------------------------------------
+  // v1.3.3 (UI-17 / UI-18 / UI-19) static contracts.
+  // -------------------------------------------------------------------------
+  const pillCss = cssRule('.dsh-adv-pill')
+  assert.match(pillCss, /border:1px solid transparent/, 'off is a neutral ghost, not a dashed filter')
+  assert.match(pillCss, /background:transparent/)
+  assert.match(pillCss, /color:var\(--dsw-alias-label-secondary\)/)
+  assert.ok(!clientSource.includes('dashed'), 'the pill no longer uses a dashed border in any state')
+  const onPillCss = cssRule('.dsh-adv-pill[data-state=on]')
+  assert.match(onPillCss, /background:color-mix\(in srgb,var\(--dsw-alias-state-business-primary\) 12%,transparent\)/)
+  assert.match(onPillCss, /color:color-mix\(in srgb,var\(--dsw-alias-state-business-primary\) 55%,var\(--dsw-alias-label-primary\)\)/, 'the blue on-label is mixed with label-primary for AA contrast')
+  const runningPillCss = cssRule('.dsh-adv-pill[data-state=running]')
+  assert.match(runningPillCss, /background:color-mix\(in srgb,var\(--dsw-alias-state-business-primary\) 88%,var\(--dsw-alias-label-primary\)\)/, 'running is a real blue fill in both themes')
+  assert.match(runningPillCss, /color:var\(--dsw-alias-label-primary-foreground\)/)
+  assert.ok(!runningPillCss.includes('button-primary-fill'), 'running never falls back to the black/white primary button fill')
+  assert.match(cssRule('.dsh-adv-pill-tag'), /color:color-mix\(in srgb,var\(--dsw-alias-state-business-primary\) 50%,var\(--dsw-alias-label-primary\)\)/)
+  assert.match(cssRule('.dsh-adv-pill-tag[data-warn=true]'), /color:color-mix\(in srgb,var\(--dsw-alias-state-warn-primary\) 40%,var\(--dsw-alias-label-primary\)\)/)
+  assert.match(cssRule('.dsh-adv-pill-chev'), /flex:none/)
+  assert.match(cssRule('.dsh-adv-pill[data-placement=header]'), /max-width:min\(200px,30cqw\)/, 'the header pill shrinks with the DSH titleRow container')
+  assert.ok(clientSource.includes('@container (max-width: 620px){.dsh-adv-pill[data-placement=header] .dsh-adv-pill-tag:not([data-warn=true]){display:none}}'), 'the header sheds non-safety mode tags before clipping')
+  assert.match(cssRule('.dsh-adv-pill-name'), /min-width:0/)
+  assert.match(cssRule('.dsh-adv-pill>svg'), /flex:none/, 'leading pill glyphs never shrink under the container cap')
+  assert.match(clientSource, /'aria-hidden': 'true' \}, `· \$\{secs\}s`\)/, 'the ticking elapsed text stays out of the live region announcements')
+  assert.match(cssRule('.dsh-adv-spinner'), /animation:dsh-adv-spin/)
+  assert.match(clientSource, /@keyframes dsh-adv-spin\{to\{transform:rotate\(360deg\)\}\}/)
+  assert.ok(clientSource.includes('@media (prefers-reduced-motion: reduce){.dsh-adv-spinner{animation:none}}'), 'the spinner respects reduced motion')
+  assert.ok(!clientSource.includes('dsh-adv-review-now dsh-adv-pill'), 'review now no longer shares the pill class')
+
+  // UI-19: the single truncated line is gone; the dock is a two-line stack that
+  // wraps instead of ellipsizing, and every state has its own semantic dye.
+  assert.ok(!clientSource.includes('.dsh-adv-dock-text{'), 'the one-line ellipsis dock is gone')
+  assert.match(cssRule('.dsh-adv-dock'), /align-items:flex-start/)
+  assert.match(cssRule('.dsh-adv-dock-main'), /flex-direction:column/)
+  assert.match(cssRule('.dsh-adv-dock-title'), /font-size:13px/)
+  assert.match(cssRule('.dsh-adv-dock-title'), /font-weight:600/)
+  assert.match(cssRule('.dsh-adv-dock-title'), /overflow-wrap:anywhere/)
+  assert.match(cssRule('.dsh-adv-dock-meta'), /font-size:12px/)
+  assert.match(cssRule('.dsh-adv-dock-meta'), /overflow-wrap:anywhere/)
+  assert.match(cssRule('.dsh-adv-dock-title'), /color:var\(--dsw-alias-label-primary\)/, 'dock titles stay on the high-contrast label token')
+  assert.match(cssRule('.dsh-adv-dock[data-state=no_concerns]'), /state-success-primary/)
+  assert.match(cssRule('.dsh-adv-dock[data-state=unavailable]'), /state-error-primary/)
+  assert.match(cssRule('.dsh-adv-dock[data-state=advice]'), /state-warn-primary/)
+  assert.match(cssRule('.dsh-adv-dock[data-state=blocker]'), /state-error-primary/)
+  assert.match(cssRule('.dsh-adv-dock[data-state=no_concerns] .dsh-adv-dock-icon'), /state-success-primary\) 55%,var\(--dsw-alias-label-primary\)/)
+  assert.match(cssRule('.dsh-adv-dock[data-state=unavailable] .dsh-adv-dock-icon'), /state-error-primary\) 55%,var\(--dsw-alias-label-primary\)/)
+  assert.match(cssRule('.dsh-adv-dock[data-state=advice] .dsh-adv-dock-icon'), /state-warn-primary\) 55%,var\(--dsw-alias-label-primary\)/)
+  assert.match(cssRule('.dsh-adv-dock[data-state=blocker] .dsh-adv-dock-icon'), /state-error-primary\) 55%,var\(--dsw-alias-label-primary\)/)
+  assert.match(cssRule('.dsh-adv-dock[data-state=cancelled] .dsh-adv-dock-icon,.dsh-adv-dock[data-state=cancelled] .dsh-adv-dock-title'), /label-secondary/)
+  // The cancel button keeps flex:none from the shared button base, so it can never be squeezed out.
+  assert.match(cssRule('.dsh-adv-btn'), /flex:none/)
+  assert.match(clientSource, /className: 'dsh-adv-btn dsh-adv-btn-sm dsh-adv-dock-cancel'/)
+
+  // -------------------------------------------------------------------------
+  // v1.3.3 follow-up: the small dock rides DSH's conversation.input.dock slot
+  // directly above the input card, centred in the composer stack.
+  // -------------------------------------------------------------------------
+  const composerDockCss = cssRule('.dsh-adv-dock')
+  assert.match(composerDockCss, /width:max-content/)
+  assert.match(composerDockCss, /max-width:min\(720px,calc\(100% - 32px\)\)/)
+  assert.match(composerDockCss, /margin:0 auto/)
+  assert.match(composerDockCss, /box-sizing:border-box/, 'the cap includes the dock padding and border')
+  assert.doesNotMatch(composerDockCss, /position:fixed/, 'the dock is in the composer stack, not a viewport overlay')
+  assert.ok(!composerDockCss.includes('margin-bottom:8px'), 'the composer stack gap handles the spacing')
+  assert.ok(clientSource.includes("ctx.slots.inject('conversation.input.dock'"), 'the dock registers in the slot above the input card (same zone as GoalBar / Todo)')
+  assert.ok(!clientSource.includes("ctx.slots.inject('conversation.composer.dock'"), 'the footer dock slot is no longer used')
 }
 
 console.log('advisor-mode client tests passed')
