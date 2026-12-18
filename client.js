@@ -66,6 +66,8 @@ window.__ModuleLoader__.load({
           intervalStepDown: '减少步数',
           intervalStepUp: '增加步数',
           searchPlaceholder: '搜索模型或提供方…',
+          clearSearch: '清除搜索',
+          modelCount: (models, providers) => `${models} 个模型 · ${providers} 个提供方`,
           loading: '正在读取模型目录…',
           empty: '没有可用的模型路由。',
           noMatch: '没有匹配的模型。',
@@ -74,6 +76,7 @@ window.__ModuleLoader__.load({
           close: '关闭',
           effortLabel: '推理强度',
           effortDefault: '默认',
+          effortNames: { off: '关闭', none: '关闭', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '极高', max: '最高' },
           durationMinutes: n => `${n} 分钟`,
           durationSeconds: n => `${n} 秒`,
           visionBadge: '视觉',
@@ -254,6 +257,8 @@ window.__ModuleLoader__.load({
           intervalStepDown: 'Decrease steps',
           intervalStepUp: 'Increase steps',
           searchPlaceholder: 'Search models or providers…',
+          clearSearch: 'Clear search',
+          modelCount: (models, providers) => `${models} models · ${providers} providers`,
           loading: 'Loading model directory…',
           empty: 'No model routes are available.',
           noMatch: 'No matching models.',
@@ -262,6 +267,8 @@ window.__ModuleLoader__.load({
           close: 'Close',
           effortLabel: 'Effort',
           effortDefault: 'default',
+          // English keeps the raw routing values (identity map for key parity).
+          effortNames: { off: 'off', none: 'none', minimal: 'minimal', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' },
           durationMinutes: n => `${n} min`,
           durationSeconds: n => `${n}s`,
           visionBadge: 'Vision',
@@ -538,7 +545,7 @@ window.__ModuleLoader__.load({
       .dsh-adv-body{flex:1 1 0%;min-height:0;min-width:0;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column}
       .dsh-adv-overview{padding:16px 20px 20px;gap:16px}
       .dsh-adv-overview>*{flex-shrink:0}
-      .dsh-adv-models{padding:0}
+      .dsh-adv-models{padding:0;scroll-padding-top:calc(var(--dsh-adv-sticky-top,81px) + 36px)}
       .dsh-adv-models>*{flex-shrink:0}
       .dsh-adv-models-head{display:flex;align-items:center;gap:12px;padding:12px 20px 0}
       .dsh-adv-models-title{font-size:14px;font-weight:600;line-height:1.5;color:var(--dsw-alias-label-primary)}
@@ -590,21 +597,28 @@ window.__ModuleLoader__.load({
       .dsh-adv-more-list{position:absolute;right:0;top:32px;z-index:2;min-width:136px;padding:4px;display:flex;flex-direction:column;gap:4px;border-radius:var(--dsw-radius-md);border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-module-platform);box-shadow:0 8px 24px rgba(0,0,0,.18)}
       .dsh-adv-more-list .dsh-adv-btn{justify-content:flex-start;border-color:transparent;white-space:nowrap;text-align:left}
 
-      .dsh-adv-search-wrap{flex:none;padding:12px 20px 8px}
+      .dsh-adv-search-wrap{flex:none;position:sticky;top:0;z-index:2;padding:12px 20px 8px;background:var(--dsw-alias-bg-module-platform);border-bottom:1px solid var(--dsw-alias-border-l1)}
       .dsh-adv-search-row{display:flex;align-items:center;gap:8px}
+      .dsh-adv-search-field{position:relative;display:flex;align-items:center;flex:1 1 auto;min-width:0}
+      .dsh-adv-search-icon{position:absolute;left:12px;top:50%;transform:translateY(-50%);display:inline-flex;color:var(--dsw-alias-label-tertiary);pointer-events:none}
+      .dsh-adv-search-clear{position:absolute;right:4px;top:50%;transform:translateY(-50%)}
+      .dsh-adv-search-meta{margin-top:4px;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary)}
       .dsh-adv-search{width:100%;box-sizing:border-box;border-radius:var(--dsw-radius-sm);border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);color:inherit;padding:8px 12px;font:inherit;font-size:13px;line-height:1.5;outline:none}
       .dsh-adv-search:focus-visible{border-color:var(--dsw-alias-state-business-primary);outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
-      .dsh-adv-search-row .dsh-adv-search{flex:1 1 auto;width:auto;min-width:0}
+      .dsh-adv-search-field .dsh-adv-search{flex:1 1 auto;width:auto;min-width:0;padding-left:36px;padding-right:36px}
+      .dsh-adv-search::-webkit-search-cancel-button,.dsh-adv-search::-webkit-search-decoration{-webkit-appearance:none;appearance:none;display:none}
 
       .dsh-adv-list{padding:4px 0 8px}
       .dsh-adv-status{padding:12px 20px;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary)}
+      .dsh-adv-empty{display:flex;align-items:center;gap:8px}
+      .dsh-adv-empty-icon{flex:none;color:var(--dsw-alias-label-tertiary)}
       .dsh-adv-error{flex:none;padding:8px 20px;font-size:12px;line-height:1.5;color:var(--dsw-alias-state-error-primary)}
       .dsh-adv-group{padding:4px 0 8px}
-      .dsh-adv-group h3{margin:0;padding:8px 20px 4px;font-size:14px;font-weight:600;line-height:1.5;letter-spacing:.02em;text-transform:uppercase;color:var(--dsw-alias-label-tertiary)}
+      .dsh-adv-group h3{position:sticky;top:var(--dsh-adv-sticky-top,81px);z-index:1;margin:0;padding:8px 20px 4px;font-size:14px;font-weight:600;line-height:1.5;letter-spacing:.02em;text-transform:uppercase;color:var(--dsw-alias-label-tertiary);background:var(--dsw-alias-bg-module-platform)}
       .dsh-adv-row{display:flex;align-items:center;gap:12px;width:100%;border:0;background:transparent;color:inherit;text-align:left;padding:8px 20px;font:inherit;font-size:13px;line-height:1.5;cursor:pointer}
       .dsh-adv-row:hover{background:var(--dsw-alias-interactive-bg-hover)}
       .dsh-adv-row:focus-visible{background:var(--dsw-alias-interactive-bg-hover);outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:-2px}
-      .dsh-adv-row[aria-current=true]{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 7%,transparent)}
+      .dsh-adv-row[aria-current=true]{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 7%,transparent);box-shadow:inset 2px 0 0 0 var(--dsw-alias-state-business-primary)}
       .dsh-adv-row[data-active=true]{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 13%,transparent)}
       .dsh-adv-recent{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary)}
       .dsh-adv-recent summary{cursor:pointer;user-select:none}
@@ -616,7 +630,7 @@ window.__ModuleLoader__.load({
       .dsh-adv-requirements-list{padding:4px 0}
       .dsh-adv-row-main{display:flex;flex-direction:column;min-width:0;flex:1}
       .dsh-adv-row-top{display:flex;align-items:center;gap:8px;min-width:0}
-      .dsh-adv-row-name{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .dsh-adv-row-name{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       .dsh-adv-row[aria-current=true] .dsh-adv-row-name{font-weight:600}
       .dsh-adv-badge{display:inline-flex;align-items:center;min-height:24px;font-size:12px;line-height:1.4;padding:0 8px;border-radius:999px;border:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary);flex:none}
       .dsh-adv-badge[data-warn=true]{border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 45%,transparent);color:var(--dsw-alias-state-warn-primary)}
@@ -633,7 +647,10 @@ window.__ModuleLoader__.load({
       .dsh-adv-tool-sec{font-size:12px;font-weight:600;line-height:1.5;color:var(--dsw-alias-label-tertiary);margin-bottom:4px}
       .dsh-adv-tool-pre{margin:0;white-space:pre-wrap;word-break:break-word;font-size:13px;line-height:1.5;color:var(--dsw-alias-label-primary)}
       .dsh-adv-id{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-      .dsh-adv-check{margin-left:auto;color:var(--dsw-alias-state-business-primary);font-size:14px;font-weight:700;flex:none}
+      .dsh-adv-radio{position:relative;flex:none;width:16px;height:16px;box-sizing:border-box;border-radius:999px;border:1.5px solid var(--dsw-alias-label-tertiary);background:transparent}
+      .dsh-adv-radio[data-checked=true]{border-color:var(--dsw-alias-state-business-primary)}
+      .dsh-adv-radio[data-checked=true]::after{content:'';position:absolute;inset:2px;border-radius:999px;background:var(--dsw-alias-state-business-primary)}
+      .dsh-adv-vision-mark{display:inline-flex;align-items:center;justify-content:center;flex:none;width:16px;height:16px;color:var(--dsw-alias-label-tertiary)}
       .dsh-adv-spend{font-size:12px;color:var(--dsw-alias-label-tertiary);line-height:1.5}
       .dsh-adv-warn{font-size:12px;line-height:1.5;color:var(--dsw-alias-state-warn-primary)}
       .dsh-adv-hint{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary)}
@@ -717,10 +734,57 @@ window.__ModuleLoader__.load({
       h('path', { d: 'M13.5 2.6v2.9h-2.9' }))
     }
 
+    function SearchGlyph(props) {
+      return h('svg', {
+        viewBox: '0 0 16 16',
+        width: 15,
+        height: 15,
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.5,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': true,
+        ...props,
+      },
+      h('circle', { cx: 7, cy: 7, r: 4.5 }),
+      h('path', { d: 'M10.5 10.5L14 14' }))
+    }
+
+    function VisionGlyph(props) {
+      return h('svg', {
+        viewBox: '0 0 16 16',
+        width: 15,
+        height: 15,
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.4,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': true,
+        ...props,
+      },
+      h('path', { d: 'M1.5 8s2.4-4.2 6.5-4.2S14.5 8 14.5 8 12.1 12.2 8 12.2 1.5 8 1.5 8z' }),
+      h('circle', { cx: 8, cy: 8, r: 2.1 }))
+    }
+
     function formatContext(ctxWin) {
       if (typeof ctxWin !== 'number' || !Number.isFinite(ctxWin) || ctxWin <= 0) return undefined
       if (ctxWin >= 1_000_000) return `${Math.round(ctxWin / 100_000) / 10}M`
       return `${Math.round(ctxWin / 1000)}K`
+    }
+
+    /**
+     * UI-12: one localized label for every reasoning-effort surface (model
+     * effort buttons, pill label & title, composer model-menu value). The raw
+     * routing value is still what gets submitted; unknown values fall back
+     * unchanged so a future Host effort is never hidden.
+     */
+    function formatEffort(effort) {
+      if (typeof effort !== 'string' || effort.length === 0) return copy.effortDefault
+      const names = copy.effortNames
+      if (names !== undefined && Object.prototype.hasOwnProperty.call(names, effort)) return names[effort]
+      return effort
     }
 
     /** NEXT-14: compact USD formatting matching the Host's pricing module. */
@@ -1605,8 +1669,10 @@ window.__ModuleLoader__.load({
       function setDialogTab(tab, options = {}) {
         const switching = (tab === 'chat' ? 'chat' : 'settings') !== dialogTab
         dialogTab = tab === 'chat' ? 'chat' : 'settings'
-        // Opening the Settings tab always lands on the slim overview.
-        if (dialogTab === 'settings') dialogView = 'overview'
+        // Switching tabs always drops the sub-view: Settings lands on the
+        // slim overview, and the Chat tab cannot inherit a hidden model-search
+        // query that would swallow Escape.
+        dialogView = 'overview'
         if (options.round !== undefined) dialogChatRound = options.round
         if (options.prefill !== undefined) dialogChatPrefill = options.prefill
         // Opening the chat tab directly with no round reference starts clean;
@@ -1899,14 +1965,19 @@ window.__ModuleLoader__.load({
       const [exporting, setExporting] = useState(false)
       const dialogRef = useRef(null)
       const searchRef = useRef(null)
+      const searchWrapRef = useRef(null)
       const summaryRef = useRef(null)
       const listRef = useRef(null)
       const lastDialogOpenRef = useRef(false)
       const previousViewRef = useRef('overview')
+      const queryRef = useRef('')
+      const dialogViewRef = useRef('overview')
 
       const isPrimary = store.isPrimaryDialogHost(hostId)
       const activeOpen = open && isPrimary
       const dialogView = store.getDialogView ? store.getDialogView() : 'overview'
+      queryRef.current = query
+      dialogViewRef.current = dialogView
 
       // Prefill the side-chat input when opened with a round reference (from
       // the "追问" button). Runs unconditionally before any early return.
@@ -1961,6 +2032,16 @@ window.__ModuleLoader__.load({
         }, 0)
         const onKey = (event) => {
           if (event.defaultPrevented) return
+          // UI-13: never swallow an IME composition keystroke as Escape/Enter.
+          if (event.isComposing || event.keyCode === 229) return
+          if (event.key === 'Escape' && dialogViewRef.current === 'models' && queryRef.current.length > 0) {
+            // UI-13: a non-empty search swallows the first Escape.
+            event.preventDefault()
+            setQuery('')
+            setHighlight(0)
+            setKeyboardActive(false)
+            return
+          }
           if (event.key === 'Escape') {
             event.preventDefault()
             store.closeDialog()
@@ -2038,6 +2119,8 @@ window.__ModuleLoader__.load({
       // Flattened model rows back the search box's arrow-key navigation.
       const flatModels = filteredProviders.flatMap(provider =>
         (provider.models ?? []).map(model => ({ provider: provider.provider, model })))
+      const filteredProviderCount = filteredProviders.filter(provider => (provider.models?.length ?? 0) > 0).length
+      const modelCountText = copy.modelCount(flatModels.length, filteredProviderCount)
 
       // Arrow-key navigation must keep the highlighted row visible: a long
       // provider list otherwise moves the selection off screen and Enter picks
@@ -2050,6 +2133,26 @@ window.__ModuleLoader__.load({
         if (row === null || row === undefined || typeof row.scrollIntoView !== 'function') return
         row.scrollIntoView({ block: 'nearest' })
       }, [highlight, keyboardActive])
+
+      // UI-13: keep the sticky provider-heading offset in sync with the real
+      // height of the sticky search block (search row + result-count line), so
+      // the two never overlap when the locale or the count line changes.
+      useEffect(() => {
+        if (!activeOpen || dialogView !== 'models') return
+        const el = searchWrapRef.current
+        if (el === null || el === undefined) return
+        const parent = el.parentElement
+        if (parent === null || parent === undefined || typeof parent.style?.setProperty !== 'function') return
+        const apply = () => {
+          const height = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect().height : 0
+          if (typeof height === 'number' && height > 0) parent.style.setProperty('--dsh-adv-sticky-top', `${Math.round(height)}px`)
+        }
+        apply()
+        if (typeof ResizeObserver !== 'function') return
+        const observer = new ResizeObserver(apply)
+        observer.observe(el)
+        return () => observer.disconnect()
+      }, [activeOpen, dialogView, modelCountText, query])
 
       if (!activeOpen) return null
 
@@ -2658,35 +2761,68 @@ window.__ModuleLoader__.load({
           }, `← ${copy.backToSettings}`),
           h('span', { className: 'dsh-adv-models-title', key: 'title' }, copy.pick),
         ]),
-        h('div', { className: 'dsh-adv-search-wrap', key: 'search' }, [
+        h('div', { className: 'dsh-adv-search-wrap', key: 'search', ref: searchWrapRef }, [
           h('div', { className: 'dsh-adv-search-row', key: 'row' }, [
-            h('input', {
-              ref: searchRef,
-              type: 'search',
-              className: 'dsh-adv-search',
-              placeholder: copy.searchPlaceholder,
-              value: query,
-              onChange: (e) => {
-                setQuery(e.target.value)
-                setHighlight(0)
-                setKeyboardActive(false)
-              },
-              onKeyDown: (e) => {
-                if (e.key === 'ArrowDown') {
-                  e.preventDefault()
-                  setKeyboardActive(true)
-                  setHighlight(index => Math.min(flatModels.length - 1, index + 1))
-                } else if (e.key === 'ArrowUp') {
-                  e.preventDefault()
-                  setKeyboardActive(true)
-                  setHighlight(index => Math.max(0, index - 1))
-                } else if (e.key === 'Enter' && flatModels.length > 0) {
-                  e.preventDefault()
-                  const hit = flatModels[Math.min(highlight, flatModels.length - 1)]
-                  if (hit !== undefined) void pickModel(hit.provider, hit.model)
-                }
-              },
-            }),
+            h('div', { className: 'dsh-adv-search-field', key: 'field' }, [
+              h(SearchGlyph, { key: 'icon', className: 'dsh-adv-search-icon' }),
+              h('input', {
+                ref: searchRef,
+                type: 'search',
+                className: 'dsh-adv-search',
+                'aria-label': copy.searchPlaceholder,
+                placeholder: copy.searchPlaceholder,
+                value: query,
+                onChange: (e) => {
+                  setQuery(e.target.value)
+                  setHighlight(0)
+                  setKeyboardActive(false)
+                },
+                onKeyDown: (e) => {
+                  if (e.nativeEvent?.isComposing || e.isComposing || e.keyCode === 229) {
+                    // Do not let an IME-composition Escape reach the dialog handler.
+                    if (e.key === 'Escape') e.stopPropagation?.()
+                    return
+                  }
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault()
+                    setKeyboardActive(true)
+                    setHighlight(index => Math.min(flatModels.length - 1, index + 1))
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault()
+                    setKeyboardActive(true)
+                    setHighlight(index => Math.max(0, index - 1))
+                  } else if (e.key === 'Enter' && flatModels.length > 0) {
+                    e.preventDefault()
+                    const hit = flatModels[Math.min(highlight, flatModels.length - 1)]
+                    if (hit !== undefined) void pickModel(hit.provider, hit.model)
+                  } else if (e.key === 'Escape' && query.length > 0) {
+                    // UI-13: first Escape clears the query; the window-level
+                    // Escape handler closes the dialog only on the next press.
+                    e.preventDefault()
+                    e.stopPropagation?.()
+                    e.nativeEvent?.stopImmediatePropagation?.()
+                    setQuery('')
+                    setHighlight(0)
+                    setKeyboardActive(false)
+                  }
+                },
+              }),
+              query.length > 0
+                ? h('button', {
+                    key: 'clear',
+                    type: 'button',
+                    className: 'dsh-adv-btn dsh-adv-ghost dsh-adv-icon dsh-adv-icon-sm dsh-adv-search-clear',
+                    title: copy.clearSearch,
+                    'aria-label': copy.clearSearch,
+                    onClick: () => {
+                      setQuery('')
+                      setHighlight(0)
+                      setKeyboardActive(false)
+                      searchRef.current?.focus?.()
+                    },
+                  }, '×')
+                : null,
+            ]),
             h('button', {
               key: 'refresh',
               type: 'button',
@@ -2697,29 +2833,36 @@ window.__ModuleLoader__.load({
               onClick: refreshModels,
             }, h(RefreshGlyph)),
           ]),
+          h('div', { className: 'dsh-adv-search-meta', key: 'meta', role: 'status', 'aria-live': 'polite' }, modelCountText),
         ]),
         h('div', { className: 'dsh-adv-list', key: 'list', ref: listRef }, [
-            h('button', {
-              key: '__none__',
-              type: 'button',
-              className: 'dsh-adv-row',
-              'aria-current': current === null,
-              disabled: busy,
-              onClick: () => void pickNone(),
-            }, [
-              h('div', { className: 'dsh-adv-row-main', key: 'm' }, [
-                h('span', { className: 'dsh-adv-row-name', key: 'n' }, copy.noneRow),
-                h('span', { className: 'dsh-adv-id', key: 'd' }, copy.noneDesc),
-              ]),
-              current === null ? h('span', { className: 'dsh-adv-check', key: 'c' }, '✓') : null,
+          h('button', {
+            key: '__none__',
+            type: 'button',
+            className: 'dsh-adv-row',
+            'aria-current': current === null,
+            disabled: busy,
+            onClick: () => void pickNone(),
+          }, [
+            h('div', { className: 'dsh-adv-row-main', key: 'm' }, [
+              h('span', { className: 'dsh-adv-row-name', key: 'n' }, copy.noneRow),
+              h('span', { className: 'dsh-adv-id', key: 'd' }, copy.noneDesc),
             ]),
-            !state.ready || state.providers === undefined
-              ? h('div', { className: 'dsh-adv-status', key: 'loading' }, copy.loading)
-              : providers.length === 0
-                ? h('div', { className: 'dsh-adv-status', key: 'empty' }, copy.empty)
-                : filteredProviders.length === 0
-                  ? h('div', { className: 'dsh-adv-status', key: 'nomatch' }, copy.noMatch)
-                  : filteredProviders.map(provider =>
+            h('span', { className: 'dsh-adv-radio', 'data-checked': current === null, 'aria-hidden': true, key: 'c' }),
+          ]),
+          !state.ready || state.providers === undefined
+            ? h('div', { className: 'dsh-adv-status', key: 'loading' }, copy.loading)
+            : providers.length === 0
+              ? h('div', { className: 'dsh-adv-status dsh-adv-empty', key: 'empty' }, [
+                  h(SearchGlyph, { key: 'i', className: 'dsh-adv-empty-icon' }),
+                  h('span', { key: 't' }, copy.empty),
+                ])
+              : filteredProviders.length === 0
+                ? h('div', { className: 'dsh-adv-status dsh-adv-empty', key: 'nomatch' }, [
+                    h(SearchGlyph, { key: 'i', className: 'dsh-adv-empty-icon' }),
+                    h('span', { key: 't' }, copy.noMatch),
+                  ])
+                : filteredProviders.map(provider =>
                     h('div', { className: 'dsh-adv-group', key: provider.provider }, [
                       h('h3', { key: 'h' }, provider.name ?? provider.provider),
                       provider.error === undefined ? null : h('div', { className: 'dsh-adv-status', key: 'pe' }, provider.error),
@@ -2727,6 +2870,7 @@ window.__ModuleLoader__.load({
                         const selected = current !== null && current !== undefined
                           && current.provider === provider.provider && current.model === model.model
                         const ctxLabel = formatContext(model.contextWindow)
+                        const largeContext = typeof model.contextWindow === 'number' && model.contextWindow >= 500_000
                         const efforts = model.efforts ?? []
                         const flatIndex = flatModels.findIndex(entry =>
                           entry.provider === provider.provider && entry.model.model === model.model)
@@ -2744,16 +2888,29 @@ window.__ModuleLoader__.load({
                             h('div', { className: 'dsh-adv-row-main', key: 'm' }, [
                               h('div', { className: 'dsh-adv-row-top', key: 'top' }, [
                                 h('span', { className: 'dsh-adv-row-name', key: 'n' }, model.name ?? model.model),
-                                ctxLabel ? h('span', { className: 'dsh-adv-badge', key: 'ctx' }, ctxLabel) : null,
-                                typeof model.contextWindow === 'number' && model.contextWindow >= 500_000
-                                  ? h('span', { className: 'dsh-adv-badge', 'data-warn': true, key: 'lctx' }, copy.largeCtxBadge)
+                                ctxLabel
+                                  ? h('span', {
+                                      className: 'dsh-adv-badge',
+                                      key: 'ctx',
+                                      ...(largeContext
+                                        ? { role: 'img', 'aria-label': `${ctxLabel} · ${copy.largeCtxBadge}`, title: copy.largeCtxBadge }
+                                        : {}),
+                                    }, ctxLabel)
                                   : null,
-                                model.supportsImages ? h('span', { className: 'dsh-adv-badge', key: 'vis' }, copy.visionBadge) : null,
+                                model.supportsImages
+                                  ? h('span', {
+                                      className: 'dsh-adv-vision-mark',
+                                      key: 'vis',
+                                      role: 'img',
+                                      'aria-label': copy.visionBadge,
+                                      title: copy.visionBadge,
+                                    }, h(VisionGlyph))
+                                  : null,
                                 model.restricted ? h('span', { className: 'dsh-adv-badge', 'data-warn': true, key: 'restricted', title: copy.restrictedHint }, copy.restrictedBadge) : null,
                               ]),
                               h('span', { className: 'dsh-adv-id', key: 'id' }, `${provider.provider} / ${model.model}`),
                             ]),
-                            selected ? h('span', { className: 'dsh-adv-check', key: 'c' }, '✓') : null,
+                            h('span', { className: 'dsh-adv-radio', 'data-checked': selected, 'aria-hidden': true, key: 'c' }),
                           ]),
                           selected && efforts.length > 0
                             ? h('div', { className: 'dsh-adv-efforts', key: 'eff' }, [
@@ -2764,10 +2921,11 @@ window.__ModuleLoader__.load({
                                     key: eff,
                                     type: 'button',
                                     className: 'dsh-adv-btn dsh-adv-btn-sm dsh-adv-effort-btn',
+                                    'data-effort': eff,
                                     'aria-pressed': activeEff,
                                     disabled: busy,
                                     onClick: () => void pickModel(provider.provider, model, eff),
-                                  }, eff)
+                                  }, formatEffort(eff))
                                 }),
                                 h('button', {
                                   key: '__default__',
@@ -2785,7 +2943,6 @@ window.__ModuleLoader__.load({
                   ),
         ]),
       ])
-
       const scopeWidgets = []
       if (state.hostMounted === true) {
         if (isBlank) {
@@ -3104,7 +3261,7 @@ window.__ModuleLoader__.load({
       } else if (modelName === undefined) {
         textLabel = copy.pick
       } else {
-        textLabel = `${copy.seat} · ${modelName}${effort ? ` (${effort})` : ''}`
+        textLabel = `${copy.seat} · ${modelName}${effort ? ` (${formatEffort(effort)})` : ''}`
       }
 
       // The pill is the always-visible surface: put the full picture in its
@@ -3115,7 +3272,7 @@ window.__ModuleLoader__.load({
         ? [copy.title, copy.disabledHint].join(' · ')
         : [
             copy.title,
-            modelName === undefined ? copy.pick : `${copy.seat}: ${modelName}${effort ? ` (${effort})` : ''}`,
+            modelName === undefined ? copy.pick : `${copy.seat}: ${modelName}${effort ? ` (${formatEffort(effort)})` : ''}`,
             `${copy.interventionLabel}: ${modeLabel}`,
             ...(restrictedNow ? [copy.restrictedHint] : []),
             ...(spendText === undefined ? [] : [spendText]),
@@ -3180,7 +3337,7 @@ window.__ModuleLoader__.load({
         : modelName === undefined
           ? copy.pick
           : effort
-            ? `${modelName} · ${effort}`
+            ? `${modelName} · ${formatEffort(effort)}`
             : modelName
 
       return h('button', {

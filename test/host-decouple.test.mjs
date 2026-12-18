@@ -883,6 +883,59 @@ const execFor = (agent, name = 'bash') => ({ agent, name, arguments: {}, callId:
   liveInput = findStepperInput(liveDialog)
   assert.equal(liveInput.props.value, '12', 'the committed interval is shown after the round trip')
 
+  // v1.3.2 (UI-13): search filters the catalogue, first Escape clears the
+  // query without closing the dialog, and arrow/Enter selection keeps working.
+  store.setDialogView('models')
+  let searchDialog = renderStdDialog()
+  const findSearchInput = (root) => findAll(root, n => n.type === 'input' && n.props?.type === 'search')[0]
+  let searchInput = findSearchInput(searchDialog)
+  assert.ok(searchInput, 'the model view renders the search input')
+  assert.equal(collectText(findAll(searchDialog, n => n.props?.className === 'dsh-adv-search-meta')[0]).join(''), '1 个模型 · 1 个提供方')
+  searchInput.props.onChange({ target: { value: 'zzz' } })
+  searchDialog = renderStdDialog()
+  searchInput = findSearchInput(searchDialog)
+  assert.equal(searchInput.props.value, 'zzz', 'the search query is controlled')
+  assert.equal(collectText(findAll(searchDialog, n => n.props?.className === 'dsh-adv-search-meta')[0]).join(''), '0 个模型 · 0 个提供方')
+  assert.equal(collectText(searchDialog).join('|').includes('没有匹配的模型。'), true, 'no-match state is rendered')
+  assert.ok(findAll(searchDialog, n => typeof n.props?.className === 'string' && n.props.className.includes('dsh-adv-search-clear')).length === 1, 'the clear button appears for a non-empty query')
+  let searchEscapePrevented = false
+  let searchEscapeStopped = false
+  searchInput.props.onKeyDown({
+    key: 'Escape',
+    preventDefault: () => { searchEscapePrevented = true },
+    stopPropagation: () => { searchEscapeStopped = true },
+    nativeEvent: { stopImmediatePropagation: () => {} },
+  })
+  assert.equal(searchEscapePrevented, true, 'first Escape in the search prevents the dialog close')
+  assert.equal(searchEscapeStopped, true, 'first Escape does not bubble to the window key handler')
+  assert.equal(store.getDialog().open, true, 'the dialog stays open when Escape clears the search')
+  searchDialog = renderStdDialog()
+  searchInput = findSearchInput(searchDialog)
+  assert.equal(searchInput.props.value, '', 'the first Escape cleared the search query')
+  assert.equal(collectText(findAll(searchDialog, n => n.props?.className === 'dsh-adv-search-meta')[0]).join(''), '1 个模型 · 1 个提供方')
+  // With an empty query the input leaves Escape to the dialog (second press closes).
+  let emptyEscapePrevented = false
+  let emptyEscapeStopped = false
+  searchInput.props.onKeyDown({
+    key: 'Escape',
+    preventDefault: () => { emptyEscapePrevented = true },
+    stopPropagation: () => { emptyEscapeStopped = true },
+    nativeEvent: { stopImmediatePropagation: () => {} },
+  })
+  assert.equal(emptyEscapePrevented, false, 'an empty search does not swallow Escape')
+  assert.equal(emptyEscapeStopped, false)
+  // ArrowDown highlights the first row; Enter selects it (raw effort values untouched).
+  searchInput.props.onKeyDown({ key: 'ArrowDown', preventDefault: () => {} })
+  searchDialog = renderStdDialog()
+  assert.ok(findAll(searchDialog, n => n.props?.['data-active'] === true).length >= 1, 'ArrowDown activates keyboard highlight')
+  const selectCountBefore = selectCalls.length
+  searchInput = findSearchInput(searchDialog)
+  searchInput.props.onKeyDown({ key: 'Enter', preventDefault: () => {} })
+  await new Promise(resolve => setTimeout(resolve, 40))
+  assert.ok(selectCalls.length > selectCountBefore, 'Enter on the highlighted row selects the model')
+  assert.equal(selectCalls[selectCalls.length - 1].sessionId, 'std-host')
+  assert.equal(selectCalls[selectCalls.length - 1].model, 'm4')
+
   // v1.3.0 fix: toggling the switch off while the model view is open returns
   // to the overview so the confirmation banner becomes visible there.
   store.setDialogView('models')

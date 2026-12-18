@@ -44,7 +44,7 @@ globalThis.fetch = async (url, init) => {
         active: !urlText.includes('std-1'),
         ...(urlText.includes('disabled-adv') ? { enabled: false } : {}),
         isBlank: urlText.includes('blank'),
-        selection: { provider: 'mock', model: 'm4', reasoningEffort: 'high' },
+        selection: { provider: 'mock', model: 'm4', reasoningEffort: urlText.includes('weird-adv') ? 'turbo' : 'high' },
         intervention: 'hybrid',
         reviewEverySteps: 10,
         // OPT-5: the dock states the configured limit, not a fixed five minutes.
@@ -96,7 +96,25 @@ globalThis.fetch = async (url, init) => {
         // OPT-2: a lite poll can settle `ready` while the directory is absent.
         ...(noCatalog
           ? {}
-          : { providers: [{ provider: 'mock', name: 'Mock', models: [{ model: 'm4', name: 'M4', efforts: ['low', 'high'] }] }] }),
+          : {
+              providers: [
+                {
+                  provider: 'mock',
+                  name: 'Mock',
+                  models: [
+                    { model: 'm4', name: 'M4', efforts: ['low', 'high'], defaultEffort: 'high', contextWindow: 1_000_000, supportsImages: true },
+                    { model: 'm4-mini', name: 'M4 Mini', efforts: ['off', 'max'], contextWindow: 128_000 },
+                  ],
+                },
+                {
+                  provider: 'mock2',
+                  name: 'Mock Two',
+                  models: [
+                    { model: 'm5', name: 'M5', efforts: ['medium'], contextWindow: 200_000, restricted: true },
+                  ],
+                },
+              ],
+            }),
       }
     },
   }
@@ -171,6 +189,8 @@ const sessionsMap = {
   'disabled-adv': { id: 'disabled-adv', blank: false, projectionValues: { agentPreset: 'advisor' } },
   // v1.3.0: an active conversation with no review history yet.
   'empty-adv': { id: 'empty-adv', blank: false, projectionValues: { agentPreset: 'advisor' } },
+  // v1.3.2: an unknown future reasoning effort must pass through unchanged.
+  'weird-adv': { id: 'weird-adv', blank: false, projectionValues: { agentPreset: 'advisor' } },
 }
 
 const ctx = {
@@ -1066,6 +1086,121 @@ assert.doesNotMatch(englishText, /本任务顾问用量/)
 }
 
 // ---------------------------------------------------------------------------
+// v1.3.2 (UI-11, UI-12, UI-13): model picker experience.
+// ---------------------------------------------------------------------------
+{
+  await primeDockState('active-adv')
+  store.openDialog('active-adv', null)
+  await new Promise(resolve => setTimeout(resolve, 0))
+  store.setDialogView('models')
+  const renderHostPanel132 = () => {
+    const host = heroReg.component({ ...heroReg.opts.inject('blank-adv') }).children[1]
+    return host.type(host.props)
+  }
+  const modelPanel132 = renderHostPanel132()
+
+  // UI-13: search affordance + result count (sticky rules asserted in the CSS block).
+  const searchInput132 = findNode(modelPanel132, n => n.type === 'input' && n.props?.type === 'search')
+  assert.ok(searchInput132)
+  assert.equal(searchInput132.props['aria-label'], '搜索模型或提供方…')
+  const searchField = findNode(modelPanel132, n => n.props?.className === 'dsh-adv-search-field')
+  assert.ok(searchField, 'the search field wraps the input + icon + clear control')
+  assert.ok(findNode(searchField, n => typeof n.props?.className === 'string' && n.props.className.includes('dsh-adv-search-icon')), 'the search box carries a search icon')
+  assert.equal(findNode(modelPanel132, n => typeof n.props?.className === 'string' && n.props.className.includes('dsh-adv-search-clear')), undefined, 'the clear button only appears with a query')
+  const countNode = findNode(modelPanel132, n => n.props?.className === 'dsh-adv-search-meta')
+  assert.ok(countNode)
+  assert.equal(collectText(countNode).join(''), '3 个模型 · 2 个提供方')
+  assert.equal(countNode.props.role, 'status')
+  assert.match(clientSource, /dsh-adv-search-clear/)
+  assert.match(clientSource, /'aria-label': copy\.clearSearch/)
+  assert.ok(clientSource.includes('dsh-adv-empty-icon'), 'empty / no-match states use a light icon')
+
+  // UI-11: row de-noising, merged context badge, vision icon, radio selection.
+  const m4Row = findNode(modelPanel132, n => n.props?.['data-adv-index'] === 0)
+  assert.ok(m4Row)
+  assert.equal(m4Row.props['aria-current'], true)
+  const m4Text = collectText(m4Row).join('|')
+  assert.match(m4Text, /M4/)
+  assert.match(m4Text, /mock \/ m4/)
+  assert.match(m4Text, /1M/)
+  assert.doesNotMatch(m4Text, /大窗口·高用量/, 'the context badge no longer duplicates the large-context badge')
+  assert.doesNotMatch(m4Text, /视觉/, 'vision is an icon, not a text badge')
+  const m4Badges = findNodes(m4Row, n => n.props?.className === 'dsh-adv-badge')
+  assert.equal(m4Badges.length, 1, 'a normal model row carries one context badge (plus at most the restricted safety badge)')
+  assert.equal(collectText(m4Badges[0]).join(''), '1M')
+  assert.equal(m4Badges[0].props.title, '大窗口·高用量')
+  assert.equal(m4Badges[0].props.role, 'img')
+  assert.equal(m4Badges[0].props['aria-label'], '1M · 大窗口·高用量')
+  const visionMark = findNode(m4Row, n => n.props?.className === 'dsh-adv-vision-mark')
+  assert.ok(visionMark, 'the vision capability is an icon')
+  assert.equal(visionMark.props.role, 'img')
+  assert.equal(visionMark.props['aria-label'], '视觉')
+  assert.equal(visionMark.props.title, '视觉')
+  const m4Radio = findNode(m4Row, n => n.props?.className === 'dsh-adv-radio')
+  assert.equal(m4Radio.props['data-checked'], true)
+  const m4MiniRow = findNode(modelPanel132, n => n.props?.['data-adv-index'] === 1)
+  assert.equal(findNode(m4MiniRow, n => n.props?.className === 'dsh-adv-radio').props['data-checked'], false)
+  assert.equal(findNode(m4MiniRow, n => n.props?.className === 'dsh-adv-vision-mark'), undefined)
+  const m5Row = findNode(modelPanel132, n => n.props?.['data-adv-index'] === 2)
+  const m5Badges = findNodes(m5Row, n => n.props?.className === 'dsh-adv-badge')
+  assert.equal(m5Badges.length, 2, 'context badge + restricted safety badge only')
+  assert.equal(m5Badges.filter(b => collectText(b).join('') === '受限').length, 1)
+  assert.equal(findNode(m5Row, n => n.props?.className === 'dsh-adv-vision-mark'), undefined)
+
+  // UI-12: Chinese effort labels everywhere; raw values survive in data-effort.
+  const effortBtns = findNodes(modelPanel132, n => typeof n.props?.className === 'string' && n.props.className.includes('dsh-adv-effort-btn'))
+  assert.deepEqual(effortBtns.map(b => collectText(b).join('')), ['低', '高', '默认'])
+  assert.deepEqual(effortBtns.map(b => b.props['data-effort']), ['low', 'high', undefined])
+  assert.deepEqual(effortBtns.map(b => b.props['aria-pressed']), [false, true, false])
+  assert.doesNotMatch(collectText(modelPanel132).join('|'), /推理强度:\|(off|low|high|max|medium)\b/)
+  const pillHeader132 = headerReg.component({ ...headerReg.opts.inject('active-adv') })
+  const pill132 = pillHeader132.children[0].type(pillHeader132.children[0].props)
+  assert.match(collectText(pill132).join('|'), /M4 \(高\)/)
+  assert.match(pill132.props.title, /M4 \(高\)/)
+  assert.doesNotMatch(pill132.props.title, /\(high\)/)
+  const menu132Host = modelReg.component({ ...modelReg.opts.inject('active-adv'), locked: false, dismiss: () => {} })
+  const menu132 = menu132Host.type(menu132Host.props)
+  assert.match(collectText(menu132).join('|'), /M4 · 高/)
+  assert.doesNotMatch(collectText(menu132).join('|'), /M4 · high/)
+
+  // Switching tabs drops the models sub-view (a hidden search query can never
+  // swallow Escape on the chat tab).
+  store.setDialogView('models')
+  store.setDialogTab('chat')
+  assert.equal(store.getDialogView(), 'overview', 'switching tabs resets the dialog sub-view')
+  store.setDialogTab('settings')
+  store.setDialogView('models')
+  await new Promise(resolve => setTimeout(resolve, 0))
+
+  // UI-12: unknown effort values fall back unchanged.
+  await store.load('weird-adv', false, true).catch(() => {})
+  const weirdPillTree = headerReg.component({ ...headerReg.opts.inject('weird-adv') })
+  const weirdPill = weirdPillTree.children[0].type(weirdPillTree.children[0].props)
+  assert.match(collectText(weirdPill).join('|'), /M4 \(turbo\)/, 'unknown effort values pass through unchanged')
+  assert.match(weirdPill.props.title, /M4 \(turbo\)/)
+
+  // UI-12: the English locale keeps the raw routing values.
+  localeActive = 'en-US'
+  for (const listener of localeListeners) listener()
+  try {
+    const enModelPanel = renderHostPanel132()
+    const enEfforts = findNodes(enModelPanel, n => typeof n.props?.className === 'string' && n.props.className.includes('dsh-adv-effort-btn'))
+    assert.deepEqual(enEfforts.map(b => collectText(b).join('')), ['low', 'high', 'default'])
+    assert.match(collectText(enModelPanel).join('|'), /3 models · 2 providers/)
+    const enPillTree = headerReg.component({ ...headerReg.opts.inject('active-adv') })
+    const enPill = enPillTree.children[0].type(enPillTree.children[0].props)
+    assert.match(collectText(enPill).join('|'), /M4 \(high\)/)
+    const enMenuHost = modelReg.component({ ...modelReg.opts.inject('active-adv'), locked: false, dismiss: () => {} })
+    const enMenu = enMenuHost.type(enMenuHost.props)
+    assert.match(collectText(enMenu).join('|'), /M4 · high/)
+  } finally {
+    localeActive = 'zh-CN'
+    for (const listener of localeListeners) listener()
+  }
+  store.closeDialog()
+}
+
+// ---------------------------------------------------------------------------
 // v1.2.2 layout regression, carried into v1.3.0 (UI-01/UI-02): the dialog is a
 // fixed frame whose header/status bar/tabs/footer never shrink, and exactly
 // one body scroll container (overview / model picker, or the chat message
@@ -1192,6 +1327,30 @@ assert.doesNotMatch(englishText, /本任务顾问用量/)
   assert.match(cssRule('.dsh-adv-int-input'), /font-size:13px/)
   assert.match(cssRule('.dsh-adv-scope-summary'), /display:flex/)
   assert.match(cssRule('.dsh-adv-switch-label'), /cursor:pointer/)
+
+  // -------------------------------------------------------------------------
+  // v1.3.2 (UI-11 / UI-12 / UI-13) static contracts.
+  // -------------------------------------------------------------------------
+  assert.match(cssRule('.dsh-adv-search-wrap'), /position:sticky/)
+  assert.match(cssRule('.dsh-adv-search-wrap'), /top:0/)
+  assert.match(cssRule('.dsh-adv-search-wrap'), /z-index:2/)
+  assert.match(cssRule('.dsh-adv-group h3'), /position:sticky/)
+  assert.match(cssRule('.dsh-adv-group h3'), /top:var\(--dsh-adv-sticky-top,81px\)/)
+  assert.ok(clientSource.includes('--dsh-adv-sticky-top'), 'the sticky heading offset is driven by the measured search height')
+  assert.match(cssRule('.dsh-adv-search-field'), /position:relative/)
+  assert.match(cssRule('.dsh-adv-search-icon'), /position:absolute/)
+  assert.match(cssRule('.dsh-adv-search-clear'), /position:absolute/)
+  assert.match(cssRule('.dsh-adv-search-meta'), /font-size:12px/)
+  assert.match(cssRule('.dsh-adv-row[aria-current=true]'), /box-shadow:inset 2px 0 0/)
+  assert.match(cssRule('.dsh-adv-row-name'), /font-weight:600/)
+  assert.match(cssRule('.dsh-adv-radio'), /border-radius:999px/)
+  assert.match(cssRule('.dsh-adv-radio[data-checked=true]::after'), /background:var\(--dsw-alias-state-business-primary\)/)
+  assert.ok(!clientSource.includes('.dsh-adv-check{'), 'the old checkmark-only selected marker is gone')
+  assert.match(cssRule('.dsh-adv-vision-mark'), /width:16px/)
+  assert.match(cssRule('.dsh-adv-empty'), /display:flex/)
+  assert.match(cssRule('.dsh-adv-models'), /scroll-padding-top:calc\(var\(--dsh-adv-sticky-top,81px\) \+ 36px\)/, 'arrow-key scrolling keeps the highlighted row clear of the sticky search bar / group heading')
+  // The shared effort dictionary exists in both locales (key parity test below covers keys).
+  assert.match(clientSource, /effortNames: \{ off: '关闭', none: '关闭', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '极高', max: '最高' \}/)
 }
 
 console.log('advisor-mode client tests passed')
