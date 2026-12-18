@@ -137,7 +137,7 @@ Three intervention modes are supported and switchable in the UI:
 
 ## v1.3.1 · Visual scale & settings area (UI-08, UI-09, UI-10, UI-14, UI-16)
 
-- **Scope**: Web UI only, in `client.js`; no changes to the Host API, advisor calling logic, review protocol, or backend modules. Status: locally committed and tagged v1.3.1, not yet pushed/published.
+- **Scope**: Web UI only, in `client.js`; no changes to the Host API, advisor calling logic, review protocol, or backend modules. Status: committed, pushed and published as v1.3.1 (npm @fuyu1993/dsh-advisor-mode@1.3.1, commit 53e88a9, tag v1.3.1).
 - **Type scale (UI-08)**: font sizes converge to four steps — 12 / 13 / 14 / 20px (hint & badge / body / section title / dialog title); body copy is 13px with line-height 1.5, and no informational text remains at 10–11px. Spacing follows a 4px grid.
 - **Radii & buttons (UI-09)**: radii use only `--dsw-radius-sm/md/lg` plus `999px` (pill). Buttons collapse into four semantic variants — `.dsh-adv-btn` (secondary, default 32px), `.dsh-adv-primary`, `.dsh-adv-ghost`, `.dsh-adv-icon` (32px) — with compact sizes `.dsh-adv-btn-sm` / `.dsh-adv-icon-sm` (28px); the old standalone `.dsh-adv-seg-*`, `.dsh-adv-int-btn` and `.dsh-adv-action-btn` appearance styles were removed.
 - **Intervention cards + stepper (UI-10)**: the three intervention modes are now three `role="radio"` explanation cards (title + description + selection dot), replacing the text buttons and the 11px paragraph below them. The review interval became a "every [−] [n] [+] steps" stepper: − / + save immediately, Enter / blur save, Esc restores the draft, there is no inline style and no "Apply" button, and the row is hidden in `on_demand` mode.

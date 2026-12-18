@@ -4,7 +4,7 @@
 > 计划区间：**`v1.3.0` 开线，`v1.3.*` 持续迭代**（完成首批五个版本后继续滚动巡检，不预设封版）  
 > 输入清单：[UI 美化优化建议清单](./UI_OPTIMIZATION_CHECKLIST.md)（22 条，UI-01 ~ UI-22）  
 > 视觉基线：[顾问设置弹窗标注图](./assets/advisor-ui-review.png)  
-> 状态：**v1.3.0 已发布（2026-12-17，`@fuyu1993/dsh-advisor-mode@1.3.0`，commit `48426cc`，tag `v1.3.0`）；v1.3.1 已完成（本地实现、测试、实拍验证并提交打标，2026-12-17，待推送/发布）；v1.3.2 ~ v1.3.4 未开始**。本文件只负责版本归属与把关；每条的现状、改法与验收见建议清单。版本号是排期标识，实际以 `package.json` 与 git tag 为准。  
+> 状态：**v1.3.0 已发布（2026-12-17，`@fuyu1993/dsh-advisor-mode@1.3.0`，commit `48426cc`，tag `v1.3.0`）；v1.3.1 已发布（2026-12-18，`@fuyu1993/dsh-advisor-mode@1.3.1`，commit `53e88a9`，tag `v1.3.1`）；v1.3.2 ~ v1.3.4 未开始**。本文件只负责版本归属与把关；每条的现状、改法与验收见建议清单。版本号是排期标识，实际以 `package.json` 与 git tag 为准。  
 > 范围：仅 UI 结构、视觉与交互微调；不改审阅协议、不改变顾问调用逻辑、不新增功能。主要改 `client.js` 与 `test/client.test.mjs`，不动 `core.js` / `runner.js` / `prompts.js` 等后端模块。
 
 ## 1. 迭代原则
@@ -37,7 +37,7 @@
 | 版本 | 状态 | 开始日期 | 发布 commit / 备注 |
 | --- | --- | --- | --- |
 | v1.3.0 | 已发布 | 2026-12-17 | commit `48426cc` · tag `v1.3.0` · npm `@fuyu1993/dsh-advisor-mode@1.3.0`（tag 触发 publish workflow 成功）· 截图 `docs/assets/ui-v1.3.0/` |
-| v1.3.1 | 已完成（本地提交，待推送发布） | 2026-12-17 | tag `v1.3.1`（本地）· 未推送 / 未发布 · 截图 `docs/assets/ui-v1.3.1/` |
+| v1.3.1 | 已发布 | 2026-12-17 | commit `53e88a9` · tag `v1.3.1` · npm `@fuyu1993/dsh-advisor-mode@1.3.1`（tag 触发 publish workflow 成功）· 截图 `docs/assets/ui-v1.3.1/` |
 | v1.3.2 | 未开始 | — | — |
 | v1.3.3 | 未开始 | — | — |
 | v1.3.4 | 未开始 | — | — |
@@ -115,7 +115,7 @@
 - 代码：`client.js` 仅改 Web UI——字号收敛 4 档（12 / 13 / 14 / 20），正文 13px / 行高 1.5，间距 4px 栅格；圆角仅 `--dsw-radius-sm/md/lg` + 999px；按钮四变体 `.dsh-adv-btn`（secondary 默认 32px）/ `.dsh-adv-primary` / `.dsh-adv-ghost` / `.dsh-adv-icon`（32px），加尺寸 `.dsh-adv-btn-sm` / `.dsh-adv-icon-sm`（28px），旧 `.dsh-adv-seg-*` / `.dsh-adv-int-btn` / `.dsh-adv-action-btn` 独立外观样式移除（UI-08 / UI-09）。UI-10：三张 `role="radio"` 介入方式说明卡（标题 + 说明 + 选中圆点）；间隔改「每 [−] [n] [+] 步」stepper，− / + 立即保存，Enter / 失焦保存，Esc 还原草稿，无内联样式、无「应用」按钮，`on_demand` 时隐藏。UI-14：弹窗宽 540 → 600px，头部短说明一行 + 「数据范围」`details` 展开完整 `copy.detail`，受限提示置于 header（chat 页签仅保留 `chatRestrictedHint`）。UI-16：后台通知改同款 switch（`button role="switch"`，`label htmlFor` 可点，独立状态文案，`denied` / `unsupported` 禁用）。
 - 测试：`test/client.test.mjs` 新增 v1.3.1 行为与静态契约（4 档字号、间距 4 网格、圆角白名单、按钮变体 / 尺寸、三卡片、stepper、数据范围、通知 switch / 开关切换）；`client-v010` 同步通知 switch 断言；`client-v100` 增加受限提示位于 header 的断言；`host-decouple` 增加有状态交互测试（模式卡片单选、清空草稿不回弹、Escape 还原草稿、失焦保存）；23 个套件数量不变。
 - 验证：`npm test`（23 套件）、`npm run typecheck`、`npm run check:preset` 通过；DSH 0.3.0-rc.3 真实 Web UI（临时 `DSH_HOME` + Playwright）实拍浅 / 深色 1728×1020 / 1280×900 / 1024×600 + 1440×900、数据范围展开、高级与历史展开、模型页；1440 宽头部说明单行（summary 高 19.5px / 行高 19.5px）；模式卡片切换、stepper（Enter / 失焦 / +−）与通知（label 点击 + Space 键盘）实测通过；1728 / 1280 首屏 body 502 / 502 无滚动；1024×600 单 `.dsh-adv-body` 滚动（270 / 384）；每屏唯一 primary「完成」。截图见 `docs/assets/ui-v1.3.1/`。
-- 状态：`package.json` → `1.3.1`；本地提交并打 `v1.3.1` 标签；尚未推送 / 未 `npm publish`（待发布）。
+- 发布：`package.json` → `1.3.1`；提交 `53e88a9` 并推送 `main` / tag `v1.3.1`；GitHub Actions `publish` 由 tag 触发成功，npm `@fuyu1993/dsh-advisor-mode@1.3.1` 已成为 `latest`。
 
 ### v1.3.2 · 模型选择体验
 

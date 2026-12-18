@@ -83,7 +83,7 @@
 - **介入方式说明卡 + 间隔 stepper**：三张 `role="radio"` 卡片（标题 + 说明 + 选中圆点）替代文字按钮与下方 11px 长解释；巡检间隔改为「每 [−] [n] [+] 步」stepper，− / + 立即保存，Enter / 失焦保存，Esc 还原草稿，无「应用」按钮、无内联样式，`on_demand` 时隐藏。
 - **头部降噪**：弹窗宽 540 → 600px，头部只留一行短说明（1440 宽实测单行），完整告知收进「数据范围」`details`；受限路由提示仍直接显示在 header。
 - **后台通知 switch**：通知 checkbox 改为与启用开关同款的 `role="switch"` 控件，点标签或开关均可切换，独立状态文案可见，权限为 denied / unsupported 时保持禁用与说明。
-- **验证**：`npm test`（23 个测试套件）、`npm run typecheck`、`npm run check:preset` 通过；DSH 0.3.0-rc.3 真实 Web UI 实拍浅 / 深色多视口截图存于 `docs/assets/ui-v1.3.1/`。**本地待发布**：本地已提交并打 `v1.3.1` 标签，尚未推送或 `npm publish`。
+- **验证**：`npm test`（23 个测试套件）、`npm run typecheck`、`npm run check:preset` 通过；DSH 0.3.0-rc.3 真实 Web UI 实拍浅 / 深色多视口截图存于 `docs/assets/ui-v1.3.1/`。**已发布**：tag `v1.3.1` 触发 publish workflow 成功，npm `@fuyu1993/dsh-advisor-mode@1.3.1` 已成为 `latest`（commit `53e88a9`）。
 
 ## 从 v1.0 / v1.1 升级（v1.2.0）
 
