@@ -1,6 +1,6 @@
 # @fuyu1993/dsh-advisor-mode 测试用例清单
 
-> 适用版本：`>= 1.3.3`（DSH `^0.3.0-rc.1` Host 级跨预设顾问插件）  
+> 适用版本：`>= 1.3.4`（DSH `^0.3.0-rc.1` Host 级跨预设顾问插件）  
 > 用途：用于实机/手工端到端验证顾问模式的开关隔离、UI 交互、审阅质量与各类运行时门禁。自动化回归见文末命令。
 
 ## 测试准备与推荐搭配
@@ -254,6 +254,11 @@ git add . && git commit -m "chore: initial buggy session store"
   - 结束态：`no_concerns`（绿勾 / 淡绿底）、`unavailable`（红叹号 / 淡红底）、`cancelled`（灰减号 / 中性底）、`advice`（琥珀 spark）、`blocker`（红 alert + `[阻断]` 前缀 + 采纳 / 忽略 / 追问）可由 `data-state` 与外观区分；`role="status"` 不变；TTL 到期自动消失仍生效；`minor` 严重度不弹 dock。
   - 浅 / 深色主题下标题、次行、图标对比度均达标（实测标题 ≥5.36 / 8.03，次行 ≥4.64 / 6.74，图标 ≥4.8 / 5.53），无页面错误。
   - dock 位置：运行中 / 结束态 dock 位于**输入卡片正上方中央**（`conversation.input.dock` 槽位，与 GoalBar / Todo 同一区域）；与输入卡片间距为 composerStack 的 6px gap；水平居中于输入区；宽 `max-content` 上限 `min(720px, 100% - 32px)`，不横向溢出；不再占底部 footer 行；`role="status"`、TTL、取消 / 采纳等交互不变。
+- [ ] **TC-UI-10 v1.3.4 工具卡、追问与无障碍**
+  - 顾问工具卡：运行态显示 spinner +「审阅中」徽标 + 加载文案 / 骨架，无操作按钮；完成态左侧 2px 语义色条 + 严重度 / 结论徽标（阻断 / 重要 / 轻微 / 无问题 / 不可用 / 已取消），不展开也能看到「采纳 / 忽略 / 追问」，展开后查看问题与建议。
+  - 追问面板：用户浅蓝 / 顾问浅灰气泡、12px 圆角、角色 12px/600；输入 1→3→8 行自动增高 56→75→120px 封顶；底部常显「Enter 发送 · Shift+Enter 换行」、清空 ghost、发送 primary；规则 / 需求 / 追问 textarea 的读屏名称不再依赖 placeholder。
+  - 键盘与读屏：弹窗内 Tab 走查每个可交互控件（含折叠 summary、模型行、开关、checkbox、搜索、间隔、effort、chips、工具卡动作）均有可见 2px 焦点环，常规控件命中高度 ≥32px；`prefers-reduced-motion: reduce` 下无 spinner / pulse 动画、过渡关闭。
+  - IME：中文拼音组合态按 Enter 只确认候选词，不发送、不清空；普通 Enter 发送一次；Shift+Enter 换行不发送。
 ---
 
 ## 四、专项机制加测（按需执行）

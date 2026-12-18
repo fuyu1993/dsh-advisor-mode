@@ -507,6 +507,90 @@ await resetFeedback()
   assert.match(collectText(cleanEl.type(cleanEl.props)).join('|'), /顾问定期巡检：没有发现问题/)
 }
 
+// ---------------------------------------------------------------------------
+// 7. v1.3.4 (UI-20 / UI-22): chat bubbles, auto-grow, footer hierarchy and the
+// IME Enter guard. Composition is simulated on the real onKeyDown handler.
+// ---------------------------------------------------------------------------
+{
+  store.closeDialog()
+  store.setDialogTab('settings')
+  await store.askSideChat('active-adv', { clear: true })
+  await store.load('active-adv', false, true)
+  store.openDialog('active-adv', null, { tab: 'chat', prefill: '准备发送吗？' })
+  await new Promise(resolve => setTimeout(resolve, 0))
+  const panel = renderDialogHost(heroReg.component({ ...heroReg.opts.inject('blank-adv') }).children[1])
+  const input = findNode(panel, n => n.type === 'textarea' && n.props?.className?.includes?.('dsh-adv-chat-input'))
+  assert.ok(input, 'the chat textarea is rendered')
+  assert.equal(input.props.rows, 2, 'the chat textarea starts at two rows')
+  assert.equal(input.props['aria-label'], '向顾问追问', 'the chat textarea has a name beyond its placeholder')
+  assert.equal(input.props.value, '准备发送吗？')
+  assert.match(collectText(panel).join('|'), /Enter 发送 · Shift\+Enter 换行/, 'the key hint stays visible under the input')
+
+  // Auto-grow is clamped to 2–5 lines: 56px … 120px.
+  const style = {}
+  input.props.ref({ style, scrollHeight: 40 })
+  assert.equal(style.height, '56px', 'a short draft rests at the 2-line minimum')
+  input.props.ref({ style, scrollHeight: 88 })
+  assert.equal(style.height, '88px', 'a 3–4 line draft takes its measured height')
+  input.props.ref({ style, scrollHeight: 400 })
+  assert.equal(style.height, '120px', 'a long draft stops at the 5-line maximum')
+
+  const chatPosts = () => fetchCalls.filter(entry => entry.startsWith('POST /api/advisor-mode/chat')).length
+  const before = chatPosts()
+
+  // Selection Enter while composing must neither send nor prevent the IME
+  // from committing its candidate. Cover all three signals.
+  for (const event of [
+    { key: 'Enter', shiftKey: false, nativeEvent: { isComposing: true } },
+    { key: 'Enter', shiftKey: false, isComposing: true },
+    { key: 'Enter', shiftKey: false, keyCode: 229 },
+  ]) {
+    let prevented = false
+    input.props.onKeyDown({ ...event, preventDefault: () => { prevented = true } })
+    assert.equal(prevented, false, 'composing Enter leaves the default to the IME')
+  }
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(chatPosts(), before, 'composing Enter never sends a half-finished candidate')
+
+  // Shift+Enter is left to the textarea so it can insert a newline.
+  let shiftedPrevented = false
+  input.props.onKeyDown({ key: 'Enter', shiftKey: true, nativeEvent: { isComposing: false }, preventDefault: () => { shiftedPrevented = true } })
+  assert.equal(shiftedPrevented, false)
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(chatPosts(), before, 'Shift+Enter does not send')
+
+  // A plain Enter still sends exactly once.
+  let plainPrevented = false
+  input.props.onKeyDown({ key: 'Enter', shiftKey: false, keyCode: 13, nativeEvent: { isComposing: false }, preventDefault: () => { plainPrevented = true } })
+  assert.equal(plainPrevented, true, 'plain Enter is handled by the chat input')
+  await new Promise(resolve => setTimeout(resolve, 0))
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(chatPosts(), before + 1, 'plain Enter sends once')
+
+  // After sending, the mock adds a user + advisor bubble; the footer now has
+  // the ghost clear action plus the single primary send.
+  const afterPanel = renderDialogHost(heroReg.component({ ...heroReg.opts.inject('blank-adv') }).children[1])
+  const bubbles = findAll(afterPanel, n => n.props?.className === 'dsh-adv-chat-msg')
+  assert.equal(bubbles.length, 2, 'both chat bubbles render')
+  assert.deepEqual(bubbles.map(bubble => bubble.props['data-role']), ['user', 'assistant'])
+  assert.deepEqual(
+    findAll(afterPanel, n => n.props?.className === 'dsh-adv-chat-role').map(role => collectText(role).join('')),
+    ['你', '顾问'],
+    'bubble role labels stay readable 12px/600 text',
+  )
+  const clearButton = findNode(afterPanel, n => n.type === 'button' && n.props?.className?.includes?.('dsh-adv-chat-clear'))
+  assert.ok(clearButton, 'the chat footer offers clear once messages exist')
+  assert.match(clearButton.props.className, /dsh-adv-ghost/, 'clear is a quiet ghost action')
+  const sendButton = findNode(afterPanel, n => n.type === 'button' && n.props?.className?.includes?.('dsh-adv-chat-send'))
+  assert.ok(sendButton)
+  assert.match(sendButton.props.className, /dsh-adv-primary/, 'send stays the single primary action')
+
+  // Leave the shared store as the earlier sections expect.
+  await store.askSideChat('active-adv', { clear: true })
+  store.closeDialog()
+  store.setDialogTab('settings')
+}
+
 // Static wiring check: the dialog's sendChat forwards the stored round to askSideChat.
 assert.match(clientSource, /askSideChat\(sessionId, \{ message: text, \.\.\.\(round === undefined \? \{\} : \{ round \}\) \}\)/)
 assert.match(clientSource, /clearChatDraft: \(\) => \{ dialogChatPrefill = '' \}/)

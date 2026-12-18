@@ -309,6 +309,78 @@ const settledToolEl = toolViewReg.component({
 const settledRendered = settledToolEl.type(settledToolEl.props)
 assert.equal(settledRendered.type, 'div')
 
+// v1.3.4 (UI-20): a running card is a spinner + loading placeholders, with no
+// feedback actions until the advisor has actually settled.
+assert.equal(runningRendered.props['data-state'], 'running')
+assert.equal(runningRendered.props['aria-busy'], true)
+assert.equal(collectText(findNode(runningRendered, n => n.props?.className === 'dsh-adv-tool-badge')).join(''), '审阅中')
+assert.ok(findNode(runningRendered, n => n.type?.name === 'SpinnerGlyph'), 'the running card uses the shared spinner, not the old pulsing dot')
+assert.equal(findNode(runningRendered, n => n.props?.className === 'dsh-adv-dot'), undefined)
+assert.ok(findNode(runningRendered, n => n.props?.className === 'dsh-adv-tool-loading'), 'the running card shows a loading placeholder')
+assert.ok(findNode(runningRendered, n => n.props?.className === 'dsh-adv-tool-skeleton'), 'the placeholder has skeleton lines')
+assert.equal(findNode(runningRendered, n => n.props?.className === 'dsh-adv-tool-actions'), undefined, 'running cards expose no feedback actions')
+assert.ok(findNode(runningRendered, n => typeof n.props?.className === 'string' && n.props.className.includes('dsh-adv-tool-meta')).children.join('').includes('Check edge cases?'), 'the running meta still carries the question')
+
+// Settled: the header gets a conclusion badge and the advice keeps its body.
+assert.equal(settledRendered.props['data-state'], 'done')
+assert.equal(collectText(findNode(settledRendered, n => n.props?.className === 'dsh-adv-tool-badge')).join(''), '已回复')
+assert.ok(findNode(settledRendered, n => n.props?.className === 'dsh-adv-tool-body'), 'an expanded settled card keeps the advice body')
+
+// Severity comes from the tool header first; a BLOCKER header gets a red
+// semantic stripe state and a localized badge. Feedback actions are outside
+// the collapsed body, so a completed card is actionable without expanding it.
+const blockerToolEl = toolViewReg.component({
+  ...toolViewReg.opts.inject('active-adv'),
+  block: {
+    kind: 'tool-result',
+    call: { argsRaw: '{"question":"Check the retry path"}' },
+    content: [{ type: 'text', text: 'Advisor · mock / m4 · round 2 · BLOCKER\n\nFull advisor advice.' }],
+  },
+  useDisclosure: () => ({ expanded: false, toggle: () => {} }),
+})
+const blockerCard = blockerToolEl.type(blockerToolEl.props)
+assert.equal(blockerCard.props['data-state'], 'blocker')
+assert.match(collectText(findNode(blockerCard, n => n.props?.className === 'dsh-adv-tool-badge')).join(''), /阻断/)
+assert.equal(findNode(blockerCard, n => n.props?.className === 'dsh-adv-tool-body'), undefined, 'the collapsed card shows no body')
+assert.ok(findNode(blockerCard, n => n.props?.className === 'dsh-adv-tool-actions'), 'actions render outside the collapsed body')
+assert.ok(findNode(blockerCard, n => n.type === 'button' && n.props?.['data-kind'] === 'adopt' && n.props?.['data-round'] === 2), 'adopt is visible without expanding')
+assert.ok(findNode(blockerCard, n => n.type === 'button' && n.props?.['data-round'] === 2 && n.props?.className?.includes?.('dsh-adv-followup-btn')), 'ask is visible without expanding')
+
+// Older settled output without a severity token still follows the review
+// history for that round instead of falling back to a neutral badge.
+await store.load('active-adv', false, true)
+const historySeverityToolEl = toolViewReg.component({
+  ...toolViewReg.opts.inject('active-adv'),
+  block: {
+    kind: 'tool-result',
+    call: { argsRaw: '{"question":"Check the retry path"}' },
+    content: [{ type: 'text', text: 'Advisor · mock / m4 · round 2\n\nAdvice without an inline grade.' }],
+  },
+  useDisclosure: () => ({ expanded: false, toggle: () => {} }),
+})
+const historySeverityCard = historySeverityToolEl.type(historySeverityToolEl.props)
+assert.equal(historySeverityCard.props['data-state'], 'blocker')
+assert.match(collectText(findNode(historySeverityCard, n => n.props?.className === 'dsh-adv-tool-badge')).join(''), /阻断/)
+
+// Errored and cancelled cards are distinct conclusions and never offer feedback.
+const unavailableToolEl = toolViewReg.component({
+  ...toolViewReg.opts.inject('active-adv'),
+  block: { kind: 'tool-result', call: { argsRaw: '{"question":"Check?"}' }, content: [{ type: 'text', text: 'Advisor unavailable: gateway down' }] },
+  useDisclosure: () => ({ expanded: false, toggle: () => {} }),
+})
+const unavailableCard = unavailableToolEl.type(unavailableToolEl.props)
+assert.equal(unavailableCard.props['data-state'], 'unavailable')
+assert.match(collectText(findNode(unavailableCard, n => n.props?.className === 'dsh-adv-tool-badge')).join(''), /不可用/)
+assert.equal(findNode(unavailableCard, n => n.type === 'button' && n.props?.['data-kind'] === 'adopt'), undefined)
+const cancelledToolEl = toolViewReg.component({
+  ...toolViewReg.opts.inject('active-adv'),
+  block: { kind: 'tool-result', call: { argsRaw: '{"question":"Check?"}' }, content: [{ type: 'text', text: 'Advisor · mock / m4 · round 4\n\nAdvisor consultation was cancelled by the user. Continue with your own judgement.' }] },
+  useDisclosure: () => ({ expanded: false, toggle: () => {} }),
+})
+const cancelledCard = cancelledToolEl.type(cancelledToolEl.props)
+assert.equal(cancelledCard.props['data-state'], 'cancelled')
+assert.match(collectText(findNode(cancelledCard, n => n.props?.className === 'dsh-adv-tool-badge')).join(''), /已取消/)
+
 // 5. The pill opens the shared settings dialog, and the dialog renders the
 //    spend line and the same-model hint from Host-reported state.
 function collectText(node, acc = []) {
@@ -353,6 +425,7 @@ assert.match(dialogText, /锚定需求清单 \(1\)/)
 assert.match(dialogText, /Keep the API backwards compatible/)
 const intervalInput = findNode(dialogPanel, node => node.type === 'input' && node.props?.type === 'number')
 assert.ok(intervalInput, 'a custom review interval input is rendered')
+assert.equal(intervalInput.props['aria-label'], '巡检间隔', 'v1.3.4 UI-21: the numeric input has an accessible name without placeholder')
 // v1.3.0 (UI-01): the model catalogue is a dedicated view reached from the
 // one-line model summary row; it is no longer mixed into the first screen.
 assert.equal(panelHas(dialogPanel, 'dsh-adv-list'), false, 'the overview does not render the model list')
@@ -384,6 +457,7 @@ assert.match(dialogText, /已启用/)
 const guidelinesArea = findNode(dialogPanel, node => node.type === 'textarea')
 assert.ok(guidelinesArea, 'the review rules editor is rendered')
 assert.equal(guidelinesArea.props.value, 'Check concurrency safety.')
+assert.equal(guidelinesArea.props['aria-label'], '自定义审阅规则', 'v1.3.4 UI-21: the rules textarea is named beyond its placeholder')
 assert.match(dialogText, /保存规则/)
 
 // 5d. FEAT-8: the review-rules editor offers one-click templates; toggling a
@@ -1486,17 +1560,17 @@ assert.doesNotMatch(englishText, /本任务顾问用量/)
   }
   // UI-09: only three DSH radius tokens + pill.
   const radii = [...clientSource.matchAll(/border-radius:([^;}]+)/g)].map(m => m[1].trim())
-  const allowedRadii = new Set(['999px', 'var(--dsw-radius-sm)', 'var(--dsw-radius-md)', 'var(--dsw-radius-lg)', 'var(--dsw-radius-sm) var(--dsw-radius-sm) 0 0'])
+  const allowedRadii = new Set(['999px', 'var(--dsw-radius-sm)', 'var(--dsw-radius-md)', 'var(--dsw-radius-lg)', 'var(--dsw-radius-sm) var(--dsw-radius-sm) 0 0', 'calc(var(--dsw-radius-sm) / 2)'])
   for (const radius of radii) assert.ok(allowedRadii.has(radius), `unexpected border-radius: ${radius}`)
   // UI-09: four button variants (secondary is .dsh-adv-btn) + size modifiers only.
   const btnCss = cssRule('.dsh-adv-btn')
   assert.match(btnCss, /min-height:32px/)
   assert.match(btnCss, /border-radius:var\(--dsw-radius-sm\)/)
-  assert.match(cssRule('.dsh-adv-btn-sm'), /min-height:28px/)
+  assert.match(cssRule('.dsh-adv-btn-sm'), /min-height:32px/, 'v1.3.4 UI-21: compact buttons still meet the 32px hit height')
   assert.match(cssRule('.dsh-adv-icon'), /min-height:32px/)
   assert.match(cssRule('.dsh-adv-icon'), /width:32px/)
-  assert.match(cssRule('.dsh-adv-icon-sm'), /min-height:28px/)
-  assert.match(cssRule('.dsh-adv-icon-sm'), /width:28px/)
+  assert.match(cssRule('.dsh-adv-icon-sm'), /min-height:32px/, 'v1.3.4 UI-21: compact icon buttons meet the 32px hit height')
+  assert.match(cssRule('.dsh-adv-icon-sm'), /width:32px/)
   assert.match(cssRule('.dsh-adv-ghost'), /border-color:transparent/)
   assert.match(cssRule('.dsh-adv-primary'), /font-weight:600/)
   for (const legacy of ['.dsh-adv-int-btn{', '.dsh-adv-action-btn{', '.dsh-adv-effort-btn{', '.dsh-adv-dock-cancel{', '.dsh-adv-seg-btn{', '.dsh-adv-seg{', '.dsh-adv-close:hover']) {
@@ -1600,6 +1674,106 @@ assert.doesNotMatch(englishText, /本任务顾问用量/)
   assert.ok(!composerDockCss.includes('margin-bottom:8px'), 'the composer stack gap handles the spacing')
   assert.ok(clientSource.includes("ctx.slots.inject('conversation.input.dock'"), 'the dock registers in the slot above the input card (same zone as GoalBar / Todo)')
   assert.ok(!clientSource.includes("ctx.slots.inject('conversation.composer.dock'"), 'the footer dock slot is no longer used')
+
+  // -------------------------------------------------------------------------
+  // v1.3.4 (UI-20 / UI-21 / UI-22) static contracts.
+  // -------------------------------------------------------------------------
+  // UI-20: a 2px semantic stripe, conclusion badge, running spinner/skeleton
+  // and actions that are outside the collapsed advice body.
+  assert.match(cssRule('.dsh-adv-tool'), /border-left:2px solid var\(--dsw-alias-border-l1\)/, 'advisor cards get a left semantic stripe')
+  assert.match(cssRule('.dsh-adv-tool[data-state=running]'), /border-left-color:var\(--dsw-alias-state-business-primary\)/)
+  assert.match(cssRule('.dsh-adv-tool[data-state=blocker],.dsh-adv-tool[data-state=unavailable]'), /border-left-color:var\(--dsw-alias-state-error-primary\)/)
+  assert.match(cssRule('.dsh-adv-tool[data-state=major],.dsh-adv-tool[data-state=minor]'), /border-left-color:var\(--dsw-alias-state-warn-primary\)/)
+  assert.match(cssRule('.dsh-adv-tool[data-state=none]'), /border-left-color:var\(--dsw-alias-state-success-primary\)/)
+  assert.match(cssRule('.dsh-adv-tool-badge'), /min-height:24px/, 'the conclusion badge is a compact pill')
+  assert.match(cssRule('.dsh-adv-tool-badge'), /font-size:12px/)
+  for (const selector of ['.dsh-adv-tool[data-state=running] .dsh-adv-tool-badge', '.dsh-adv-tool[data-state=blocker] .dsh-adv-tool-badge,.dsh-adv-tool[data-state=unavailable] .dsh-adv-tool-badge', '.dsh-adv-tool[data-state=major] .dsh-adv-tool-badge,.dsh-adv-tool[data-state=minor] .dsh-adv-tool-badge', '.dsh-adv-tool[data-state=none] .dsh-adv-tool-badge']) {
+    assert.match(cssRule(selector), /color-mix\(in srgb,var\(--dsw-alias-state-/, `${selector} encodes the conclusion in its text colour`)
+  }
+  assert.ok(clientSource.includes("'data-state': 'running', 'aria-busy': true"), 'the running card announces its busy state')
+  assert.ok(clientSource.includes("h(SpinnerGlyph, { key: 'spinner' })"), 'the running card uses the spinner')
+  assert.match(cssRule('.dsh-adv-tool-loading'), /padding:0 12px 12px/)
+  assert.match(cssRule('.dsh-adv-tool-skeleton-line'), /height:8px/)
+  assert.match(cssRule('.dsh-adv-tool>.dsh-adv-tool-actions'), /padding:0 12px 12px/, 'completed cards surface feedback actions outside the collapsible body')
+  assert.ok(clientSource.includes("className: 'dsh-adv-tool-chev'") && clientSource.includes('transition:transform .12s'), 'the chevron transition moved into a class that reduced-motion can switch off')
+
+  // UI-20 chat: soft blue / grey bubbles, 12px radius + role label, auto-grow
+  // 2–5 lines, a persistent key hint, ghost clear and primary send.
+  assert.match(cssRule('.dsh-adv-chat-msg'), /border-radius:var\(--dsw-radius-md\)/, 'bubbles stay on the shared 12px radius token')
+  assert.match(cssRule('.dsh-adv-chat-msg[data-role=user]'), /background:color-mix\(in srgb,var\(--dsw-alias-state-business-primary\) 12%,var\(--dsw-alias-bg-base\)\)/, 'the user bubble is softly blue in both themes')
+  assert.match(cssRule('.dsh-adv-chat-msg[data-role=assistant]'), /background:var\(--dsw-alias-bg-module-platform\)/, 'the advisor bubble is a quiet grey card')
+  assert.match(cssRule('.dsh-adv-chat-role'), /font-weight:600/)
+  assert.match(cssRule('.dsh-adv-chat-input'), /min-height:56px/)
+  assert.match(cssRule('.dsh-adv-chat-input'), /max-height:120px/)
+  assert.match(cssRule('.dsh-adv-chat-input'), /resize:none/)
+  assert.ok(clientSource.includes('function fitChatTextarea(el)') && clientSource.includes('Math.max(56, Math.min(120, el.scrollHeight))'), 'auto-grow is clamped to 2–5 lines')
+  assert.ok(clientSource.includes('ref: (el) => fitChatTextarea(el)') && clientSource.includes('fitChatTextarea(e.target)'), 'the textarea refits on mount and on every edit')
+  assert.ok(clientSource.includes('rows: 2,') && clientSource.includes("'aria-label': copy.chatInputLabel"))
+  assert.ok(clientSource.includes("className: 'dsh-adv-hint dsh-adv-chat-keyhint'") && clientSource.includes('copy.chatKeyHint'), 'the Enter / Shift+Enter hint stays visible below the input')
+  assert.ok(clientSource.includes("className: 'dsh-adv-btn dsh-adv-ghost dsh-adv-chat-clear'"), 'clear is a ghost action')
+  assert.ok(clientSource.includes("className: 'dsh-adv-btn dsh-adv-primary dsh-adv-chat-send'"), 'send stays the primary action')
+  assert.match(cssRule('.dsh-adv-chat-keyhint'), /margin-right:auto/)
+  assert.ok(clientSource.includes('toolBadgeRunning:') && clientSource.includes('chatKeyHint:'), 'new UI-20 copy exists in both dictionaries')
+
+  // UI-21: every remaining focusable surface has an explicit 2px ring.
+  for (const selector of [
+    '.dsh-adv-btn:focus-visible',
+    '.dsh-adv-primary:focus-visible',
+    '.dsh-adv-pill:focus-visible',
+    '.dsh-adv-menu-cell:focus-visible',
+    '.dsh-adv-status-model:focus-visible',
+    '.dsh-adv-switch:focus-visible',
+    '.dsh-adv-scope-summary:focus-visible',
+    '.dsh-adv-advanced>summary:focus-visible',
+    '.dsh-adv-tab:focus-visible',
+    '.dsh-adv-model-row:focus-visible',
+    '.dsh-adv-mode-card:focus-visible',
+    '.dsh-adv-int-input:focus-visible',
+    '.dsh-adv-search:focus-visible',
+    '.dsh-adv-guidelines-area:focus-visible',
+    '.dsh-adv-row:focus-visible',
+    '.dsh-adv-tool-head:focus-visible',
+    '.dsh-adv-recent summary:focus-visible',
+    '.dsh-adv-checkbox input:focus-visible',
+    '.dsh-adv-checkbox input:focus-visible+.dsh-adv-checkbox-mark',
+  ]) {
+    assert.match(cssRule(selector), /outline:2px solid var\(--dsw-alias-state-business-primary\)/, `${selector} has the shared focus ring`)
+  }
+  assert.ok(!clientSource.includes('.dsh-adv-menu-cell{box-sizing:border-box;border-radius:var(--dsw-radius-md);width:auto;min-width:100%;min-height:36px;color:var(--dsw-alias-label-primary);cursor:pointer;text-align:left;background:transparent;border:none;outline:none'), 'the menu cells no longer suppress focus without a replacement ring')
+  assert.match(cssRule('.dsh-adv-btn-sm'), /min-height:32px/)
+  assert.match(cssRule('.dsh-adv-icon-sm'), /min-height:32px/)
+  assert.ok(cssRule('.dsh-adv-icon-sm').includes('width:32px'))
+  assert.match(cssRule('.dsh-adv-pill'), /min-height:32px/)
+  assert.match(cssRule('.dsh-adv-int-input'), /height:32px/)
+  assert.match(cssRule('.dsh-adv-switch'), /width:44px/)
+  assert.match(cssRule('.dsh-adv-switch'), /height:32px/)
+  assert.match(cssRule('.dsh-adv-status-model'), /min-height:32px/)
+  assert.match(cssRule('.dsh-adv-scope-summary'), /min-height:32px/)
+  assert.match(cssRule('.dsh-adv-checklabel'), /min-height:32px/)
+  assert.match(cssRule('.dsh-adv-checkbox input'), /width:32px/)
+  assert.match(cssRule('.dsh-adv-checkbox input'), /height:32px/)
+  assert.match(cssRule('.dsh-adv-checkbox-mark'), /width:16px/)
+  assert.match(cssRule('.dsh-adv-checkbox-mark'), /border-radius:calc\(var\(--dsw-radius-sm\) \/ 2\)/, 'the checkbox mark is a 4px rounded square, distinct from the circular radios')
+  assert.ok(clientSource.includes("className: 'dsh-adv-checkbox-mark'") && clientSource.includes("className: 'dsh-adv-checkbox'"), 'checkboxes keep a compact visual mark inside a 32px hit target')
+  assert.match(cssRule('.dsh-adv-primary:disabled'), /color:var\(--dsw-alias-label-primary\)/, 'disabled primary text stays legible on the dimmed fill in light and dark')
+  assert.match(cssRule('.dsh-adv-mode-card-desc'), /overflow-wrap:anywhere/, 'long mode descriptions (e.g. consult_advisor) wrap inside the narrow card')
+  assert.match(cssRule('.dsh-adv-switch-label'), /min-height:32px/)
+  assert.match(cssRule('.dsh-adv-advanced>summary'), /padding:8px 0/)
+  assert.match(cssRule('.dsh-adv-recent summary'), /padding:8px 0/)
+  assert.ok(clientSource.includes('@media (prefers-reduced-motion: reduce){.dsh-adv-spinner{animation:none}}'), 'the spinner still respects reduced motion')
+  const reducedMotion = '@media (prefers-reduced-motion: reduce){.dsh-adv-pill,.dsh-adv-switch,.dsh-adv-switch-thumb,.dsh-adv-mode-card,.dsh-adv-tool-chev{transition:none}}'
+  assert.ok(clientSource.includes(reducedMotion), 'every plugin transition is switched off under reduced motion')
+  const reducedMotionAt = clientSource.indexOf(reducedMotion)
+  for (const selector of ['.dsh-adv-pill{', '.dsh-adv-switch{', '.dsh-adv-switch-thumb{', '.dsh-adv-mode-card{', '.dsh-adv-tool-chev{']) {
+    assert.ok(reducedMotionAt > clientSource.indexOf(selector), `${selector} transition must be declared before the reduced-motion override so the cascade actually disables it`)
+  }
+  assert.ok(!clientSource.includes('dsh-adv-pulse') && !clientSource.includes('dsh-adv-dot'), 'the old pulsing dot is gone instead of left without a reduced-motion rule')
+  assert.ok(clientSource.includes("'aria-label': copy.guidelinesLabel") && clientSource.includes("'aria-label': copy.requirementsLabel"), 'both rules textareas are named by their labels')
+  assert.ok(clientSource.includes("'aria-label': copy.intervalLabel") && clientSource.includes("'aria-label': copy.searchPlaceholder"), 'the interval and search inputs keep their accessible names')
+  assert.ok(clientSource.includes("'button:not([disabled]),summary,input:not([disabled])"), 'the Tab trap now includes disclosure summaries')
+
+  // UI-22: the IME guard mirrors the search input's proven three-signal form.
+  assert.ok(clientSource.includes("if (e.nativeEvent?.isComposing || e.isComposing || e.keyCode === 229) return"), 'the follow-up textarea ignores Enter while an IME composition is active')
 }
 
 console.log('advisor-mode client tests passed')

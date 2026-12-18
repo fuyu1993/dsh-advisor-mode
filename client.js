@@ -179,6 +179,13 @@ window.__ModuleLoader__.load({
           toolTitle: '咨询顾问',
           toolExpandedInput: '咨询问题',
           toolExpandedOutput: '顾问建议',
+          toolBadgeRunning: '审阅中',
+          toolBadgeDone: '已回复',
+          toolBadgeNone: '无问题',
+          toolBadgeUnavailable: '不可用',
+          toolBadgeCancelled: '已取消',
+          toolBadgeInterrupted: '已中断',
+          toolLoading: '顾问正在阅读上下文与改动…',
           // v0.10.0
           tabSettings: '设置',
           tabChat: '追问顾问',
@@ -187,6 +194,8 @@ window.__ModuleLoader__.load({
           chatPlaceholder: '向顾问提问…（Enter 发送，Shift+Enter 换行）',
           chatSend: '发送',
           chatClear: '清空对话',
+          chatInputLabel: '向顾问追问',
+          chatKeyHint: 'Enter 发送 · Shift+Enter 换行',
           chatWaiting: '顾问正在回答…',
           chatYou: '你',
           chatAdvisor: '顾问',
@@ -371,6 +380,13 @@ window.__ModuleLoader__.load({
           toolTitle: 'Consulting advisor',
           toolExpandedInput: 'Question',
           toolExpandedOutput: 'Advice',
+          toolBadgeRunning: 'Reviewing',
+          toolBadgeDone: 'Answered',
+          toolBadgeNone: 'No concerns',
+          toolBadgeUnavailable: 'Unavailable',
+          toolBadgeCancelled: 'Cancelled',
+          toolBadgeInterrupted: 'Interrupted',
+          toolLoading: 'The advisor is reading the conversation and changes…',
           // v0.10.0
           tabSettings: 'Settings',
           tabChat: 'Ask advisor',
@@ -379,6 +395,8 @@ window.__ModuleLoader__.load({
           chatPlaceholder: 'Ask the advisor… (Enter sends, Shift+Enter adds a line)',
           chatSend: 'Send',
           chatClear: 'Clear conversation',
+          chatInputLabel: 'Ask the advisor a follow-up question',
+          chatKeyHint: 'Enter sends · Shift+Enter adds a line',
           chatWaiting: 'Advisor is answering…',
           chatYou: 'You',
           chatAdvisor: 'Advisor',
@@ -454,23 +472,23 @@ window.__ModuleLoader__.load({
       .dsh-adv-btn:hover{background:var(--dsw-alias-interactive-bg-hover)}
       .dsh-adv-btn:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
       .dsh-adv-btn:disabled{opacity:.5;cursor:default}
-      .dsh-adv-btn-sm{min-height:28px;padding:4px 8px;font-size:12px;line-height:1.5}
+      .dsh-adv-btn-sm{min-height:32px;padding:4px 8px;font-size:12px;line-height:1.5}
       .dsh-adv-primary{border-color:transparent;background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);font-weight:600}
       .dsh-adv-primary:hover{background:var(--dsw-alias-button-primary-hover)}
       .dsh-adv-primary:active{background:var(--dsw-alias-button-primary-dimmed)}
       .dsh-adv-primary:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
-      .dsh-adv-primary:disabled{opacity:.5;cursor:default;background:var(--dsw-alias-button-primary-dimmed);color:var(--dsw-alias-label-primary-foreground)}
+      .dsh-adv-primary:disabled{opacity:.5;cursor:default;background:var(--dsw-alias-button-primary-dimmed);color:var(--dsw-alias-label-primary)}
       .dsh-adv-ghost{border-color:transparent;background:transparent;color:var(--dsw-alias-label-secondary)}
       .dsh-adv-ghost:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
       .dsh-adv-icon{width:32px;min-height:32px;padding:0;gap:0}
-      .dsh-adv-icon-sm{width:28px;min-height:28px;padding:0;gap:0}
+      .dsh-adv-icon-sm{width:32px;min-height:32px;padding:0;gap:0}
       .dsh-adv-action-btn[data-kind=adopt]{border-color:color-mix(in srgb,var(--dsw-alias-state-success-primary) 45%,transparent);color:var(--dsw-alias-state-success-primary)}
       .dsh-adv-action-done{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary);padding:4px 0 0}
       .dsh-adv-entry-actions,.dsh-adv-tool-actions,.dsh-adv-dock-actions{display:flex;align-items:center;gap:4px;flex-wrap:wrap;padding:4px 0 0}
 
       /* v1.3.1 · type scale: 12 (aux/badge) · 13 (body) · 14 (section/group) · 20 (dialog title); body line-height 1.5 */
       /* v1.3.3 · UI-17: one pill language for off / on / running — text + icon + colour */
-      .dsh-adv-pill{display:inline-flex;align-items:center;gap:8px;min-height:28px;padding:4px 8px 4px 12px;border-radius:999px;border:1px solid transparent;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:1.4;cursor:pointer;white-space:nowrap;max-width:240px;transition:background-color .12s,border-color .12s,color .12s}
+      .dsh-adv-pill{display:inline-flex;align-items:center;gap:8px;min-height:32px;padding:4px 8px 4px 12px;border-radius:999px;border:1px solid transparent;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:1.4;cursor:pointer;white-space:nowrap;max-width:240px;transition:background-color .12s,border-color .12s,color .12s}
       /* DSH's titleRow is an inline-size container with clipped non-shrinking actions: the header cap follows it so the title keeps its room. */
       .dsh-adv-pill[data-placement=header]{max-width:200px;max-width:min(200px,30cqw)}
       @container (max-width: 620px){.dsh-adv-pill[data-placement=header] .dsh-adv-pill-tag:not([data-warn=true]){display:none}}
@@ -490,13 +508,12 @@ window.__ModuleLoader__.load({
       .dsh-adv-spinner{flex:none;animation:dsh-adv-spin .9s linear infinite}
       @keyframes dsh-adv-spin{to{transform:rotate(360deg)}}
       @media (prefers-reduced-motion: reduce){.dsh-adv-spinner{animation:none}}
-      .dsh-adv-dot{width:8px;height:8px;border-radius:999px;background:var(--dsw-alias-state-business-primary);flex:none;animation:dsh-adv-pulse 1.2s ease-in-out infinite}
-      @keyframes dsh-adv-pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.82)}}
       .dsh-adv-disable-confirm{margin:0;padding:12px;border-radius:var(--dsw-radius-sm);border:1px solid color-mix(in srgb,var(--dsw-alias-state-warn-primary) 40%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 8%,transparent);font-size:13px;line-height:1.5}
       .dsh-adv-disable-confirm-actions{display:flex;gap:8px;margin-top:8px}
 
-      .dsh-adv-menu-cell{box-sizing:border-box;border-radius:var(--dsw-radius-md);width:auto;min-width:100%;min-height:36px;color:var(--dsw-alias-label-primary);cursor:pointer;text-align:left;background:transparent;border:none;outline:none;align-items:center;gap:8px;padding:4px 8px;font:inherit;font-size:13px;line-height:1.5;display:flex}
+      .dsh-adv-menu-cell{box-sizing:border-box;border-radius:var(--dsw-radius-md);width:auto;min-width:100%;min-height:36px;color:var(--dsw-alias-label-primary);cursor:pointer;text-align:left;background:transparent;border:none;align-items:center;gap:8px;padding:4px 8px;font:inherit;font-size:13px;line-height:1.5;display:flex}
       .dsh-adv-menu-cell:hover,.dsh-adv-menu-cell:focus-visible{background:var(--dsw-alias-interactive-bg-hover)}
+      .dsh-adv-menu-cell:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:-2px}
       .dsh-adv-menu-cell:disabled{opacity:.5;cursor:default}
       .dsh-adv-menu-label{white-space:nowrap;flex:none}
       .dsh-adv-menu-val{text-overflow:ellipsis;white-space:nowrap;text-align:right;min-width:0;color:var(--dsw-alias-label-tertiary);flex:auto;overflow:hidden;font-size:12px;line-height:1.5}
@@ -532,7 +549,7 @@ window.__ModuleLoader__.load({
       .dsh-adv-head h2{margin:0;flex:1 1 auto;min-width:0;font-size:20px;font-weight:600;line-height:1.3}
       .dsh-adv-close{margin-left:auto;font-size:20px;line-height:1;color:var(--dsw-alias-label-secondary)}
       .dsh-adv-scope-help{min-width:0}
-      .dsh-adv-scope-summary{display:flex;align-items:baseline;gap:8px;list-style:none;cursor:pointer;user-select:none;font-size:13px;line-height:1.5;color:var(--dsw-alias-label-secondary)}
+      .dsh-adv-scope-summary{display:flex;align-items:baseline;gap:8px;min-height:32px;list-style:none;cursor:pointer;user-select:none;font-size:13px;line-height:1.5;color:var(--dsw-alias-label-secondary)}
       .dsh-adv-scope-summary::-webkit-details-marker{display:none}
       .dsh-adv-scope-summary:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px;border-radius:var(--dsw-radius-sm)}
       .dsh-adv-head-short{min-width:0}
@@ -549,12 +566,12 @@ window.__ModuleLoader__.load({
       .dsh-adv-status-state{flex:none}
       .dsh-adv-statusbar[data-enabled=true] .dsh-adv-status-state{color:var(--dsw-alias-state-business-primary)}
       .dsh-adv-status-sep{flex:none;color:var(--dsw-alias-label-tertiary)}
-      .dsh-adv-status-model{flex:0 1 auto;min-width:0;border:0;padding:0;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-weight:600;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .dsh-adv-status-model{flex:0 1 auto;min-width:0;min-height:32px;border:0;padding:4px 0;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-weight:600;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       .dsh-adv-status-model:hover{text-decoration:underline}
-      .dsh-adv-status-model:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px;border-radius:var(--dsw-radius-sm)}
+      .dsh-adv-status-model:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:-2px;border-radius:var(--dsw-radius-sm)}
       .dsh-adv-status-meta{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
-      .dsh-adv-switch{position:relative;flex:none;width:36px;height:20px;box-sizing:border-box;padding:0;border-radius:999px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-interactive-bg-hover);color:inherit;font:inherit;cursor:pointer;transition:background-color .15s,border-color .15s}
-      .dsh-adv-switch-thumb{position:absolute;top:2px;left:2px;display:block;width:14px;height:14px;border-radius:999px;background:var(--dsw-alias-label-secondary);transition:transform .15s,background-color .15s}
+      .dsh-adv-switch{position:relative;flex:none;width:44px;height:32px;box-sizing:border-box;padding:0;border-radius:999px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-interactive-bg-hover);color:inherit;font:inherit;cursor:pointer;transition:background-color .15s,border-color .15s}
+      .dsh-adv-switch-thumb{position:absolute;top:6px;left:4px;display:block;width:18px;height:18px;border-radius:999px;background:var(--dsw-alias-label-secondary);transition:transform .15s,background-color .15s}
       .dsh-adv-switch[aria-checked=true]{background:var(--dsw-alias-state-business-primary);border-color:var(--dsw-alias-state-business-primary)}
       .dsh-adv-switch[aria-checked=true] .dsh-adv-switch-thumb{transform:translateX(16px);background:var(--dsw-alias-label-on-color)}
       .dsh-adv-switch:hover{border-color:var(--dsw-alias-state-business-primary)}
@@ -599,18 +616,18 @@ window.__ModuleLoader__.load({
       .dsh-adv-mode-mark{position:relative;flex:none;width:16px;height:16px;box-sizing:border-box;border-radius:999px;border:1.5px solid var(--dsw-alias-label-tertiary)}
       .dsh-adv-mode-card[aria-checked=true] .dsh-adv-mode-mark{border-color:var(--dsw-alias-state-business-primary)}
       .dsh-adv-mode-card[aria-checked=true] .dsh-adv-mode-mark::after{content:'';position:absolute;inset:3px;border-radius:999px;background:var(--dsw-alias-state-business-primary)}
-      .dsh-adv-mode-card-desc{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary)}
+      .dsh-adv-mode-card-desc{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
 
       .dsh-adv-intervals{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
       .dsh-adv-interval-label{font-size:14px;font-weight:600;line-height:1.5;color:var(--dsw-alias-label-primary)}
       .dsh-adv-stepper{display:inline-flex;align-items:center;gap:4px}
-      .dsh-adv-int-input{width:56px;height:28px;box-sizing:border-box;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);color:inherit;border-radius:var(--dsw-radius-sm);padding:0 4px;font:inherit;font-size:13px;line-height:1.5;outline:none;text-align:center;appearance:textfield;-moz-appearance:textfield}
+      .dsh-adv-int-input{width:56px;height:32px;box-sizing:border-box;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);color:inherit;border-radius:var(--dsw-radius-sm);padding:0 4px;font:inherit;font-size:13px;line-height:1.5;outline:none;text-align:center;appearance:textfield;-moz-appearance:textfield}
       .dsh-adv-int-input::-webkit-outer-spin-button,.dsh-adv-int-input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
       .dsh-adv-int-input:focus-visible{border-color:var(--dsw-alias-state-business-primary);outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
       .dsh-adv-interval-unit{font-size:13px;line-height:1.5;color:var(--dsw-alias-label-secondary)}
 
       .dsh-adv-advanced{display:flex;flex-direction:column;gap:8px;margin-top:0;padding-top:12px;border-top:1px solid var(--dsw-alias-border-l1)}
-      .dsh-adv-advanced>summary{cursor:pointer;user-select:none;font-size:13px;line-height:1.5;font-weight:600;color:var(--dsw-alias-label-secondary)}
+      .dsh-adv-advanced>summary{cursor:pointer;user-select:none;font-size:13px;line-height:1.5;font-weight:600;color:var(--dsw-alias-label-secondary);padding:8px 0}
       .dsh-adv-advanced>summary:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px;border-radius:var(--dsw-radius-sm)}
       .dsh-adv-advanced[open]>summary{color:var(--dsw-alias-label-primary)}
       .dsh-adv-advanced-body{display:flex;flex-direction:column;gap:12px;padding-top:8px}
@@ -649,10 +666,11 @@ window.__ModuleLoader__.load({
       .dsh-adv-row[aria-current=true]{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 7%,transparent);box-shadow:inset 2px 0 0 0 var(--dsw-alias-state-business-primary)}
       .dsh-adv-row[data-active=true]{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 13%,transparent)}
       .dsh-adv-recent{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary)}
-      .dsh-adv-recent summary{cursor:pointer;user-select:none}
+      .dsh-adv-recent summary{cursor:pointer;user-select:none;padding:8px 0}
+      .dsh-adv-recent summary:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px;border-radius:var(--dsw-radius-sm)}
       .dsh-adv-recent-item{padding:4px 0;color:var(--dsw-alias-label-secondary);white-space:normal;word-break:break-word}
       .dsh-adv-recent-entry{padding:4px 0;color:var(--dsw-alias-label-secondary)}
-      .dsh-adv-recent-entry summary{cursor:pointer;user-select:none}
+      .dsh-adv-recent-entry summary{cursor:pointer;user-select:none;padding:8px 0}
       .dsh-adv-recent-meta{padding:4px 0 0 12px;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:1.5}
       .dsh-adv-recent-body{padding:4px 0 4px 12px;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:1.5;white-space:pre-wrap;word-break:break-word}
       .dsh-adv-requirements-list{padding:4px 0}
@@ -665,15 +683,33 @@ window.__ModuleLoader__.load({
       .dsh-adv-badge-gap{margin-left:8px}
       .dsh-adv-badge-end{margin-left:auto}
 
-      .dsh-adv-tool{margin:4px 0;border-radius:var(--dsw-radius-md);border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-module-platform);font-size:13px;line-height:1.5}
+      .dsh-adv-tool{margin:4px 0;border-radius:var(--dsw-radius-md);border:1px solid var(--dsw-alias-border-l1);border-left:2px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-module-platform);font-size:13px;line-height:1.5}
+      .dsh-adv-tool[data-state=running]{border-left-color:var(--dsw-alias-state-business-primary)}
+      .dsh-adv-tool[data-state=blocker],.dsh-adv-tool[data-state=unavailable]{border-left-color:var(--dsw-alias-state-error-primary)}
+      .dsh-adv-tool[data-state=major],.dsh-adv-tool[data-state=minor]{border-left-color:var(--dsw-alias-state-warn-primary)}
+      .dsh-adv-tool[data-state=none]{border-left-color:var(--dsw-alias-state-success-primary)}
       .dsh-adv-tool-head{display:flex;align-items:center;gap:8px;width:100%;border:0;background:transparent;color:inherit;text-align:left;padding:8px 12px;font:inherit;font-size:13px;line-height:1.5;cursor:pointer;border-radius:var(--dsw-radius-md)}
       .dsh-adv-tool-head:hover{background:var(--dsw-alias-interactive-bg-hover)}
       .dsh-adv-tool-head:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:-2px}
       .dsh-adv-tool-title{font-weight:600;color:var(--dsw-alias-label-primary);flex:none}
+      .dsh-adv-tool-badge{display:inline-flex;align-items:center;min-height:24px;padding:0 8px;border-radius:999px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.4;font-weight:600;flex:none;white-space:nowrap}
+      .dsh-adv-tool[data-state=running] .dsh-adv-tool-badge{color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 55%,var(--dsw-alias-label-primary));border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 35%,transparent)}
+      .dsh-adv-tool[data-state=blocker] .dsh-adv-tool-badge,.dsh-adv-tool[data-state=unavailable] .dsh-adv-tool-badge{color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 55%,var(--dsw-alias-label-primary));border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 35%,transparent)}
+      .dsh-adv-tool[data-state=major] .dsh-adv-tool-badge,.dsh-adv-tool[data-state=minor] .dsh-adv-tool-badge{color:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 55%,var(--dsw-alias-label-primary));border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 35%,transparent)}
+      .dsh-adv-tool[data-state=none] .dsh-adv-tool-badge{color:color-mix(in srgb,var(--dsw-alias-state-success-primary) 55%,var(--dsw-alias-label-primary));border-color:color-mix(in srgb,var(--dsw-alias-state-success-primary) 35%,transparent)}
+      .dsh-adv-tool[data-state=running] .dsh-adv-tool-head>.dsh-adv-spinner{color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 55%,var(--dsw-alias-label-primary))}
       .dsh-adv-tool-meta{font-size:12px;color:var(--dsw-alias-label-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
+      .dsh-adv-tool-chev{flex:none;transition:transform .12s}
+      .dsh-adv-tool-loading{padding:0 12px 12px;display:flex;flex-direction:column;gap:8px}
+      .dsh-adv-tool-loading-text{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary)}
+      .dsh-adv-tool-skeleton{display:flex;flex-direction:column;gap:8px}
+      .dsh-adv-tool-skeleton-line{display:block;height:8px;border-radius:999px;background:color-mix(in srgb,var(--dsw-alias-label-tertiary) 14%,transparent)}
+      .dsh-adv-tool-skeleton-line[data-width=medium]{width:76%}
+      .dsh-adv-tool-skeleton-line[data-width=short]{width:52%}
       .dsh-adv-tool-body{padding:8px 12px 12px;border-top:1px solid var(--dsw-alias-border-l1);display:flex;flex-direction:column;gap:8px}
       .dsh-adv-tool-sec{font-size:12px;font-weight:600;line-height:1.5;color:var(--dsw-alias-label-tertiary);margin-bottom:4px}
       .dsh-adv-tool-pre{margin:0;white-space:pre-wrap;word-break:break-word;font-size:13px;line-height:1.5;color:var(--dsw-alias-label-primary)}
+      .dsh-adv-tool>.dsh-adv-tool-actions{padding:0 12px 12px}
       .dsh-adv-id{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       .dsh-adv-radio{position:relative;flex:none;width:16px;height:16px;box-sizing:border-box;border-radius:999px;border:1.5px solid var(--dsw-alias-label-tertiary);background:transparent}
       .dsh-adv-radio[data-checked=true]{border-color:var(--dsw-alias-state-business-primary)}
@@ -694,7 +730,15 @@ window.__ModuleLoader__.load({
       .dsh-adv-effort-btn[aria-pressed=true]{border-color:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-state-business-primary);background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 12%,transparent);font-weight:600}
 
       .dsh-adv-scope{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary)}
-      .dsh-adv-checklabel{display:inline-flex;align-items:center;gap:8px;font-size:13px;line-height:1.5;cursor:pointer;color:var(--dsw-alias-label-primary);user-select:none}
+      .dsh-adv-checklabel{display:inline-flex;align-items:center;gap:8px;min-height:32px;font-size:13px;line-height:1.5;cursor:pointer;color:var(--dsw-alias-label-primary);user-select:none}
+      .dsh-adv-checkbox{position:relative;display:inline-flex;align-items:center;justify-content:center;flex:none;width:20px;height:20px}
+      .dsh-adv-checkbox input{position:absolute;top:-6px;left:-6px;width:32px;height:32px;margin:0;opacity:0;cursor:pointer}
+      .dsh-adv-checkbox input:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
+      .dsh-adv-checkbox input:focus-visible+.dsh-adv-checkbox-mark{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
+      .dsh-adv-checkbox-mark{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:16px;height:16px;border:1.5px solid var(--dsw-alias-label-tertiary);border-radius:calc(var(--dsw-radius-sm) / 2);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-on-color);font-size:12px;line-height:1;pointer-events:none}
+      .dsh-adv-checkbox input:checked+.dsh-adv-checkbox-mark{border-color:var(--dsw-alias-state-business-primary);background:var(--dsw-alias-state-business-primary)}
+      .dsh-adv-checkbox input:checked+.dsh-adv-checkbox-mark::after{content:'✓'}
+      .dsh-adv-checkbox input:disabled+.dsh-adv-checkbox-mark{opacity:.5}
 
       .dsh-adv-foot{flex:none;display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:12px 20px;border-top:1px solid var(--dsw-alias-border-l1)}
 
@@ -702,15 +746,18 @@ window.__ModuleLoader__.load({
       .dsh-adv-chat>*{flex-shrink:0}
       .dsh-adv-chat-list{flex:1 1 0%;min-height:60px;max-height:none;display:flex;flex-direction:column;gap:8px;overflow-y:auto;overscroll-behavior:contain}
       .dsh-adv-chat-msg{padding:8px 12px;border-radius:var(--dsw-radius-md);font-size:13px;line-height:1.5;white-space:pre-wrap;word-break:break-word;max-width:92%}
-      .dsh-adv-chat-msg[data-role=user]{align-self:flex-end;background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 12%,transparent);color:var(--dsw-alias-label-primary)}
+      .dsh-adv-chat-msg[data-role=user]{align-self:flex-end;background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 12%,var(--dsw-alias-bg-base));color:var(--dsw-alias-label-primary)}
       .dsh-adv-chat-msg[data-role=assistant]{align-self:flex-start;background:var(--dsw-alias-bg-module-platform);border:1px solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-primary)}
       .dsh-adv-chat-role{font-size:12px;font-weight:600;line-height:1.5;color:var(--dsw-alias-label-tertiary);margin-bottom:4px}
+      .dsh-adv-chat-input{min-height:56px;max-height:120px;resize:none}
+      .dsh-adv-chat-keyhint{margin-right:auto}
       .dsh-adv-chat-foot{display:flex;align-items:center;gap:8px;justify-content:flex-end;flex-wrap:wrap}
       .dsh-adv-notify{display:flex;flex-direction:column;gap:4px}
       .dsh-adv-switch-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-      .dsh-adv-switch-label{cursor:pointer;user-select:none;font-size:13px;line-height:1.5;color:var(--dsw-alias-label-primary)}
+      .dsh-adv-switch-label{cursor:pointer;user-select:none;display:inline-flex;align-items:center;min-height:32px;font-size:13px;line-height:1.5;color:var(--dsw-alias-label-primary)}
       .dsh-adv-notify-status{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary)}
       .dsh-adv-switch-row .dsh-adv-switch{margin-left:auto}
+      @media (prefers-reduced-motion: reduce){.dsh-adv-pill,.dsh-adv-switch,.dsh-adv-switch-thumb,.dsh-adv-mode-card,.dsh-adv-tool-chev{transition:none}}
     `
 
     function AdvisorGlyph(props) {
@@ -966,6 +1013,14 @@ window.__ModuleLoader__.load({
         ? ` · ~${formatUsd(usage.costUsd)}${(usage.unpricedCalls ?? 0) > 0 ? '*' : ''}`
         : ''
       return `${usage.calls} ${copy.spendCalls} · ${copy.spendInput} ${scaled(usage.input)}${cached} · ${copy.spendOutput} ${scaled(usage.output)}${elapsed}${cost}`
+    }
+
+    /** UI-20: grow the follow-up box with its content, clamped to two–five lines. */
+    function fitChatTextarea(el) {
+      if (!el || !el.style || typeof el.scrollHeight !== 'number') return
+      // 56px = two lines including padding; 120px = five lines (see .dsh-adv-chat-input).
+      el.style.height = 'auto'
+      el.style.height = `${Math.max(56, Math.min(120, el.scrollHeight))}px`
     }
 
     /** Format streaming phase + progress for both the dock and the in-flight card. */
@@ -2203,7 +2258,7 @@ window.__ModuleLoader__.load({
             const root = dialogRef.current
             if (root === null || typeof root.querySelectorAll !== 'function') return
             const focusable = root.querySelectorAll(
-              'button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),a[href],[tabindex]:not([tabindex="-1"])',
+              'button:not([disabled]),summary,input:not([disabled]),select:not([disabled]),textarea:not([disabled]),a[href],[tabindex]:not([tabindex="-1"])',
             )
             if (focusable.length === 0) return
             const first = focusable[0]
@@ -2551,17 +2606,22 @@ window.__ModuleLoader__.load({
         h('textarea', {
           key: 'input',
           className: 'dsh-adv-guidelines-area dsh-adv-chat-input',
-          rows: 3,
+          rows: 2,
+          'aria-label': copy.chatInputLabel,
           placeholder: copy.chatPlaceholder,
           value: chatValue,
           disabled: chatBusy,
+          ref: (el) => fitChatTextarea(el),
           onChange: (e) => {
             // Editing hands control to the local text; the prefilled draft is
             // consumed so deleting the text does not bring the hint back.
             if (typeof store.clearChatDraft === 'function') store.clearChatDraft()
             setChatInput(e.target.value)
+            fitChatTextarea(e.target)
           },
           onKeyDown: (e) => {
+            // UI-22: an IME uses Enter to commit a candidate; never send while composing.
+            if (e.nativeEvent?.isComposing || e.isComposing || e.keyCode === 229) return
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault?.()
               void sendChat()
@@ -2569,8 +2629,9 @@ window.__ModuleLoader__.load({
           },
         }),
         h('div', { className: 'dsh-adv-chat-foot', key: 'foot' }, [
+          h('span', { className: 'dsh-adv-hint dsh-adv-chat-keyhint', key: 'keys' }, copy.chatKeyHint),
           chatMessages.length > 0
-            ? h('button', { key: 'clear', type: 'button', className: 'dsh-adv-btn', disabled: chatBusy, onClick: () => void clearChat() }, copy.chatClear)
+            ? h('button', { key: 'clear', type: 'button', className: 'dsh-adv-btn dsh-adv-ghost dsh-adv-chat-clear', disabled: chatBusy, onClick: () => void clearChat() }, copy.chatClear)
             : null,
           h('button', {
             key: 'send',
@@ -2812,6 +2873,7 @@ window.__ModuleLoader__.load({
                     className: 'dsh-adv-guidelines-area',
                     key: 'area',
                     rows: 3,
+                    'aria-label': copy.requirementsLabel,
                     placeholder: copy.requirementsPlaceholder,
                     value: requirementsText,
                     onChange: (e) => setRequirementsDraft(e.target.value),
@@ -2882,6 +2944,7 @@ window.__ModuleLoader__.load({
           h('textarea', {
             key: 'area',
             className: 'dsh-adv-guidelines-area',
+            'aria-label': copy.guidelinesLabel,
             placeholder: copy.guidelinesPlaceholder,
             value: guidelinesValue,
             disabled: busy,
@@ -3099,8 +3162,9 @@ window.__ModuleLoader__.load({
         if (isBlank) {
           // Global default entry appears only on the home / new-chat screen.
           scopeWidgets.push(h('label', { className: 'dsh-adv-checklabel', key: 'default-enable' }, [
-            h('input', {
-              key: 'cb',
+            h('span', { className: 'dsh-adv-checkbox', key: 'box' }, [
+              h('input', {
+                key: 'cb',
               type: 'checkbox',
               className: 'dsh-adv-default-enable-toggle',
               checked: (state.globalEnabled ?? state.defaultEnabled) === true,
@@ -3120,21 +3184,26 @@ window.__ModuleLoader__.load({
                     setBusy(false)
                   }
                 })()
-              },
-            }),
+                },
+              }),
+              h('span', { className: 'dsh-adv-checkbox-mark', key: 'mark', 'aria-hidden': true }),
+            ]),
             h('span', { key: 't' }, copy.defaultEnableNew),
           ]))
         } else {
           // UI-06: in an active chat only this one secondary scope checkbox is
           // shown — no conflicting "applies to this chat only" sentence.
           scopeWidgets.push(h('label', { className: 'dsh-adv-checklabel', key: 'also-default' }, [
-            h('input', {
-              key: 'cb',
-              type: 'checkbox',
-              className: 'dsh-adv-also-default-toggle',
-              checked: alsoDefault,
-              onChange: (e) => setAlsoDefault(e.target.checked),
-            }),
+            h('span', { className: 'dsh-adv-checkbox', key: 'box' }, [
+              h('input', {
+                key: 'cb',
+                type: 'checkbox',
+                className: 'dsh-adv-also-default-toggle',
+                checked: alsoDefault,
+                onChange: (e) => setAlsoDefault(e.target.checked),
+              }),
+              h('span', { className: 'dsh-adv-checkbox-mark', key: 'mark', 'aria-hidden': true }),
+            ]),
             h('span', { key: 'txt' }, copy.alsoDefault),
           ]))
         }
@@ -3731,13 +3800,22 @@ window.__ModuleLoader__.load({
         if (progressLine !== undefined) parts.push(progressLine)
         if (secs >= 15) parts.push(`${copy.waitedPrefix} ${secs}s`)
         if (secs >= 35) parts.push(copy.interruptHint(formatTimeout(state?.timeoutSeconds)))
-        return h('div', { className: 'dsh-adv-tool' },
-          h('div', { className: 'dsh-adv-tool-head' }, [
-            h('span', { className: 'dsh-adv-dot', key: 'd', 'aria-hidden': true }),
+        return h('div', { className: 'dsh-adv-tool', 'data-state': 'running', 'aria-busy': true }, [
+          h('div', { className: 'dsh-adv-tool-head', key: 'head' }, [
+            h(SpinnerGlyph, { key: 'spinner' }),
             h('span', { className: 'dsh-adv-tool-title', key: 't' }, copy.toolTitle),
+            h('span', { className: 'dsh-adv-tool-badge', key: 'b' }, copy.toolBadgeRunning),
             h('span', { className: 'dsh-adv-tool-meta', key: 'm' }, parts.join(' · ')),
           ]),
-        )
+          h('div', { className: 'dsh-adv-tool-loading', key: 'loading' }, [
+            h('span', { className: 'dsh-adv-tool-loading-text', key: 'l', role: 'status' }, copy.toolLoading),
+            h('div', { className: 'dsh-adv-tool-skeleton', key: 's', 'aria-hidden': true }, [
+              h('span', { className: 'dsh-adv-tool-skeleton-line', key: 'a' }),
+              h('span', { className: 'dsh-adv-tool-skeleton-line', key: 'b', 'data-width': 'medium' }),
+              h('span', { className: 'dsh-adv-tool-skeleton-line', key: 'c', 'data-width': 'short' }),
+            ]),
+          ]),
+        ])
       }
 
       const rawOut = parseToolResultText(block)
@@ -3747,18 +3825,46 @@ window.__ModuleLoader__.load({
         ? lines.slice(1).join('\n').trim()
         : rawOut.trim()
       const headerLabel = firstLine.startsWith('Advisor · ')
-        ? firstLine.replace(/^Advisor · /, '')
+        ? firstLine.replace(/^Advisor · /, '').replace(/ · (?:BLOCKER|MAJOR|MINOR|NONE)\s*$/i, '')
         : modelName
       // NEXT-15: the settled card can carry adopt / dismiss / ask actions for
       // the round named in its first line (running or errored cards cannot).
       const roundMatch = firstLine.match(/·\s*round\s+(\d+)\b/i)
       const cardRound = roundMatch === null ? undefined : Number(roundMatch[1])
       const errored = block?.isError === true || /^Advisor unavailable:|^Advisor consultation was (cancelled|interrupted)/i.test(bodyText)
-      const cardStance = cardRound === undefined || bodyText.length === 0 || errored ? undefined
-        : (state.reviews?.recent ?? []).find(item => item.round === cardRound)?.userAction
+      const recentReviews = state?.reviews?.recent ?? []
+      const cardReview = cardRound === undefined ? undefined : recentReviews.find(item => item.round === cardRound)
+      const cardStance = cardRound === undefined || bodyText.length === 0 || errored ? undefined : cardReview?.userAction
       const cardCanAct = cardRound !== undefined && cardRound > 0 && bodyText.length > 0 && !errored
+      const severityMatch = firstLine.match(/·\s*(BLOCKER|MAJOR|MINOR|NONE)\b/i)
+      const headerSeverity = severityMatch !== null ? severityMatch[1].toLowerCase() : undefined
+      const rawSeverity = cardReview === undefined
+        ? headerSeverity
+        : (cardReview.noConcerns === true ? 'none' : (cardReview.severity ?? headerSeverity))
+      const cardSeverity = rawSeverity === 'blocker' || rawSeverity === 'major' || rawSeverity === 'minor' || rawSeverity === 'none'
+        ? rawSeverity
+        : undefined
+      const cancelled = /^Advisor consultation was cancelled/i.test(bodyText)
+      const interrupted = /^Advisor consultation was interrupted/i.test(bodyText)
+      const unavailable = errored && !cancelled && !interrupted
+      const cardState = unavailable ? 'unavailable' : cancelled ? 'cancelled' : interrupted ? 'interrupted' : (cardSeverity ?? 'done')
+      const cardBadge = cancelled
+        ? copy.toolBadgeCancelled
+        : interrupted
+          ? copy.toolBadgeInterrupted
+          : unavailable
+            ? copy.toolBadgeUnavailable
+            : cardSeverity === 'blocker'
+              ? copy.severityBlocker
+              : cardSeverity === 'major'
+                ? copy.severityMajor
+                : cardSeverity === 'minor'
+                  ? copy.severityMinor
+                  : cardSeverity === 'none'
+                    ? copy.toolBadgeNone
+                    : copy.toolBadgeDone
 
-      return h('div', { className: 'dsh-adv-tool' }, [
+      return h('div', { className: 'dsh-adv-tool', 'data-state': cardState }, [
         h('button', {
           key: 'head',
           type: 'button',
@@ -3768,11 +3874,13 @@ window.__ModuleLoader__.load({
         }, [
           h(AdvisorGlyph, { key: 'g' }),
           h('span', { className: 'dsh-adv-tool-title', key: 't' }, copy.toolTitle),
+          h('span', { className: 'dsh-adv-tool-badge', key: 'b' }, cardBadge),
           h('span', { className: 'dsh-adv-tool-meta', key: 'm' },
             [headerLabel, question].filter(Boolean).join(' · ')),
           h(ChevronRight, {
             key: 'c',
-            style: { transform: disclosure.expanded ? 'rotate(90deg)' : 'none', transition: 'transform .12s', flex: 'none' },
+            className: 'dsh-adv-tool-chev',
+            style: { transform: disclosure.expanded ? 'rotate(90deg)' : 'none' },
           }),
         ]),
         disclosure.expanded
@@ -3789,54 +3897,54 @@ window.__ModuleLoader__.load({
                     h('pre', { className: 'dsh-adv-tool-pre', key: 'at' }, bodyText),
                   ])
                 : null,
-              cardCanAct
-                ? h('div', { className: 'dsh-adv-tool-actions', key: 'actions' }, [
-                    cardStance === 'adopted'
-                      ? h('span', { className: 'dsh-adv-action-done', key: 'done' }, copy.adoptedBadge)
-                      : h('button', {
-                          key: 'adopt',
-                          type: 'button',
-                          className: 'dsh-adv-btn dsh-adv-btn-sm dsh-adv-action-btn dsh-adv-feedback-btn',
-                          'data-kind': 'adopt',
-                          'data-round': cardRound,
-                          disabled: cardBusy || cardStance !== undefined,
-                          title: copy.adoptHint,
-                          onClick: async () => {
-                            setCardBusy(true)
-                            try {
-                              await store.submitFeedback(sessionId, { round: cardRound, action: 'adopt', excerpt: (state.reviews?.recent ?? []).find(item => item.round === cardRound)?.summary ?? question })
-                            } catch {}
-                            setCardBusy(false)
-                          },
-                        }, copy.adopt),
-                    cardStance === 'dismissed'
-                      ? h('span', { className: 'dsh-adv-action-done', key: 'done' }, copy.dismissedBadge)
-                      : h('button', {
-                          key: 'dismiss',
-                          type: 'button',
-                          className: 'dsh-adv-btn dsh-adv-btn-sm dsh-adv-action-btn dsh-adv-feedback-btn',
-                          'data-kind': 'dismiss',
-                          'data-round': cardRound,
-                          disabled: cardBusy || cardStance !== undefined,
-                          title: copy.ignoreHint,
-                          onClick: async () => {
-                            setCardBusy(true)
-                            try {
-                              await store.submitFeedback(sessionId, { round: cardRound, action: 'dismiss', excerpt: (state.reviews?.recent ?? []).find(item => item.round === cardRound)?.summary ?? question })
-                            } catch {}
-                            setCardBusy(false)
-                          },
-                        }, copy.ignore),
-                    h('button', {
-                      key: 'ask',
-                      type: 'button',
-                      className: 'dsh-adv-btn dsh-adv-btn-sm dsh-adv-action-btn dsh-adv-followup-btn',
-                      'data-round': cardRound,
-                      title: copy.askHint,
-                      onClick: () => store.openDialog(sessionId, null, { tab: 'chat', round: cardRound, prefill: copy.chatPrefillRound(cardRound) }),
-                    }, copy.askAdvisor),
-                  ])
-                : null,
+            ])
+          : null,
+        cardCanAct
+          ? h('div', { className: 'dsh-adv-tool-actions', key: 'actions' }, [
+              cardStance === 'adopted'
+                ? h('span', { className: 'dsh-adv-action-done', key: 'done' }, copy.adoptedBadge)
+                : h('button', {
+                    key: 'adopt',
+                    type: 'button',
+                    className: 'dsh-adv-btn dsh-adv-btn-sm dsh-adv-action-btn dsh-adv-feedback-btn',
+                    'data-kind': 'adopt',
+                    'data-round': cardRound,
+                    disabled: cardBusy || cardStance !== undefined,
+                    title: copy.adoptHint,
+                    onClick: async () => {
+                      setCardBusy(true)
+                      try {
+                        await store.submitFeedback(sessionId, { round: cardRound, action: 'adopt', excerpt: cardReview?.summary ?? question })
+                      } catch {}
+                      setCardBusy(false)
+                    },
+                  }, copy.adopt),
+              cardStance === 'dismissed'
+                ? h('span', { className: 'dsh-adv-action-done', key: 'done' }, copy.dismissedBadge)
+                : h('button', {
+                    key: 'dismiss',
+                    type: 'button',
+                    className: 'dsh-adv-btn dsh-adv-btn-sm dsh-adv-action-btn dsh-adv-feedback-btn',
+                    'data-kind': 'dismiss',
+                    'data-round': cardRound,
+                    disabled: cardBusy || cardStance !== undefined,
+                    title: copy.ignoreHint,
+                    onClick: async () => {
+                      setCardBusy(true)
+                      try {
+                        await store.submitFeedback(sessionId, { round: cardRound, action: 'dismiss', excerpt: cardReview?.summary ?? question })
+                      } catch {}
+                      setCardBusy(false)
+                    },
+                  }, copy.ignore),
+              h('button', {
+                key: 'ask',
+                type: 'button',
+                className: 'dsh-adv-btn dsh-adv-btn-sm dsh-adv-action-btn dsh-adv-followup-btn',
+                'data-round': cardRound,
+                title: copy.askHint,
+                onClick: () => store.openDialog(sessionId, null, { tab: 'chat', round: cardRound, prefill: copy.chatPrefillRound(cardRound) }),
+              }, copy.askAdvisor),
             ])
           : null,
       ])

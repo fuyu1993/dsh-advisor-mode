@@ -3,7 +3,7 @@
 > 审查基线：`v1.2.2`（`d2c84de`，2026-12-17）  
 > 审查范围：顾问模式 Web UI —— 新会话 hero 胶囊、会话顶部 header 胶囊、模型菜单「顾问」入口、顾问设置弹窗、追问顾问、运行状态 dock、`consult_advisor` 工具卡片。  
 > 依据：DSH 桌面端 WebView 实拍（浅色主题、标准模式、顾问关闭态，窗口 1728×1020），以及 [`client.js`](../client.js) 的 JSX / CSS 与 DSH 主题样式（`base.css` / `design-platform.css`）。  
-> 状态：**v1.3.0 + v1.3.1 + v1.3.2 + v1.3.3 已完成 UI-01 ~ UI-19（2026-12-18）**；其余（UI-20 ~ UI-22）待 v1.3.4 实施。与 [`OPTIMIZATION_CHECKLIST.md`](./OPTIMIZATION_CHECKLIST.md) 的已完成项不重复；后端功能与审阅协议不在范围内。  
+> 状态：**v1.3.0 + v1.3.1 + v1.3.2 + v1.3.3 + v1.3.4 已完成 UI-01 ~ UI-22（2026-12-18；v1.3.4 本地 commit / tag `v1.3.4`，待发布）**。与 [`OPTIMIZATION_CHECKLIST.md`](./OPTIMIZATION_CHECKLIST.md) 的已完成项不重复；后端功能与审阅协议不在范围内。  
 > 相关文档：[1.3.* UI 优化计划清单](./UI_OPTIMIZATION_PLAN.md) · [优化清单](./OPTIMIZATION_CHECKLIST.md) · [测试用例清单](./TEST_CHECKLIST.md)
 
 ![顾问设置弹窗 UI 审查标注：① 主操作弱化 ② 作用域说法冲突 ③ 内容被截断 ④ 模型行过密 ⑤ 底部按钮同权](./assets/advisor-ui-review.png)
@@ -136,17 +136,17 @@
   - **建议**：两行结构——主句「顾问正在交付复核 · 12s」+ 次行「DeepSeek-V4.1-Flash · 生成中 120 字」；右侧固定「取消」。完成后用语义色：无问题 = success 图标 + 淡绿底、不可用 = error、已取消 = neutral、建议 = 琥珀、blocker = 红。保留 `role="status"` 和现有 TTL 自动消失逻辑。
   - **验收**：1280 与 1024 宽度下关键信息不被截断；取消按钮始终可见；每种状态有文字 + 图标 + 颜色三重编码。
 
-- [ ] **UI-20 · 工具卡片与追问面板的“建议感”**（M）
+- [x] **UI-20 · 工具卡片与追问面板的“建议感”**（M） · v1.3.4
   - **现状**：`AdvisorToolView` 是通用描边盒子，运行态和完成态几乎同构（[#L3079-L3187](../client.js#L3079-L3187)）；追问面板正文 12px、角色标签 10px，气泡最大宽度 92%，输入区为固定 3 行 textarea。
   - **建议**：顾问卡加 2px 左侧语义色条 + 头部严重度 / 结论小徽标；运行态用 spinner + 加载占位，完成态才显示“采纳 / 忽略 / 追问”。追问气泡圆角统一为 12px，角色标签 12px/600，用户气泡用浅蓝、顾问气泡用浅灰卡片；输入框自动增高 2–5 行，底部「清空」为 ghost、「发送」为 primary，并显示「Enter 发送 · Shift+Enter 换行」。
   - **验收**：不展开也能认出这是顾问建议而不是普通工具调用；运行/完成状态一眼区分；输入框和发送按钮层级明确。
 
-- [ ] **UI-21 · 统一 focus-visible、命中区与 reduced-motion**（S）
+- [x] **UI-21 · 统一 focus-visible、命中区与 reduced-motion**（S） · v1.3.4
   - **现状**：整份 CSS 只有 4 处 `:focus-visible`，其中只有 `.dsh-adv-pill` 有显式 2px outline（[#L420](../client.js#L420)）；`.dsh-adv-close` 与 `.dsh-adv-row` 还把 outline 设为 `none`（[#L455](../client.js#L455)、[#L492](../client.js#L492)）。`.dsh-adv-int-btn` / `.dsh-adv-effort-btn` / `.dsh-adv-action-btn` 只有约 20px 高（[#L470](../client.js#L470)、[#L525](../client.js#L525)、[#L545](../client.js#L545)）。`@keyframes dsh-adv-pulse` 没有 `prefers-reduced-motion` 适配（[#L430-L431](../client.js#L430-L431)）；搜索框、间隔数字输入、规则 textarea 只靠 placeholder。
   - **建议**：所有可交互元素共享 `:focus-visible` 外环（2px + 2px offset），不要只设 `outline:none`；常用按钮命中高度至少 32px（列表内紧凑图标用 padding 补足热区）；为动画加 `@media (prefers-reduced-motion: reduce){ animation:none }`；给搜索框、数字输入、规则 textarea 补 `aria-label`。
   - **验收**：Tab 走一遍弹窗，每个控件都有可见焦点环；按钮高度符合刻度；reduced-motion 下无脉冲动画；屏幕阅读器可读出无 placeholder 的控件名。
 
-- [ ] **UI-22 · 修复中文输入法下 Enter 误发送**（S）
+- [x] **UI-22 · 修复中文输入法下 Enter 误发送**（S） · v1.3.4
   - **现状**：追问面板的 `onKeyDown` 只判断 `e.key === 'Enter' && !e.shiftKey` 就调用 `sendChat()`（[#L2117-L2122](../client.js#L2117-L2122)），没有排除输入法组合态。
   - **建议**：加上 `if (e.nativeEvent?.isComposing || e.isComposing || e.keyCode === 229) return` 的保护；补一个 composition 状态下的测试断言。
   - **验收**：中文拼音选词时按 Enter 不会把半成品发出去；普通 Enter 仍然发送，Shift+Enter 仍然换行。
