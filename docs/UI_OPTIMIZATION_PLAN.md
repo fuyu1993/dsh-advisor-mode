@@ -4,7 +4,7 @@
 > 计划区间：**`v1.3.0` 开线，`v1.3.*` 持续迭代**（完成首批五个版本后继续滚动巡检，不预设封版）  
 > 输入清单：[UI 美化优化建议清单](./UI_OPTIMIZATION_CHECKLIST.md)（22 条，UI-01 ~ UI-22）  
 > 视觉基线：[顾问设置弹窗标注图](./assets/advisor-ui-review.png)  
-> 状态：**v1.3.0 已发布（2026-12-17，`@fuyu1993/dsh-advisor-mode@1.3.0`，commit `48426cc`，tag `v1.3.0`）；v1.3.1 已发布（2026-12-18，`@fuyu1993/dsh-advisor-mode@1.3.1`，commit `53e88a9`，tag `v1.3.1`）；v1.3.2 已完成（本地实现、测试、实拍验证并提交打标，2026-12-18，待推送/发布）；v1.3.3 ~ v1.3.4 未开始**。本文件只负责版本归属与把关；每条的现状、改法与验收见建议清单。版本号是排期标识，实际以 `package.json` 与 git tag 为准。  
+> 状态：**v1.3.0 已发布（2026-12-17，`@fuyu1993/dsh-advisor-mode@1.3.0`，commit `48426cc`，tag `v1.3.0`）；v1.3.1 已发布（2026-12-18，`@fuyu1993/dsh-advisor-mode@1.3.1`，commit `53e88a9`，tag `v1.3.1`）；v1.3.2 已发布（2026-12-18，`@fuyu1993/dsh-advisor-mode@1.3.2`，commit `794adda`，tag `v1.3.2`）；v1.3.3 ~ v1.3.4 未开始**。本文件只负责版本归属与把关；每条的现状、改法与验收见建议清单。版本号是排期标识，实际以 `package.json` 与 git tag 为准。  
 > 范围：仅 UI 结构、视觉与交互微调；不改审阅协议、不改变顾问调用逻辑、不新增功能。主要改 `client.js` 与 `test/client.test.mjs`，不动 `core.js` / `runner.js` / `prompts.js` 等后端模块。
 
 ## 1. 迭代原则
@@ -38,7 +38,7 @@
 | --- | --- | --- | --- |
 | v1.3.0 | 已发布 | 2026-12-17 | commit `48426cc` · tag `v1.3.0` · npm `@fuyu1993/dsh-advisor-mode@1.3.0`（tag 触发 publish workflow 成功）· 截图 `docs/assets/ui-v1.3.0/` |
 | v1.3.1 | 已发布 | 2026-12-17 | commit `53e88a9` · tag `v1.3.1` · npm `@fuyu1993/dsh-advisor-mode@1.3.1`（tag 触发 publish workflow 成功）· 截图 `docs/assets/ui-v1.3.1/` |
-| v1.3.2 | 已完成（本地提交，待推送发布） | 2026-12-18 | tag `v1.3.2`（本地）· 未推送 / 未发布 · 截图 `docs/assets/ui-v1.3.2/` |
+| v1.3.2 | 已发布 | 2026-12-18 | commit `794adda` · tag `v1.3.2` · npm `@fuyu1993/dsh-advisor-mode@1.3.2`（tag 触发 publish workflow 成功）· 截图 `docs/assets/ui-v1.3.2/` |
 | v1.3.3 | 未开始 | — | — |
 | v1.3.4 | 未开始 | — | — |
 | v1.3.5+ | 滚动 | — | 不封版，按下面的滚动池机制持续安排 |
@@ -139,7 +139,7 @@
 - 代码：`client.js` 仅改 Web UI。UI-12：新增 `formatEffort` 统一映射（zh：`off`→关闭、`none`→关闭、`minimal`→最低、`low`→低、`medium`→中、`high`→高、`xhigh`→极高、`max`→最高；en 同键 identity 保持原值；未知值原样回退），复用于选中模型的 effort 按钮、header/hero 胶囊正文与 title、composer 模型菜单值；提交/比较仍用 raw 值（按钮保留 `data-effort` 原值）。UI-11：模型行改 13px/600 名称 + 12px 弱色 `provider / model` 副行；`1M` / `128K` 等上下文徽标只保留 1 个（≥500_000 时该徽标 `title` 附「大窗口·高用量」、`role="img"` + `aria-label="1M · 大窗口·高用量"`，不再另渲染一个「大窗口·高用量」徽标）；视觉能力改为眼睛 SVG 图标 `.dsh-adv-vision-mark`（`role="img"`、`aria-label` / `title`「视觉」，不再文字徽标）；受限保留琥珀色 `.dsh-adv-badge[data-warn]`；选中行 `aria-current="true"` 加 2px 左侧强调条（`box-shadow: inset 2px 0 0 0`）+ 实心 radio 圆点（未选中空心圆），不再用右侧 ✓；行内 gap / 换行防溢出。UI-13：搜索框内左侧搜索放大镜图标 + 非空查询时右侧清除按钮（`.dsh-adv-search-clear`，`aria-label` / `title`「清除搜索」）+ 结果计数状态行（`.dsh-adv-search-meta`，`role="status"`，`N 个模型 · M 个提供方`，按当前过滤结果计数，中英同步 `modelCount`）；隐藏 WebKit 原生搜索取消按钮避免与自定义清除双 ×；`.dsh-adv-search-wrap` `position:sticky; top:0; z-index:2` + 背景 / 下边框，`.dsh-adv-group h3` `position:sticky; top:var(--dsh-adv-sticky-top,81px)`（effect 测量 search-wrap 实际高度写入 CSS 变量，含计数行；实测 81px）+ 背景；无结果 / 空目录显示 `.dsh-adv-empty` 轻图标；保留 ↑↓ / Enter 选择；Esc 在输入框内先清空搜索（`stopPropagation` + `preventDefault`，不进 window 关闭逻辑），window keydown 在 models 视图且 query 非空时也先清空（`queryRef` / `dialogViewRef`），第二次 Esc 才关弹窗；IME 合成期间（`isComposing` / `nativeEvent.isComposing` / `keyCode 229`）不把 Escape / 方向键 / Enter 当搜索操作（也不让合成 Esc 冒泡关弹窗）。
 - 测试：`test/client.test.mjs` 新增 v1.3.2 行为 + 静态契约（丰富 mock 目录：2 providers / 3 models，含 1M + vision、128K、restricted；单个上下文徽标 + title / aria-label；视觉图标；受限徽标保留；radio 选中；effort 中文按钮 低 / 高 / 默认 + raw `data-effort` + `aria-pressed`；英文界面保留 raw 值；未知 effort `turbo` 原样回退；搜索图标 / 计数 / 清除；sticky / inset accent CSS 契约；旧 `.dsh-adv-check{` 移除）。`test/host-decouple.test.mjs` 新增有状态交互：查询 `zzz` → 0 模型 + 无结果提示 + 清除按钮出现；Esc1 清空不关弹窗（`preventDefault` / `stopPropagation` 为 true、`store.getDialog().open` 仍 true）；空查询 Esc 不被吞；ArrowDown 高亮 `data-active`；Enter 选中并 `POST /select`。共 23 套件不变。
 - 验证：`npm test`（23 套件）、`npm run typecheck`、`npm run check:preset` 通过；DSH 0.3.0-rc.3 真实 Web UI（临时 `DSH_HOME`，丰富 demo 目录：2 provider / 11 模型 = 深蓝云 DeepBlue 7 + 星云实验室 Nebula Lab 4，含多个 1M / 视觉 / 多样 efforts）实拍 `docs/assets/ui-v1.3.2/`：overview light / dark 1728×1020 / 1280×900 / 1024×600、models light / dark 1280×900、search 过滤（`minimax`→「1 个模型 · 1 个提供方」+ 清除按钮）、无结果（`zzz`→「0 个模型 · 0 个提供方」+ 空图标）、1024×600 sticky 滚动态 light / dark。实测：初始计数「11 个模型 · 2 个提供方」；清除按钮点击后输入框清空、计数恢复 11/2 且焦点回输入框；Esc 第一次清空（弹窗仍开）第二次关闭；焦点不在输入框时 Esc 也先清空 query；ArrowDown×2 高亮 idx2，Enter 选中 Qwen3 Coder Fast 且状态条更新；恢复 DeepSeek V4.1 Flash + 最高 effort 后胶囊正文 `顾问 · DeepSeek V4.1 Flash (最高)`、title 同步中文映射；effort 按钮显示 关闭 / 低 / 高 / 最高 / 默认 且 raw `data-effort` 仍为 off / low / high / max；选中行 `box-shadow` 为 `rgb(65,118,230) 2px 0 0 0 inset`；每行 badges 只有 1 个「1M」（受限行额外保留受限徽标），无「大窗口·高用量」文字节点，视觉为 `role="img"` `aria-label="视觉"` 的图标；行横向溢出 0（含 row-top）；sticky 实测 bodyTop 236、searchWrap bottom 317、滚动 260 后「深蓝云 DEEPBLUE」h3 top=317 且 position sticky；滚动时搜索栏 top=bodyTop；1024×600 仍只有一个 `.dsh-adv-body` 滚动（overview 270/384），每屏唯一 primary「完成」；无页面错误。
-- 状态：`package.json` → `1.3.2`；本地提交并打 `v1.3.2` 标签；尚未推送 / 未 `npm publish`（待发布）。
+- 发布：`package.json` → `1.3.2`；提交 `794adda` 并推送 `main` / tag `v1.3.2`；GitHub Actions `publish` 由 tag 触发成功，npm `@fuyu1993/dsh-advisor-mode@1.3.2` 已成为 `latest`。
 
 ### v1.3.3 · 运行态表面
 
