@@ -3,7 +3,7 @@
 > 审查基线：`v1.2.2`（`d2c84de`，2026-12-17）  
 > 审查范围：顾问模式 Web UI —— 新会话 hero 胶囊、会话顶部 header 胶囊、模型菜单「顾问」入口、顾问设置弹窗、追问顾问、运行状态 dock、`consult_advisor` 工具卡片。  
 > 依据：DSH 桌面端 WebView 实拍（浅色主题、标准模式、顾问关闭态，窗口 1728×1020），以及 [`client.js`](../client.js) 的 JSX / CSS 与 DSH 主题样式（`base.css` / `design-platform.css`）。  
-> 状态：**v1.3.0 + v1.3.1 + v1.3.2 + v1.3.3 + v1.3.4 已完成 UI-01 ~ UI-22（2026-12-18；v1.3.4 本地 commit / tag `v1.3.4`，待发布）**。与 [`OPTIMIZATION_CHECKLIST.md`](./OPTIMIZATION_CHECKLIST.md) 的已完成项不重复；后端功能与审阅协议不在范围内。  
+> 状态：**v1.3.0 + v1.3.1 + v1.3.2 + v1.3.3 + v1.3.4 已完成 UI-01 ~ UI-22（2026-12-18；v1.3.4 已发布（tag `v1.3.4`，commit `b40e880`，npm `@fuyu1993/dsh-advisor-mode@1.3.4` 为 `latest`））**。与 [`OPTIMIZATION_CHECKLIST.md`](./OPTIMIZATION_CHECKLIST.md) 的已完成项不重复；后端功能与审阅协议不在范围内。  
 > 相关文档：[1.3.* UI 优化计划清单](./UI_OPTIMIZATION_PLAN.md) · [优化清单](./OPTIMIZATION_CHECKLIST.md) · [测试用例清单](./TEST_CHECKLIST.md)
 
 ![顾问设置弹窗 UI 审查标注：① 主操作弱化 ② 作用域说法冲突 ③ 内容被截断 ④ 模型行过密 ⑤ 底部按钮同权](./assets/advisor-ui-review.png)
