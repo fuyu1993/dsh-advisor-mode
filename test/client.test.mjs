@@ -1774,6 +1774,92 @@ assert.doesNotMatch(englishText, /本任务顾问用量/)
 
   // UI-22: the IME guard mirrors the search input's proven three-signal form.
   assert.ok(clientSource.includes("if (e.nativeEvent?.isComposing || e.isComposing || e.keyCode === 229) return"), 'the follow-up textarea ignores Enter while an IME composition is active')
+
+  // -------------------------------------------------------------------------
+  // v1.3.5 (UI-23) static contracts: narrow / short breakpoints, pure CSS.
+  // -------------------------------------------------------------------------
+  const mediaBlock = (query) => {
+    const head = `@media (${query}){`
+    const start = clientSource.indexOf(head)
+    assert.ok(start >= 0, `missing ${head} breakpoint`)
+    let depth = 0
+    for (let i = start + head.length - 1; i < clientSource.length; i++) {
+      if (clientSource[i] === '{') depth += 1
+      else if (clientSource[i] === '}') {
+        depth -= 1
+        if (depth === 0) return clientSource.slice(start, i + 1)
+      }
+    }
+    throw new Error(`unterminated ${head}`)
+  }
+  const ruleIn = (block, selector) => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const match = new RegExp(`(?:^|\\n)\\s*${escaped}\\{([^}]*)\\}`).exec(block)
+    assert.ok(match, `missing rule in breakpoint: ${selector}`)
+    return match[1]
+  }
+  const narrowCss = mediaBlock('max-width: 520px')
+  const shortCss = mediaBlock('max-height: 560px')
+  // Narrow: mode cards stack into one column so titles stay whole and
+  // descriptions stop wrapping per character.
+  assert.match(ruleIn(narrowCss, '.dsh-adv-mode-cards'), /grid-template-columns:minmax\(0,1fr\)/, 'narrow screens drop the three-column mode cards to a single column')
+  // Narrow: the status bar wraps instead of ellipsizing the mode away.
+  assert.match(ruleIn(narrowCss, '.dsh-adv-statusbar'), /flex-wrap:wrap/, 'the narrow status bar wraps its main row and control')
+  const narrowStatusMain = ruleIn(narrowCss, '.dsh-adv-status-main')
+  assert.match(narrowStatusMain, /flex:1 1 0%/, 'the wrapping status summary takes only the width left beside the switch so the switch never wraps')
+  assert.match(narrowStatusMain, /flex-wrap:wrap/)
+  assert.match(narrowStatusMain, /white-space:normal/, 'the status summary may wrap on narrow screens')
+  assert.match(narrowStatusMain, /overflow:visible/)
+  assert.doesNotMatch(narrowStatusMain, /white-space:nowrap/)
+  const narrowMeta = ruleIn(narrowCss, '.dsh-adv-status-meta')
+  assert.match(narrowMeta, /flex:0 1 auto/)
+  assert.match(narrowMeta, /overflow:visible/, 'the mode summary is never clipped to "..."; it wraps as a whole')
+  assert.doesNotMatch(narrowMeta, /text-overflow:ellipsis/)
+  assert.match(ruleIn(narrowCss, '.dsh-adv-status-sep-meta'), /display:none/, 'the second separator is dropped once the row wraps')
+  const narrowModel = ruleIn(narrowCss, '.dsh-adv-status-model')
+  assert.match(narrowModel, /flex:1 1 100%/, 'the model name gets its own full-width line where it may ellipsize')
+  assert.match(narrowModel, /min-width:0/)
+  assert.match(cssRule('.dsh-adv-status-model'), /text-overflow:ellipsis/, 'the model name still ellipsizes on its own line')
+  // Both breakpoints tighten the dialog frame; the body stays the only scroller.
+  for (const [block, selector] of [[narrowCss, '.dsh-adv-foot'], [shortCss, '.dsh-adv-foot']]) {
+    assert.match(ruleIn(block, selector), /padding:8px 16px/, `${selector} keeps compact padding`)
+  }
+  assert.match(ruleIn(shortCss, '.dsh-adv-head'), /padding:8px 16px 4px/, 'short viewports tighten the dialog header')
+  assert.match(ruleIn(shortCss, '.dsh-adv-statusbar'), /padding:4px 16px/)
+  assert.match(ruleIn(shortCss, '.dsh-adv-tabs'), /padding:4px 16px 0/)
+  assert.match(ruleIn(shortCss, '.dsh-adv-tab'), /min-height:32px/, 'short viewports keep the 32px tab hit height')
+  assert.match(ruleIn(shortCss, '.dsh-adv-overview'), /padding:12px 16px 12px/)
+  assert.match(ruleIn(shortCss, '.dsh-adv-mode-card'), /padding:8px 12px/)
+  assert.match(ruleIn(narrowCss, '.dsh-adv-tab'), /min-height:32px/)
+  assert.match(ruleIn(narrowCss, '.dsh-adv-overview'), /padding:12px 16px 16px/)
+  assert.ok(!/addEventListener\(\s*['"]resize['"]/.test(clientSource), 'the responsive layout is pure CSS, without a JS resize listener')
+  assert.doesNotMatch(narrowCss, /overflow-y:auto/)
+  assert.doesNotMatch(shortCss, /overflow-y:auto/)
+}
+
+// ---------------------------------------------------------------------------
+// v1.3.5 (UI-23): the status bar keeps the full model name reachable via title
+// and marks the separator that narrow screens drop.
+// ---------------------------------------------------------------------------
+{
+  await primeDockState('active-adv')
+  store.openDialog('active-adv', null)
+  await new Promise(resolve => setTimeout(resolve, 0))
+  const host135 = heroReg.component({ ...heroReg.opts.inject('blank-adv') }).children[1]
+  const panel135 = host135.type(host135.props)
+  const statusbar135 = findNode(panel135, n => n.props?.['data-adv-statusbar'] === true)
+  const modelBtn135 = findNode(statusbar135, n => n.props?.['data-adv-open-models'] === true)
+  assert.equal(modelBtn135.props.title, '顾问模型: M4', 'the status-bar model name exposes its full label via title')
+  const seps135 = findNodes(statusbar135, n => typeof n.props?.className === 'string' && n.props.className.split(' ').includes('dsh-adv-status-sep'))
+  assert.equal(seps135.length, 2, 'both status separators stay in the DOM')
+  assert.ok(seps135.some(s => s.props.className.split(' ').includes('dsh-adv-status-sep-meta')), 'the separator before the mode carries its own class for the narrow-screen override')
+  const main135 = findNode(statusbar135, n => n.props?.className === 'dsh-adv-status-main')
+  const mainText135 = collectText(main135).join('')
+  assert.match(mainText135, /顾问/)
+  assert.match(mainText135, /已开启/)
+  assert.match(mainText135, /混合/)
+  assert.match(mainText135, /每 10 步/)
+  store.closeDialog()
 }
 
 console.log('advisor-mode client tests passed')

@@ -757,6 +757,48 @@ window.__ModuleLoader__.load({
       .dsh-adv-switch-label{cursor:pointer;user-select:none;display:inline-flex;align-items:center;min-height:32px;font-size:13px;line-height:1.5;color:var(--dsw-alias-label-primary)}
       .dsh-adv-notify-status{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary)}
       .dsh-adv-switch-row .dsh-adv-switch{margin-left:auto}
+      /* v1.3.5 · UI-23: narrow screens (<=520px CSS viewport) — single-column mode cards, status bar wraps with mode first and the model name on its own ellipsized line */
+      @media (max-width: 520px){
+        .dsh-adv-overlay{padding:8px}
+        .dsh-adv-dialog{width:min(600px,calc(100vw - 16px));height:min(94vh,760px);max-height:calc(100vh - 16px)}
+        .dsh-adv-head{padding:12px 16px 8px}
+        .dsh-adv-statusbar{flex-wrap:wrap;gap:8px 12px;padding:8px 16px}
+        .dsh-adv-status-main{flex:1 1 0%;flex-wrap:wrap;white-space:normal;overflow:visible;row-gap:4px}
+        .dsh-adv-status-meta{order:1;flex:0 1 auto;min-width:0;overflow:visible;text-overflow:clip}
+        .dsh-adv-status-sep-meta{display:none}
+        .dsh-adv-status-model{order:2;flex:1 1 100%;min-width:0;text-align:left}
+        .dsh-adv-tabs{padding:4px 16px 0}
+        .dsh-adv-tab{min-height:32px;padding:4px 12px}
+        .dsh-adv-tab-reason{padding:4px 16px 8px}
+        .dsh-adv-overview{padding:12px 16px 16px;gap:12px}
+        .dsh-adv-mode-cards{grid-template-columns:minmax(0,1fr)}
+        .dsh-adv-models-head{padding:8px 16px 0}
+        .dsh-adv-search-wrap{padding:8px 16px 4px}
+        .dsh-adv-group h3{padding:8px 16px 4px}
+        .dsh-adv-row{padding:8px 16px}
+        .dsh-adv-error{padding:8px 16px}
+        .dsh-adv-foot{padding:8px 16px}
+        .dsh-adv-chat{padding:8px 16px 12px}
+      }
+      /* v1.3.5 · UI-23: short viewports (<=560px height, e.g. 800x480 or zoomed windows) — tighten the fixed chrome so the single scrolling body keeps its room */
+      @media (max-height: 560px){
+        .dsh-adv-overlay{padding:8px}
+        .dsh-adv-dialog{height:min(94vh,760px);max-height:calc(100vh - 16px)}
+        .dsh-adv-head{padding:8px 16px 4px;gap:0}
+        .dsh-adv-statusbar{padding:4px 16px}
+        .dsh-adv-tabs{padding:4px 16px 0}
+        .dsh-adv-tab{min-height:32px;padding:4px 12px}
+        .dsh-adv-tab-reason{padding:4px 16px}
+        .dsh-adv-overview{padding:12px 16px 12px;gap:12px}
+        .dsh-adv-mode-card{padding:8px 12px}
+        .dsh-adv-models-head{padding:8px 16px 0}
+        .dsh-adv-search-wrap{padding:8px 16px 4px}
+        .dsh-adv-group h3{padding:8px 16px 4px}
+        .dsh-adv-row{padding:8px 16px}
+        .dsh-adv-error{padding:8px 16px}
+        .dsh-adv-foot{padding:8px 16px}
+        .dsh-adv-chat{padding:8px 16px 8px}
+      }
       @media (prefers-reduced-motion: reduce){.dsh-adv-pill,.dsh-adv-switch,.dsh-adv-switch-thumb,.dsh-adv-mode-card,.dsh-adv-tool-chev{transition:none}}
     `
 
@@ -2712,12 +2754,13 @@ window.__ModuleLoader__.load({
                     key: 'model',
                     type: 'button',
                     className: 'dsh-adv-status-model',
-                    title: copy.modelLabel,
+                    // v1.3.5 (UI-23): when narrow screens ellipsize the model name, the full label stays reachable via title.
+                    title: `${copy.modelLabel}: ${modelSummaryText}`,
                     'data-adv-open-models': true,
                     onClick: openModels,
                   }, modelSummaryText)
                 : null,
-              state.enabled === true ? h('span', { className: 'dsh-adv-status-sep', key: 'sep2' }, '·') : null,
+              state.enabled === true ? h('span', { className: 'dsh-adv-status-sep dsh-adv-status-sep-meta', key: 'sep2' }, '·') : null,
               state.enabled === true
                 ? h('span', { className: 'dsh-adv-status-meta', key: 'meta' },
                     intervention === 'on_demand'

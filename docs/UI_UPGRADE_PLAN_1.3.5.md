@@ -1,0 +1,217 @@
+# @fuyu1993/dsh-advisor-mode · 1.3.5 ~ 1.3.9 第二轮 UI 升级计划
+
+> 规划基线：`v1.3.4`（已发布，commit `b40e880`；规划文档 commit `7fe03d5`，2026-12-18）  
+> 版本锁定：**`v1.3.5` → `v1.3.9`，全部在 `1.3.*` 内**；本轮不为 UI 改动申请 `1.4.0`。做完这五个补丁版后回到滚动池，不封版。  
+> 输入清单：[第二轮 UI 升级建议清单（UI-23 ~ UI-28）](./UI_UPGRADE_CHECKLIST_1.3.5.md)  
+> 前情：[第一轮 1.3.* UI 优化计划](./UI_OPTIMIZATION_PLAN.md)（UI-01 ~ UI-22 已在 v1.3.0 ~ v1.3.4 完成）  
+> 状态：**v1.3.5 已完成（UI-23，2026-12-21，待提交 / 待发布）**；v1.3.6 ~ v1.3.9 尚未开始（进度看板见下）
+
+## 1. 复盘：v1.3.4 之后还剩什么
+
+第一轮已经把弹窗骨架、视觉刻度、模型选择、运行态表面、工具卡与无障碍基线做完。本轮的审计不是推倒重来，只在 v1.3.4 的结构上处理六处仍然可见的问题；全部以 `client.js` 的 CSS / JSX 与 v1.3.4 实拍为证据（逐条见建议清单）。
+
+1. **窄屏仍按桌面排版。** 390 宽实拍里三张介入方式卡仍是三列（[client.js L608](../client.js#L608)），标题断成「按需咨 / 询」；状态条的 `white-space:nowrap`（[L562](../client.js#L562)）把模式截成「按需…」。弹窗没有宽度断点（全 CSS 唯一的宽度规则是 header 胶囊的 `@container (max-width: 620px)`，[L494](../client.js#L494)），v1.3.4 截图集也没有 800×480 / 200% 缩放。
+2. **浅色主题有几处文字对比度不够。** `label-tertiary` 的 hint 约 3.42:1；直接当文字用的 `state-warn-primary` 约 1.98:1、`state-success-primary` 约 2.11:1、`state-error-primary` 约 4.16:1、`state-business-primary` 约 3.91:1（background 均为 `bg-module-platform`）。12–13px 正文的 AA 门槛是 4.5:1。数据来自 DSH 0.3.0-rc.4 主题 token 的静态计算，开工前需用真实 UI 的 `getComputedStyle` 复测。
+3. **主模型才需要看的英文协议文案漏进了界面。** 展开后的工具卡把 `Severity: MAJOR — …`、`usage: 180 in / 91 out`、`advisor so far: …` 原样塞进一个 `<pre>`（[L3824-L3826](../client.js#L3824-L3826)、[L3894-L3898](../client.js#L3894-L3898)）；审阅历史元信息还在中文里用 `in 180 · out 91`（[L2839-L2840](../client.js#L2839-L2840)）。追问输入框的 placeholder 与 footer 又重复了一遍键位提示（[L194-L198](../client.js#L194-L198)）。
+4. **审阅历史把同一轮显示两遍。** 先按 `recent` 渲染一次可展开条目，又在 `recent-actions` 为所有非 clean 的轮次再渲染一次 `[n] summary` + 表态按钮（[L2833-L2860](../client.js#L2833-L2860)）。用户要往下滚到第二份列表才知道哪里能点「采纳 / 忽略 / 追问」。
+5. **无障碍还剩两处语义缺口。** 设置 / 追问页签有 `role="tab"`，但没有 `aria-controls`、`tabIndex` 与左右方向键，内容区也没有 `role="tabpanel"`（[L3398-L3427](../client.js#L3398-L3427)）；异步错误只插入了普通 `div`（[L2605](../client.js#L2605)、[L3428](../client.js#L3428)），读屏不会主动播报。
+6. **验证基线还在，但没覆盖新视口。** v1.3.4 目录有 24 张实拍，缺 800×480 与设置弹窗的深色图。`npm test` 的 23 个套件与 `npm run typecheck` 在规划时均通过，本轮所有改动仍以它们为回归门槛，并补上视觉基线（见 G-01）。
+
+## 2. 迭代原则
+
+- **版本锁定在 `1.3.*`。** 本轮只排 `v1.3.5` ~ `v1.3.9` 五个补丁版；出现新的功能 / 协议行为才另议 `1.4.0`，不混进这五个版本。
+- **一个 patch 一个主题。** 每轮只做一组相关问题，最多 **1 个 M 或 2 个 S**（见建议清单的量级标注）。做不完就顺延版本号，不往同一次发布里加塞。
+- **每轮至少 1 个用户看得见的改善。** 纯工程项不单占版本；放「跨轮工程护栏」或本轮 DoD。
+- **只改 UI。** 不动 `core.js` / `runner.js` / `prompts.js` / `tools.js` 的协议与输出，不新增功能、不新增依赖；不重排 v1.3.0 ~ v1.3.4 已验收的弹窗骨架、单滚动区和唯一主按钮约定。
+- **先证据后动手。** 每条开工前必须有：UI-ID、现状截图或可复现的 DOM / 计算式、代码位置、验收标准、明确不做的内容（DoR）。
+- **门槛驱动。** 上一轮出口全部勾选才开下一轮；未达成就顺延版本号。
+
+## 3. 版本总览
+
+| 版本 | 主题 | 清单项 | 量 | 主要结果 | 出口一句话 |
+| --- | --- | --- | --- | --- | --- |
+| **v1.3.5** | 窄屏与小视口 | UI-23 | M | 介入方式卡窄屏改单列；状态条允许换行；800×480 / 200% 缩放可读 | 390 宽与 800×480 下关键状态文案完整可读 |
+| **v1.3.6** | 浅色对比度与状态色 | UI-24 | M | hint、警告、错误、采纳、选中态等文字过 AA | 两主题信息文本 ≥4.5:1，数值有记录 |
+| **v1.3.7** | 界面英文收口 | UI-25 | M | 工具卡正文与审阅元信息结构化、本地化；去掉重复键位提示 | 中文界面不再露出协议英文 |
+| **v1.3.8** | 审阅历史去重 | UI-26 | M | 每轮建议只在审阅历史中出现一次，正文、元信息、表态在同一处 | 同轮不再出现两个 `[n] summary` |
+| **v1.3.9** | 对话框无障碍收尾 | UI-27、UI-28 | 2S | tab / tabpanel 语义 + 方向键；异步错误可被读屏播报 | 键盘和读屏能正确理解页签与错误 |
+
+> 量级 S / M / L 沿用第一轮建议清单的定义，只表示相对改动量，不是工期承诺。
+>
+> `v1.3.10+` 不在本次承诺里：这五个版本完成后回到 [第一轮 UI 计划](./UI_OPTIMIZATION_PLAN.md#L194) 的滚动池，再按「每次一个最小主题」认领；不封版。
+
+## 4. 进度看板（实施时更新）
+
+| 版本 | 状态 | 开始日期 | 发布 commit / 备注 |
+| --- | --- | --- | --- |
+| v1.3.5 | 已完成（待发布） | 2026-12-21 | UI-23 完成；待提交 / 打 tag / 发布；截图 `docs/assets/ui-v1.3.5/` |
+| v1.3.6 | 未开始 | — | 计划：UI-24 |
+| v1.3.7 | 未开始 | — | 计划：UI-25 |
+| v1.3.8 | 未开始 | — | 计划：UI-26 |
+| v1.3.9 | 未开始 | — | 计划：UI-27、UI-28 |
+| v1.3.10+ | 滚动池 | — | 不预设，回第一轮滚动规则 |
+
+---
+
+## 5. 版本明细
+
+### v1.3.5 · 窄屏与小视口
+
+**目标**：在 390 宽的触屏、800×480 的小窗口和 200% 缩放下，弹窗仍能看清「谁、开没开、怎么介入」，而不是把桌面三列硬压成三条窄柱。
+
+- [x] **UI-23** 窄屏重排：介入方式卡改单列，状态条不再被省略号吞掉（M） · v1.3.5
+
+**建议顺序**：UI-23 一次做完。先在窄屏断点里重排 layout，再处理状态条的截断，最后补 800×480 / 200% 的回归截图。
+
+**本轮出口**
+
+- [x] 390×844（touch @2x）与 800×480 下，三张介入方式卡标题完整、说明不按单字折行；无横向滚动，正文只有一个滚动区，底部「完成」仍在视口内。
+- [x] 状态条可完整读出「顾问 · 状态 · 介入方式」；模型名可省略，但有 title 可达；当前被截成「按需…」的形态消失。
+- [x] 200% 缩放下不破版；既有 32px 命中区、唯一主按钮与单滚动区断言不回归。
+- [x] `test/client.test.mjs` 增加窄屏 CSS 契约；补 390 / 800×480 浅深色以及修复前后的截图，存 `docs/assets/ui-v1.3.5/`。
+- [x] `npm test`（23 套件）与 `npm run typecheck` 通过。
+
+**实施记录（2026-12-21 · v1.3.5）**
+
+- 代码：`client.js` 仅改 Web UI（未改 `core.js` / `runner.js` / `prompts.js` / `tools.js`）。新增两条纯 CSS 媒体查询：`@media (max-width: 520px)`——`.dsh-adv-overlay{padding:8px}`、`.dsh-adv-dialog{width:min(600px,calc(100vw - 16px));height:min(94vh,760px);max-height:calc(100vh - 16px)}`、头部 `12px 16px 8px`、状态条 `flex-wrap:wrap;gap:8px 12px;padding:8px 16px`、`.dsh-adv-status-main{flex:1 1 0%;flex-wrap:wrap;white-space:normal;overflow:visible;row-gap:4px}`、`.dsh-adv-status-meta{order:1;flex:0 1 auto;min-width:0;overflow:visible;text-overflow:clip}`、`.dsh-adv-status-sep-meta{display:none}`、`.dsh-adv-status-model{order:2;flex:1 1 100%;min-width:0;text-align:left}`（保留基类 `text-overflow:ellipsis`）、`.dsh-adv-mode-cards{grid-template-columns:minmax(0,1fr)}`、页签 `min-height:32px;padding:4px 12px`、正文 / 模型页 / 搜索栏 / 分组标题 / 行 / 错误 / 底部 / 追问区 padding 收紧到 16px 侧边；`@media (max-height: 560px)`——遮罩 8px、弹窗 `height:min(94vh,760px);max-height:calc(100vh - 16px)`、头部 `8px 16px 4px;gap:0`、状态条 4px、页签 4px、页签按钮 32px、正文 `12px 16px 12px;gap:12px`、mode card `8px 12px`、底部 `8px 16px` 等。JSX 两处小改：状态模型按钮 `title` → `${copy.modelLabel}: ${modelSummaryText}`；`sep2` 增加 `dsh-adv-status-sep-meta` 类。桌面（>520px 宽且 >560px 高）不命中任何新规则。
+- 测试：`test/client.test.mjs` 新增 v1.3.5 静态契约（两条媒体查询存在；窄屏单列网格、状态条 wrap、`status-main` 去 nowrap 且 `flex:1 1 0%`、`status-meta` 不省略、`sep-meta` 隐藏、模型独占一行且基类仍省略、短视口头部 / 状态条 / 页签 / 底部 padding 与 32px 页签命中区、无 JS resize 监听、断点内无 `overflow-y:auto`）与行为断言（状态模型 `title='顾问模型: M4'`、两个 sep 均在 DOM 且带 `dsh-adv-status-sep-meta`）。`test/v120-packaging.test.mjs` 版本断言 → 1.3.5。23 套件不变。
+- 验证：`npm test`（23 套件）、`npm run typecheck`、`DSH_NODE_EXECUTABLE="/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness" npm run check:preset` 通过。DSH 0.3.0-rc.4 真实 Web UI（隔离 `DSH_HOME` + 本地假 OpenAI，`/tmp/adv-ui-135-fixture`，v1.3.4 快照为 before 基线）：fixture 检查 11/11；UI-23 验收目标基线 2/8 → **实现后 9/9 PASS，0 error**。实测：390×844 touch @2x 模式卡 `grid-template-columns: 340px`（1 列）、三卡标题单行完整、说明 1 / 1 / 2 行（每行 ≥23 字、无单字行）；状态条 `flex-wrap:wrap`、`status-main` `white-space:normal`，`顾问 / 已开启 / 按需咨询` 与 `定期审阅 · 每 5 步` 均完整（`clipped:false`），模型独占一行 `w=340`；超长模型名 fixture 下 `clip:true` 且 `title='顾问模型: 超长名称模型 · DeepSeek V4.1 Flash 超长版本名称（窄屏省略号与提示验证专用）'`，开关仍固定在右侧；800×480 保持三列（`183.328px ×3`）、头部 8px / 状态条 4px / 页签 4px（h=32）/ 底部 8px，正文 245px 可滚到最后一项；640×450 与 512×300（200% 缩放）弹窗完整位于视口内、无横向滚动、唯一滚动容器（`.dsh-adv-body`）、完成按钮在视口与弹窗内、命中区无 <32px；1728×1020 / 1280×900 / 1024×600 保持原 padding 与 nowrap。对话框区域像素对比：1280×900 与 1024×600 浅 / 深 4 张 `inside: 0`（差异仅在遮罩后的背景页，284–293 px）。截图：`docs/assets/ui-v1.3.5/before/`（7 张）与 `after/`（17 张：390×844 浅 / 深 / 混合 / 超长模型 / 滚到底、800×480 浅 / 深 / 滚到底、640×450 浅 / 深、512×300 浅、1728×1020 浅、1280×900 浅 / 深、1024×600 浅 / 深）。
+- 状态矩阵：本轮 CSS 只新增两条响应式媒体查询，桌面宽高（>520px 宽且 >560px 高）不命中；真机探针实测了已启用 `on_demand`、`hybrid`、超长模型名与关闭/开启的渲染分支（弹窗概览），其余运行态 / dock / 工具卡未被本轮改动触及，由 23 套件与桌面像素一致佐证，未在真机上逐态重新截图。
+- 发布：`package.json` → `1.3.5`，README 增加 v1.3.5 小节；工作区改动待提交，未打 tag / 未 npm 发布。
+
+**风险 / 不做**
+
+- 不要用 JS `resize` 监听或内联样式换布局；用 CSS 媒体 / 容器查询，桌面 1280×900 的现有截图应逐像素基本不变。
+- 不要拿掉状态信息来换空间；模型名可省略，seat / state / 介入方式不能。
+- 不动弹窗的分页、开关、保存逻辑。
+
+### v1.3.6 · 浅色对比度与状态色
+
+**目标**：把「浅色发灰、发黄、发绿看不清」的说明文字与语义文字修到 WCAG AA；不改变原有层级，只改文字可用色。
+
+- [ ] **UI-24** 状态色与弱提示文本对比度达标（浅色为主）（M）
+
+**建议顺序**：先出对比度审计表（选择器 / token / 实际背景 / 两主题比值），再改 token 用法，最后把复测方法与数字写回实施记录。
+
+**本轮出口**
+
+- [ ] 审计表覆盖 `.dsh-adv-hint`、`.dsh-adv-warn`、`.dsh-adv-error`、采纳按钮、状态条启用态、选中 chip / effort、数据范围链接等所有文字用色。
+- [ ] 12–13px 普通文本对比度 ≥ 4.5:1；大号文字 / 非文字边线 ≥ 3:1；浅色与深色都实测。当前「未达标」项全部转绿，未修的项逐条写明理由并给期限。
+- [ ] 不改 DSH 全局 token、不改背景色；沿用现有 `color-mix(state 55%, label-primary)` 或 `label-secondary` 等已验证的文本用色方式。
+- [ ] `test/client.test.mjs` 增加不回归的静态断言；实施记录附 `getComputedStyle` 实测表；浅 / 深截图都有。
+- [ ] `npm test` 与 `npm run typecheck` 通过。
+
+**风险 / 不做**
+
+- 不要用 `opacity` 压暗整个控件；不要为了让一个警告更显眼而把全站状态色改成深色。
+- 不改变状态语义（warn / error / success / business）和现有 icon + 文案 + 颜色的三重编码。
+
+### v1.3.7 · 界面英文收口（工具卡 / 用量 / 追问）
+
+**目标**：写给主模型的协议文案留在模型上下文里，用户看到的工具卡与审阅记录说人话；不改 `tools.js` 的输出协议。
+
+- [ ] **UI-25** 工具卡正文结构化 + 审阅元信息本地化 + 追问 placeholder 去重（M）
+
+**建议顺序**：先在 UI 里写纯函数拆分工具卡正文并补单元测试，再改审阅历史和 placeholder 的文案，最后双语截图。
+
+**本轮出口**
+
+- [ ] 中文界面展开工具卡时，不再原样显示 `Severity:`、`usage:`、`advisor so far:`；严重度继续由头部徽标表达，本轮用量 / 任务累计用量有中文本地化标签。
+- [ ] 审阅历史元信息不再出现 `in 180 · out 91` 这样的英文单位，改用 `输入 / 输出`；英文界面仍自然。
+- [ ] 追问面板的 placeholder 与 footer 只保留一处键位提示；输入框 `aria-label` 不变。
+- [ ] 建议主文一字不少；只改 UI 展示层，解析白名单以外的行必须原样保留；解析失败回退原文。不得把顾问返回的文本当 HTML 注入。
+- [ ] 新增 `test/client.test.mjs` 的拆分 / 回退 / 双语断言；浅深色截图各一张。
+- [ ] `npm test` 与 `npm run typecheck` 通过。
+
+**风险 / 不做**
+
+- 不改 `tools.js` 的 `render`、输出 schema 或任何提示词；这是展示层问题。
+- 不做完整的 Markdown 渲染器，不引入依赖；**不把模型返回的内容当 HTML**。
+- 不改「采纳 / 忽略 / 追问」语义和打分规则。
+
+### v1.3.8 · 审阅历史去重
+
+**目标**：在「高级与历史 → 审阅历史」里，一轮建议只说一遍；正文、元信息与表态按钮围绕同一个条目。
+
+- [ ] **UI-26** 审阅历史去重：合并 `recent-actions` 重复列表到原条目（M）
+
+**建议顺序**：UI-26 一次做完。先合并渲染结构，再补「一次出现」的断言与表态回归，最后 screenshot。
+
+**本轮出口**
+
+- [ ] 展开「审阅历史」后，每个 round 只有一次 `[n] summary`；可展开正文的条目与表态按钮不再分居两份列表。
+- [ ] 采纳 / 忽略 / 追问仍可用；已表态后的「已采纳 / 已忽略」禁用态与 `userAction` 正常；clean / `none` 轮没有表态按钮。
+- [ ] `test/client.test.mjs` 统计断言：同一 round 的 summary 节点出现 1 次，`data-kind` 按钮数等于可表态轮数；原来断言更新后仍通过。
+- [ ] 补「修复前 / 修复后」的审阅历史截图（深色浅色各一组，需先补当前缺失的历史态截图）。
+- [ ] `npm test` 与 `npm run typecheck` 通过。
+
+**风险 / 不做**
+
+- 不把按钮塞进 `<summary>`（交互嵌套），用 details 内容区或同样合法的结构。
+- 不改后端 `/state` 返回的 `reviews.recent` 或采纳接口。
+
+### v1.3.9 · 对话框无障碍收尾
+
+**目标**：用键盘和读屏的人也能知道「现在在哪个页签」以及「保存失败了」。
+
+- [ ] **UI-27** 设置 / 追问页签补齐 tab / tabpanel 语义与方向键（S）
+- [ ] **UI-28** 异步错误提示可被读屏播报（S）
+
+**建议顺序**：先做 UI-27 的语义与键盘，再做 UI-28 的 alert 与回归；最后全量 Tab 走查一遍。
+
+**本轮出口**
+
+- [ ] 两个 tab 有稳定 id、`aria-controls`，内容区是 `role="tabpanel"` 并有 `aria-labelledby`；可用 ← / → / Home / End 在可用页签间移动，未选中的 tab 不进入 Tab 序（roving tabindex）。
+- [ ] 不可用的「追问顾问」仍有原因（`aria-describedby`）且不会变成可聚焦的假 tab；Escape 关闭与焦点陷阱（含 summary）不回归。
+- [ ] 两处 `.dsh-adv-error`（追问 / 对话框）有 `role="alert"`，在保存失败或请求失败出现时会被读屏播报，不重复播报。
+- [ ] 补 `test/client.test.mjs` 的静态 + 行为断言（方向键、tabIndex、aria-controls、alert）；做一次 56 个 Tab 站的焦点环复查。
+- [ ] `npm test` 与 `npm run typecheck` 通过。
+
+**风险 / 不做**
+
+- 不重写 ARIA 到全站；只碰这两个页签与 `.dsh-adv-error` 两处。
+- 不加 `aria-live` 到会频繁变化的进度 / 计时节点上，避免读屏刷屏。
+
+---
+
+## 6. 跨轮工程护栏（不占 UI-ID）
+
+- [x] **G-01 · 冻结 v1.3.4 视觉基线并每轮留「修复前 / 后」。** 现有 `docs/assets/ui-v1.3.4/` 24 张作为基线；补它缺的 800×480 和设置弹窗深色图。每轮新增 `docs/assets/ui-v1.3.x/`，逐项对比基线；有像素变化处必须在实施记录里对应到本轮 UI-ID。
+- [ ] **G-02 · 对比度数字要可复算。** UI-24 起把「选择器 / 颜色 token / 实际背景 / 对比度 / 主题」表写进 v1.3.6 实施记录（可放 `docs/assets/ui-v1.3.6/contrast.md`），数值由浏览器 `getComputedStyle` 实取，不只靠手算。
+- [ ] **G-03 · 发布口径沿用第一轮。** 每个版本更新 `package.json` 版本与 README 的 v1.3.x 小节、tag 触发 publish；进度看板写完 commit；23 套件与 typecheck 通过。（v1.3.5：`package.json` 1.3.5 / README 小节 / 23 套件 + typecheck + check:preset 已完成；commit、tag 与发布待执行）
+
+## 7. 每轮统一门槛（DoR / DoD）
+
+### DoR · 进入本轮前
+
+- [ ] 清单项有 UI-ID、现状截图或可复现的 DOM / 计算式、代码位置、验收标准、明确不做的内容。
+- [ ] 只涉及 UI；若需要改 Host / 审阅协议，移出本轮另开功能计划。
+- [ ] 本轮量级 ≤ 1 个 M 或 2 个 S；没有把下一轮项提前塞入。
+- [ ] 对缺失的现状截图（UI-26 的审阅历史态、UI-23 的 800×480 / 200%）先补拍。
+
+### DoD · 宣布该版本完成前
+
+- [ ] 本版本清单项验收全部勾选；建议清单对应的 `[ ]` 在**真正做完后**才改 `[x]` 并写版本号。
+- [ ] 更新进度看板的「状态 / 开始日期 / 发布 commit」。
+- [ ] `npm test`（23 个套件）与 `npm run typecheck` 通过；相关 `test/client.test.mjs` 契约已更新。
+- [ ] 浅 / 深 × 1728×1020 / 1280×900 / 1024×600，外加本轮的 390×844 touch、800×480、200% 缩放截图通过。
+- [ ] 状态矩阵回归：关闭、`on_demand`、`hybrid`、运行中、`no_concerns`、`advice`、`unavailable`、`cancelled`、受限路由、同模型提示。
+- [ ] 没有新增未定义的 `--dsw-*` token；zh / en 文案同步；无临时 debug 样式 / 无用文件。
+- [ ] 若发版：更新 `package.json` 版本与对应版本说明，按现有发布流程打 tag。
+
+## 8. 不做 / 不做承诺
+
+- **不改审阅协议、不新增功能、不新增依赖**；UI-25 只做展示层拆分。
+- **不重排弹窗骨架、不动单滚动区与唯一主按钮**；那是第一轮已经验收过的结构。
+- **不改 DSH 全局 token**；只改本插件 CSS 的用色方式。
+- **不把 `v1.3.10+` 写死**，做完 v1.3.9 后回到第一轮的滚动池；新项继续从 UI-29 起编号（若本轮只用到 UI-28）。
+- 旧滚动池候选中的「DSH 新 UI 表面接入」等外部条件触发前不立项。
+
+## 9. 关系与维护
+
+- 第二轮建议清单（UI-23 ~ UI-28，本计划配套）：[`docs/UI_UPGRADE_CHECKLIST_1.3.5.md`](./UI_UPGRADE_CHECKLIST_1.3.5.md)
+- 第一轮 UI 计划：[`docs/UI_OPTIMIZATION_PLAN.md`](./UI_OPTIMIZATION_PLAN.md)
+- 第一轮建议清单：[`docs/UI_OPTIMIZATION_CHECKLIST.md`](./UI_OPTIMIZATION_CHECKLIST.md)
+- 原有总优化清单：[`docs/OPTIMIZATION_CHECKLIST.md`](./OPTIMIZATION_CHECKLIST.md)
+
+完成 `v1.3.5` ~ `v1.3.9` 后，按第一轮滚动规则继续；本文件不重写 v1.3.0 ~ v1.3.4 的历史记录。
