@@ -5,7 +5,7 @@
 > 依据：[`client.js`](../client.js) 的 CSS / JSX、`docs/assets/ui-v1.3.4/` 的 24 张实拍，以及 DSH 0.3.0-rc.4 的主题 token 值  
 > 相关计划：[第二轮 1.3.5 ~ 1.3.9 UI 升级计划](./UI_UPGRADE_PLAN_1.3.5.md)  
 > 相关前情：[第一轮 UI 建议清单（UI-01 ~ UI-22，全部已完成）](./UI_OPTIMIZATION_CHECKLIST.md)  
-> 状态：**v1.3.5 已完成 UI-23（2026-12-21，待提交 / 待发布）**；UI-24 ~ UI-28 待实施，`- [x]` 只在真正做完并写明版本后才改
+> 状态：**v1.3.5 已发布（UI-23，2026-12-21，commit `c926801`，tag `v1.3.5`，npm `@fuyu1993/dsh-advisor-mode@1.3.5` 为 `latest`）**；UI-24 ~ UI-28 待实施，`- [x]` 只在真正做完并写明版本后才改
 
 **版本归属速查**
 

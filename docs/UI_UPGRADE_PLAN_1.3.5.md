@@ -4,7 +4,7 @@
 > 版本锁定：**`v1.3.5` → `v1.3.9`，全部在 `1.3.*` 内**；本轮不为 UI 改动申请 `1.4.0`。做完这五个补丁版后回到滚动池，不封版。  
 > 输入清单：[第二轮 UI 升级建议清单（UI-23 ~ UI-28）](./UI_UPGRADE_CHECKLIST_1.3.5.md)  
 > 前情：[第一轮 1.3.* UI 优化计划](./UI_OPTIMIZATION_PLAN.md)（UI-01 ~ UI-22 已在 v1.3.0 ~ v1.3.4 完成）  
-> 状态：**v1.3.5 已完成（UI-23，2026-12-21，待提交 / 待发布）**；v1.3.6 ~ v1.3.9 尚未开始（进度看板见下）
+> 状态：**v1.3.5 已发布（UI-23，2026-12-21，tag `v1.3.5` · commit `c926801` · npm `@fuyu1993/dsh-advisor-mode@1.3.5` 为 `latest`）**；v1.3.6 ~ v1.3.9 尚未开始（进度看板见下）
 
 ## 1. 复盘：v1.3.4 之后还剩什么
 
@@ -44,7 +44,7 @@
 
 | 版本 | 状态 | 开始日期 | 发布 commit / 备注 |
 | --- | --- | --- | --- |
-| v1.3.5 | 已完成（待发布） | 2026-12-21 | UI-23 完成；待提交 / 打 tag / 发布；截图 `docs/assets/ui-v1.3.5/` |
+| v1.3.5 | 已发布 | 2026-12-21 | commit `c926801` · tag `v1.3.5` · npm `@fuyu1993/dsh-advisor-mode@1.3.5`（tag 触发 publish workflow 成功，CI 通过）· 截图 `docs/assets/ui-v1.3.5/` |
 | v1.3.6 | 未开始 | — | 计划：UI-24 |
 | v1.3.7 | 未开始 | — | 计划：UI-25 |
 | v1.3.8 | 未开始 | — | 计划：UI-26 |
@@ -77,7 +77,7 @@
 - 测试：`test/client.test.mjs` 新增 v1.3.5 静态契约（两条媒体查询存在；窄屏单列网格、状态条 wrap、`status-main` 去 nowrap 且 `flex:1 1 0%`、`status-meta` 不省略、`sep-meta` 隐藏、模型独占一行且基类仍省略、短视口头部 / 状态条 / 页签 / 底部 padding 与 32px 页签命中区、无 JS resize 监听、断点内无 `overflow-y:auto`）与行为断言（状态模型 `title='顾问模型: M4'`、两个 sep 均在 DOM 且带 `dsh-adv-status-sep-meta`）。`test/v120-packaging.test.mjs` 版本断言 → 1.3.5。23 套件不变。
 - 验证：`npm test`（23 套件）、`npm run typecheck`、`DSH_NODE_EXECUTABLE="/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness" npm run check:preset` 通过。DSH 0.3.0-rc.4 真实 Web UI（隔离 `DSH_HOME` + 本地假 OpenAI，`/tmp/adv-ui-135-fixture`，v1.3.4 快照为 before 基线）：fixture 检查 11/11；UI-23 验收目标基线 2/8 → **实现后 9/9 PASS，0 error**。实测：390×844 touch @2x 模式卡 `grid-template-columns: 340px`（1 列）、三卡标题单行完整、说明 1 / 1 / 2 行（每行 ≥23 字、无单字行）；状态条 `flex-wrap:wrap`、`status-main` `white-space:normal`，`顾问 / 已开启 / 按需咨询` 与 `定期审阅 · 每 5 步` 均完整（`clipped:false`），模型独占一行 `w=340`；超长模型名 fixture 下 `clip:true` 且 `title='顾问模型: 超长名称模型 · DeepSeek V4.1 Flash 超长版本名称（窄屏省略号与提示验证专用）'`，开关仍固定在右侧；800×480 保持三列（`183.328px ×3`）、头部 8px / 状态条 4px / 页签 4px（h=32）/ 底部 8px，正文 245px 可滚到最后一项；640×450 与 512×300（200% 缩放）弹窗完整位于视口内、无横向滚动、唯一滚动容器（`.dsh-adv-body`）、完成按钮在视口与弹窗内、命中区无 <32px；1728×1020 / 1280×900 / 1024×600 保持原 padding 与 nowrap。对话框区域像素对比：1280×900 与 1024×600 浅 / 深 4 张 `inside: 0`（差异仅在遮罩后的背景页，284–293 px）。截图：`docs/assets/ui-v1.3.5/before/`（7 张）与 `after/`（17 张：390×844 浅 / 深 / 混合 / 超长模型 / 滚到底、800×480 浅 / 深 / 滚到底、640×450 浅 / 深、512×300 浅、1728×1020 浅、1280×900 浅 / 深、1024×600 浅 / 深）。
 - 状态矩阵：本轮 CSS 只新增两条响应式媒体查询，桌面宽高（>520px 宽且 >560px 高）不命中；真机探针实测了已启用 `on_demand`、`hybrid`、超长模型名与关闭/开启的渲染分支（弹窗概览），其余运行态 / dock / 工具卡未被本轮改动触及，由 23 套件与桌面像素一致佐证，未在真机上逐态重新截图。
-- 发布：`package.json` → `1.3.5`，README 增加 v1.3.5 小节；工作区改动待提交，未打 tag / 未 npm 发布。
+- 发布：`package.json` → `1.3.5`，README 增加 v1.3.5 小节；提交 `c926801` 并推送 `main` / tag `v1.3.5`；GitHub Actions `publish` 由 tag 触发成功（job 27s），npm `@fuyu1993/dsh-advisor-mode@1.3.5` 已成为 `latest`（npm registry time `2026-12-21T03:57:26.358Z`）。
 
 **风险 / 不做**
 
@@ -178,7 +178,7 @@
 
 - [x] **G-01 · 冻结 v1.3.4 视觉基线并每轮留「修复前 / 后」。** 现有 `docs/assets/ui-v1.3.4/` 24 张作为基线；补它缺的 800×480 和设置弹窗深色图。每轮新增 `docs/assets/ui-v1.3.x/`，逐项对比基线；有像素变化处必须在实施记录里对应到本轮 UI-ID。
 - [ ] **G-02 · 对比度数字要可复算。** UI-24 起把「选择器 / 颜色 token / 实际背景 / 对比度 / 主题」表写进 v1.3.6 实施记录（可放 `docs/assets/ui-v1.3.6/contrast.md`），数值由浏览器 `getComputedStyle` 实取，不只靠手算。
-- [ ] **G-03 · 发布口径沿用第一轮。** 每个版本更新 `package.json` 版本与 README 的 v1.3.x 小节、tag 触发 publish；进度看板写完 commit；23 套件与 typecheck 通过。（v1.3.5：`package.json` 1.3.5 / README 小节 / 23 套件 + typecheck + check:preset 已完成；commit、tag 与发布待执行）
+- [x] **G-03 · 发布口径沿用第一轮。** 每个版本更新 `package.json` 版本与 README 的 v1.3.x 小节、tag 触发 publish；进度看板写完 commit；23 套件与 typecheck 通过。（v1.3.5：`package.json` 1.3.5 / README 小节 / 23 套件 + typecheck + check:preset 通过；commit `c926801`、tag `v1.3.5`、publish workflow 成功、npm 1.3.5 为 `latest`）
 
 ## 7. 每轮统一门槛（DoR / DoD）
 
