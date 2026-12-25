@@ -136,7 +136,7 @@
 - **表态行为不变**：采纳 / 忽略 / 追问仍只给 `noConcerns !== true` 且 `severity !== "none"` 且 round 为正数的轮次；采纳 / 忽略后「已采纳 / 已忽略」徽标与另一按钮的 disabled 态、`userAction`、`data-kind` / `data-round`、`dsh-adv-feedback-btn` / `dsh-adv-followup-btn` 定位和 handleFeedback / askFollowup 均保持；clean / `none` 轮没有按钮。`.dsh-adv-recent-record > .dsh-adv-entry-actions` 用 12px 左缩进与元信息 / 正文对齐。
 - **测试**：`test/client.test.mjs` 的 recent fixture 扩到 6 条（有 / 无 body、noConcerns、severity none、round 0），断言每轮 summary 文本叶恰 1 次、1 个 action group（2 feedback + 1 followup，仅可表态轮）、actions 在 record 内且不在内层 details 内、所有 summary 内无 button、旧 `dsh-adv-recent-actions` 不存在；`test/client-v010.test.mjs` 扩充采纳 / 忽略后的禁用态与剩余动作 / 追问回归，`test/v120-packaging.test.mjs` 版本断言 → 1.4.2。
 - **验证**：`npm test`（23 套件）、`npm run typecheck`、`npm run check:preset` 通过；真实 DSH 0.4.0-alpha.1 Web UI 8/8 检查通过：审阅历史展开后每轮 1 条 summary、旧重复块 / title 0、1 个 action group 3 按钮且无 summary 内按钮、内层 details 折叠时 actions 仍可见；浅深对比扫描 0 个 <4.5:1。截图 `docs/assets/ui-v1.4.2/{before,after}/`（after：collapsed + expanded × 浅深 4 张；before：v1.4.1 重复态 2 张），报告 `docs/assets/ui-v1.4.2/verify-report.json`。
-- **状态**：已实现并验证，**待发布**（`package.json` 为 1.4.2）。
+- **状态**：已发布（tag `v1.4.2`；commit `920c5dc`；publish workflow 成功，npm `@fuyu1993/dsh-advisor-mode@1.4.2` 已成为 `latest`）。`package.json` 为 1.4.2。
 
 
 ## 从 v1.0 / v1.1 升级（v1.2.0）
