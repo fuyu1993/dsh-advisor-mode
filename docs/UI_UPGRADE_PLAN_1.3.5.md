@@ -4,7 +4,7 @@
 > 版本线：**`v1.3.5` 已发布；原 `v1.3.6` ~ `v1.3.9` 顺延为 `v1.4.0` ~ `v1.4.3`**；其中 `v1.4.0` 适配 DSH 0.4.*；不再发布 `v1.3.6+`。做完这四个版本后回到滚动池，不封版。  
 > 输入清单：[第二轮 UI 升级建议清单（UI-23 ~ UI-28）](./UI_UPGRADE_CHECKLIST_1.3.5.md)  
 > 前情：[第一轮 1.3.* UI 优化计划](./UI_OPTIMIZATION_PLAN.md)（UI-01 ~ UI-22 已在 v1.3.0 ~ v1.3.4 完成）  
-> 状态：**v1.3.5 已发布（UI-23，2026-12-21，tag `v1.3.5` · commit `c926801` · npm `@fuyu1993/dsh-advisor-mode@1.3.5` 为 `latest`）**；v1.4.0 已实现（2026-12-25，待发布；UI-24 + DSH 0.4.* 适配）；v1.4.1 ~ v1.4.3 尚未开始（进度看板见下）
+> 状态：**v1.3.5 已发布（UI-23，2026-12-21，tag `v1.3.5` · commit `c926801` · npm `@fuyu1993/dsh-advisor-mode@1.3.5` 为 `latest`）**；**v1.4.0 已发布（2026-12-25，tag `v1.4.0` · commit `2a034b9` · npm `@fuyu1993/dsh-advisor-mode@1.4.0` 为 `latest`；UI-24 + DSH 0.4.* 适配）**；v1.4.1 ~ v1.4.3 尚未开始（进度看板见下）
 
 ## 1. 复盘：v1.3.4 之后还剩什么
 
@@ -45,7 +45,7 @@
 | 版本 | 状态 | 开始日期 | 发布 commit / 备注 |
 | --- | --- | --- | --- |
 | v1.3.5 | 已发布 | 2026-12-21 | commit `c926801` · tag `v1.3.5` · npm `@fuyu1993/dsh-advisor-mode@1.3.5`（tag 触发 publish workflow 成功，CI 通过）· 截图 `docs/assets/ui-v1.3.5/` |
-| v1.4.0 | 已实现，待发布 | 2026-12-25 | UI-24 + DSH 0.4.* 适配；`npm test` 23 套件 / typecheck / check:preset（DSH 0.4.0-alpha.1）通过 · 证据 `docs/assets/ui-v1.4.0/` · 待 commit / tag |
+| v1.4.0 | 已发布 | 2026-12-25 | commit `2a034b9` · tag `v1.4.0` · npm `@fuyu1993/dsh-advisor-mode@1.4.0` 为 `latest`（tag 触发 publish workflow 成功，CI 通过；registry time 2026-12-25T05:33:52.167Z）· 截图 `docs/assets/ui-v1.4.0/` |
 | v1.4.1 | 未开始 | — | 计划：UI-25 |
 | v1.4.2 | 未开始 | — | 计划：UI-26 |
 | v1.4.3 | 未开始 | — | 计划：UI-27、UI-28 |
@@ -114,7 +114,7 @@
 - 测试：`test/client.test.mjs` 更新旧颜色断言并新增 v1.4.0 UI-24 静态契约（18 个弱文本选择器为 `label-secondary`；除 icon / `aria-disabled` 外不得有 `label-tertiary` 文字；语义文本必须为 55% mix；不得有裸 `color:var(--dsw-alias-state-*)`；选中 / 警告 / pill / dock 状态边线 ≥3:1 的 55% 混色）；`test/v120-packaging.test.mjs` 版本断言 → 1.4.0。23 套件不变。
 - 验证：`npm test`（23 套件）、`npm run typecheck`、`npm run check:preset`（本机 DSH 0.4.0-alpha.1）通过；真实 DSH 0.4.0-alpha.1 Web UI（隔离 `DSH_HOME` + 本地 fake provider）按 `getComputedStyle` 合成背景后实测：修复前相同 7 状态浅色 74 / 227、深色 4 / 228 条启用文本 <4.5:1；修复后同为 0 条（加入工具卡 major / 错误态共 245 条仍 0），浅色最低 4.88（选中卡说明）、深色最低 6.09（error）；6 个视口 × 浅 / 深 overview 均 0 条 <4.5:1（最低 800×480 浅色 4.82 `.dsh-adv-field-label`）；focus ring、选中 / 状态边线实测 3.91–11.63。审计表与原始数据见 `docs/assets/ui-v1.4.0/contrast.md` / `contrast-audit.json`。未修项：`aria-disabled` 追问 tab 3.71（WCAG 1.4.3 豁免）、`--dsw-alias-border-l2` 中性 hairline 1.25（不改 DSH 全局 token，归滚动池高对比度 / forced-colors）。
 - 截图：`docs/assets/ui-v1.4.0/before/`（10 张：1280×900 浅 / 深 overview 及 models / chip / chat / dock / history / tool 状态）与 `after/`（27 张：1728×1020、1280×900、1024×600、800×480、640×450 zoom200、390×844 touch × 浅 / 深 overview，另 models / chip / error 浅深与 chat / dock / history / tool 展开态）。
-- 发布：待打 tag `v1.4.0` / 发布（本记录写完时尚未提交发布 commit）；README 增加 v1.4.0 小节。
+- 发布：已推送 `main` 与 tag `v1.4.0`（实现 commit `2a034b9`）；publish workflow 成功，npm `@fuyu1993/dsh-advisor-mode@1.4.0` 已成为 `latest`（registry time 2026-12-25T05:33:52.167Z）；CI 通过；README 增加 v1.4.0 小节。
 
 **风险 / 不做**
 
@@ -194,7 +194,7 @@
 
 - [x] **G-01 · 冻结 v1.3.4 视觉基线并每轮留「修复前 / 后」。** 现有 `docs/assets/ui-v1.3.4/` 24 张作为基线；补它缺的 800×480 和设置弹窗深色图。每轮新增 `docs/assets/ui-v1.4.x/`，逐项对比基线；有像素变化处必须在实施记录里对应到本轮 UI-ID。
 - [x] **G-02 · 对比度数字要可复算。** UI-24 起把「选择器 / 颜色 token / 实际背景 / 对比度 / 主题」表写进 v1.4.0 实施记录（`docs/assets/ui-v1.4.0/contrast.md` + `contrast-audit.json`），数值由浏览器 `getComputedStyle` 实取，不只靠手算（v1.4.0 完成）。
-- [x] **G-03 · 发布口径沿用第一轮。** 每个版本更新 `package.json` 版本与 README 的 v1.4.x 小节、tag 触发 publish；进度看板写完 commit；23 套件与 typecheck 通过。（v1.3.5：`package.json` 1.3.5 / README 小节 / 23 套件 + typecheck + check:preset 通过；commit `c926801`、tag `v1.3.5`、publish workflow 成功、npm 1.3.5 为 `latest`；v1.4.0：`package.json` 1.4.0 / README 小节 / 23 套件 + typecheck + check:preset 通过（DSH 0.4.0-alpha.1）；待发布）
+- [x] **G-03 · 发布口径沿用第一轮。** 每个版本更新 `package.json` 版本与 README 的 v1.4.x 小节、tag 触发 publish；进度看板写完 commit；23 套件与 typecheck 通过。（v1.3.5：`package.json` 1.3.5 / README 小节 / 23 套件 + typecheck + check:preset 通过；commit `c926801`、tag `v1.3.5`、publish workflow 成功、npm 1.3.5 为 `latest`；v1.4.0：`package.json` 1.4.0 / README 小节 / 23 套件 + typecheck + check:preset 通过（DSH 0.4.0-alpha.1）；commit `2a034b9`、tag `v1.4.0`、publish workflow 成功、npm 1.4.0 为 `latest`）
 
 ## 7. 每轮统一门槛（DoR / DoD）
 
