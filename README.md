@@ -147,7 +147,7 @@
 - **异步错误可播报**：追问 `chatError` 与对话框 `error` 两处 `.dsh-adv-error` 加 `role="alert"` + `aria-atomic="true"`，仍只在错误存在时条件渲染、错误文案不变；关闭弹窗或切换页签时清空这两份错误，旧 alert 不会在重开 / 切回时再次挂载。
 - **测试**：`test/client.test.mjs` 新增 v1.4.3 静态 + 行为块（tab id / aria-controls / tabpanel / aria-labelledby / roving `tabIndex`、←→ / Home / End 切换与焦点、不可用页签跳过与 reason、click 不切换、陈旧 chat 选择归一、mousedown 防聚焦、trap 过滤、两处 alert 精确分支与清除 effect）；`test/v120-packaging.test.mjs` 版本断言 → 1.4.3，23 套件不变。
 - **验证**：`npm test`（23 套件）、`npm run typecheck`、`npm run check:preset` 通过。真实 DSH 0.4.0-alpha.1 Web UI **40/40** 检查通过：空白态 chat 不可聚焦、可用态 ←→ / Home / End 的焦点与 `aria-selected` / `aria-labelledby` / pane 同步、焦点环可见、Escape 返回触发胶囊；两处错误 alert 各只插入一次，关闭重开 / 切 tab 后不重播，成功后移除，浅深对比扫描 0 个 <4.5:1。三视图全量 Tab 走查（设置全部 details 展开 26 / 模型选择 27 / 追问 5）**58 次停靠 / 50 个去重控件**，每站焦点环可见。截图 `docs/assets/ui-v1.4.3/after/`（9 张）与 `docs/assets/ui-v1.4.3/verify-report.json`。
-- **状态**：已实现并验证，**待发布**（`package.json` 为 1.4.3）。
+- **状态**：已发布（tag `v1.4.3`；commit `6ce66cc`；publish workflow 成功，npm `@fuyu1993/dsh-advisor-mode@1.4.3` 已成为 `latest`）。`package.json` 为 1.4.3。
 
 ## 从 v1.0 / v1.1 升级（v1.2.0）
 

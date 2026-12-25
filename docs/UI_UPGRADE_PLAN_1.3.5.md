@@ -4,7 +4,7 @@
 > 版本线：**`v1.3.5` 已发布；原 `v1.3.6` ~ `v1.3.9` 顺延为 `v1.4.0` ~ `v1.4.3`**；其中 `v1.4.0` 适配 DSH 0.4.*；不再发布 `v1.3.6+`。做完这四个版本后回到滚动池，不封版。  
 > 输入清单：[第二轮 UI 升级建议清单（UI-23 ~ UI-28）](./UI_UPGRADE_CHECKLIST_1.3.5.md)  
 > 前情：[第一轮 1.3.* UI 优化计划](./UI_OPTIMIZATION_PLAN.md)（UI-01 ~ UI-22 已在 v1.3.0 ~ v1.3.4 完成）  
-> 状态：**v1.3.5 已发布（UI-23，2026-12-21，tag `v1.3.5` · commit `c926801` · npm `@fuyu1993/dsh-advisor-mode@1.3.5` 为 `latest`）**；**v1.4.0 已发布（2026-12-25，tag `v1.4.0` · commit `2a034b9` · npm `@fuyu1993/dsh-advisor-mode@1.4.0` 为 `latest`；UI-24 + DSH 0.4.* 适配）**；**v1.4.1 已发布（2026-12-25，tag `v1.4.1` · commit `33e75a7` · npm `@fuyu1993/dsh-advisor-mode@1.4.1` 为 `latest`；UI-25）**；**v1.4.2 已发布（2026-12-25，tag `v1.4.2` · commit `920c5dc` · npm `@fuyu1993/dsh-advisor-mode@1.4.2` 为 `latest`；UI-26）**；**v1.4.3 已实现（2026-12-25，待发布；UI-27、UI-28）**（进度看板见下）
+> 状态：**v1.3.5 已发布（UI-23，2026-12-21，tag `v1.3.5` · commit `c926801` · npm `@fuyu1993/dsh-advisor-mode@1.3.5` 为 `latest`）**；**v1.4.0 已发布（2026-12-25，tag `v1.4.0` · commit `2a034b9` · npm `@fuyu1993/dsh-advisor-mode@1.4.0` 为 `latest`；UI-24 + DSH 0.4.* 适配）**；**v1.4.1 已发布（2026-12-25，tag `v1.4.1` · commit `33e75a7` · npm `@fuyu1993/dsh-advisor-mode@1.4.1` 为 `latest`；UI-25）**；**v1.4.2 已发布（2026-12-25，tag `v1.4.2` · commit `920c5dc` · npm `@fuyu1993/dsh-advisor-mode@1.4.2` 为 `latest`；UI-26）**；**v1.4.3 已发布（2026-12-25，tag `v1.4.3` · commit `6ce66cc` · npm `@fuyu1993/dsh-advisor-mode@1.4.3` 为 `latest`；UI-27、UI-28）**（进度看板见下）
 
 ## 1. 复盘：v1.3.4 之后还剩什么
 
@@ -48,7 +48,7 @@
 | v1.4.0 | 已发布 | 2026-12-25 | commit `2a034b9` · tag `v1.4.0` · npm `@fuyu1993/dsh-advisor-mode@1.4.0` 为 `latest`（tag 触发 publish workflow 成功，CI 通过；registry time 2026-12-25T05:33:52.167Z）· 截图 `docs/assets/ui-v1.4.0/` |
 | v1.4.1 | 已发布 | 2026-12-25 | commit `33e75a7` · tag `v1.4.1` · npm `@fuyu1993/dsh-advisor-mode@1.4.1` 为 `latest`（tag 触发 publish workflow 成功，CI 通过；registry time 2026-12-25T06:05:03.557Z）· 截图 `docs/assets/ui-v1.4.1/` |
 | v1.4.2 | 已发布 | 2026-12-25 | commit `920c5dc` · tag `v1.4.2` · npm `@fuyu1993/dsh-advisor-mode@1.4.2` 为 `latest`（tag 触发 publish workflow 成功，CI 通过；registry time 2026-12-25T06:31:41.887Z）· 截图 `docs/assets/ui-v1.4.2/` |
-| v1.4.3 | 已实现，待发布 | 2026-12-25 | UI-27、UI-28；`npm test` 23 套件 / typecheck / check:preset（DSH 0.4.0-alpha.1）通过 · 真实 DSH 0.4 UI 40/40 · 三视图全量 Tab 走查 58 站 / 50 控件、全部焦点环可见 · 证据 `docs/assets/ui-v1.4.3/` · 待 commit / tag |
+| v1.4.3 | 已发布 | 2026-12-25 | commit `6ce66cc` · tag `v1.4.3` · npm `@fuyu1993/dsh-advisor-mode@1.4.3` 为 `latest`（tag 触发 publish workflow 成功，CI 通过；registry time 2026-12-25T07:36:18.582Z）· 截图 `docs/assets/ui-v1.4.3/` |
 | v1.4.4+ | 滚动池 | — | 不预设，回第一轮滚动规则 |
 
 ---
@@ -205,7 +205,7 @@
 - **测试**：`test/client.test.mjs` v1.4.3 静态 + 行为块覆盖上述语义 / 键盘 / 不可用页签 / 陈旧选择 / trap 过滤 / 两处 alert 与 cleanup effect；`test/v120-packaging.test.mjs` 版本断言 → 1.4.3。`npm test` 23 套件、`npm run typecheck`、`npm run check:preset`（DSH 0.4.0-alpha.1）通过。
 - **真实 UI 验证**：DSH 0.4.0-alpha.1 Web UI（隔离 `DSH_HOME` + 本地 fake provider）**40/40** 检查通过。空白态 chat 不可聚焦且 reason 可读；可用态 ←/→/Home/End 焦点与 `aria-selected` / `aria-labelledby` / pane 同步；首尾 Tab 环绕、Escape 关闭回触发胶囊、所有站焦点环可见。两处 alert 出现时各只插入一次，`aria-atomic=true`；关闭重开 / 切换页签后不重挂载，成功后移除；浅深对比扫描 0 个 <4.5:1。三视图全量 Tab 走查（设置全部 details 展开 26 / 模型选择 27 / 追问 5）**58 次停靠 / 50 个去重控件**，全部 `ring` 与 `:focus-visible` 为真（覆盖旧 56 站基线；roving 后每个视图少一个未选中 tab 站）。
 - **证据**：`docs/assets/ui-v1.4.3/after/` 9 张（disabled / chat enabled × 浅深、dialog alert × 浅深、chat alert × 浅深、设置全部 details 展开 1 张）与 `docs/assets/ui-v1.4.3/verify-report.json`（40 checks，0 failed）。
-- **状态**：已实现并验证，待 commit / tag / publish（`package.json` 1.4.3）。
+- **状态**：已发布（commit `6ce66cc`，tag `v1.4.3`，npm `@fuyu1993/dsh-advisor-mode@1.4.3` 为 `latest`；publish workflow 与 CI 通过）。
 
 **风险 / 不做**
 
