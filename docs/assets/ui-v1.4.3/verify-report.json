@@ -1,0 +1,894 @@
+{
+  "generatedAt": "2026-12-25T06:59:54.667Z",
+  "viewport": "1280x900",
+  "checks": {
+    "blank: tablist exposes two tabs with stable ids": {
+      "ok": true,
+      "detail": {
+        "tablist": {
+          "role": "tablist",
+          "label": "顾问设置",
+          "tabCount": 2
+        },
+        "ids": [
+          "dsh-adv-tab-settings",
+          "dsh-adv-tab-chat"
+        ]
+      }
+    },
+    "blank: tabs use aria-controls to the existing tabpanel": {
+      "ok": true,
+      "detail": {
+        "tabs": [
+          {
+            "id": "dsh-adv-tab-settings",
+            "text": "设置",
+            "role": "tab",
+            "selected": "true",
+            "tabIndex": 0,
+            "controls": "dsh-adv-tabpanel",
+            "disabled": null,
+            "describedby": null
+          },
+          {
+            "id": "dsh-adv-tab-chat",
+            "text": "追问顾问",
+            "role": "tab",
+            "selected": "false",
+            "tabIndex": -1,
+            "controls": "dsh-adv-tabpanel",
+            "disabled": "true",
+            "describedby": "dsh-adv-chat-tab-reason"
+          }
+        ],
+        "panel": {
+          "role": "tabpanel",
+          "id": "dsh-adv-tabpanel",
+          "labelledby": "dsh-adv-tab-settings",
+          "view": "overview",
+          "className": "dsh-adv-body dsh-adv-overview"
+        }
+      }
+    },
+    "blank: settings is selected and only tab stop": {
+      "ok": true,
+      "detail": {
+        "tabs": [
+          {
+            "id": "dsh-adv-tab-settings",
+            "text": "设置",
+            "role": "tab",
+            "selected": "true",
+            "tabIndex": 0,
+            "controls": "dsh-adv-tabpanel",
+            "disabled": null,
+            "describedby": null
+          },
+          {
+            "id": "dsh-adv-tab-chat",
+            "text": "追问顾问",
+            "role": "tab",
+            "selected": "false",
+            "tabIndex": -1,
+            "controls": "dsh-adv-tabpanel",
+            "disabled": "true",
+            "describedby": "dsh-adv-chat-tab-reason"
+          }
+        ],
+        "panel": {
+          "role": "tabpanel",
+          "id": "dsh-adv-tabpanel",
+          "labelledby": "dsh-adv-tab-settings",
+          "view": "overview",
+          "className": "dsh-adv-body dsh-adv-overview"
+        }
+      }
+    },
+    "blank: unavailable chat keeps aria-disabled + explained reason": {
+      "ok": true,
+      "detail": {
+        "chat": {
+          "id": "dsh-adv-tab-chat",
+          "text": "追问顾问",
+          "role": "tab",
+          "selected": "false",
+          "tabIndex": -1,
+          "controls": "dsh-adv-tabpanel",
+          "disabled": "true",
+          "describedby": "dsh-adv-chat-tab-reason"
+        },
+        "reason": "开始对话后可用于追问。",
+        "panel": {
+          "role": "tabpanel",
+          "id": "dsh-adv-tabpanel",
+          "labelledby": "dsh-adv-tab-settings",
+          "view": "overview",
+          "className": "dsh-adv-body dsh-adv-overview"
+        }
+      }
+    },
+    "blank: ArrowLeft/Right/Home/End stay on the only available tab": {
+      "ok": true,
+      "detail": [
+        {
+          "key": "ArrowRight",
+          "active": {
+            "id": "dsh-adv-tab-settings",
+            "tag": "BUTTON",
+            "role": "tab",
+            "label": "设置",
+            "inside": true,
+            "focusVisible": true,
+            "ring": true,
+            "index": 1640
+          },
+          "settings": {
+            "id": "dsh-adv-tab-settings",
+            "text": "设置",
+            "role": "tab",
+            "selected": "true",
+            "tabIndex": 0,
+            "controls": "dsh-adv-tabpanel",
+            "disabled": null,
+            "describedby": null
+          },
+          "chat": {
+            "id": "dsh-adv-tab-chat",
+            "text": "追问顾问",
+            "role": "tab",
+            "selected": "false",
+            "tabIndex": -1,
+            "controls": "dsh-adv-tabpanel",
+            "disabled": "true",
+            "describedby": "dsh-adv-chat-tab-reason"
+          },
+          "panel": {
+            "role": "tabpanel",
+            "id": "dsh-adv-tabpanel",
+            "labelledby": "dsh-adv-tab-settings",
+            "view": "overview",
+            "className": "dsh-adv-body dsh-adv-overview"
+          }
+        },
+        {
+          "key": "ArrowLeft",
+          "active": {
+            "id": "dsh-adv-tab-settings",
+            "tag": "BUTTON",
+            "role": "tab",
+            "label": "设置",
+            "inside": true,
+            "focusVisible": true,
+            "ring": true,
+            "index": 1640
+          },
+          "settings": {
+            "id": "dsh-adv-tab-settings",
+            "text": "设置",
+            "role": "tab",
+            "selected": "true",
+            "tabIndex": 0,
+            "controls": "dsh-adv-tabpanel",
+            "disabled": null,
+            "describedby": null
+          },
+          "chat": {
+            "id": "dsh-adv-tab-chat",
+            "text": "追问顾问",
+            "role": "tab",
+            "selected": "false",
+            "tabIndex": -1,
+            "controls": "dsh-adv-tabpanel",
+            "disabled": "true",
+            "describedby": "dsh-adv-chat-tab-reason"
+          },
+          "panel": {
+            "role": "tabpanel",
+            "id": "dsh-adv-tabpanel",
+            "labelledby": "dsh-adv-tab-settings",
+            "view": "overview",
+            "className": "dsh-adv-body dsh-adv-overview"
+          }
+        },
+        {
+          "key": "Home",
+          "active": {
+            "id": "dsh-adv-tab-settings",
+            "tag": "BUTTON",
+            "role": "tab",
+            "label": "设置",
+            "inside": true,
+            "focusVisible": true,
+            "ring": true,
+            "index": 1640
+          },
+          "settings": {
+            "id": "dsh-adv-tab-settings",
+            "text": "设置",
+            "role": "tab",
+            "selected": "true",
+            "tabIndex": 0,
+            "controls": "dsh-adv-tabpanel",
+            "disabled": null,
+            "describedby": null
+          },
+          "chat": {
+            "id": "dsh-adv-tab-chat",
+            "text": "追问顾问",
+            "role": "tab",
+            "selected": "false",
+            "tabIndex": -1,
+            "controls": "dsh-adv-tabpanel",
+            "disabled": "true",
+            "describedby": "dsh-adv-chat-tab-reason"
+          },
+          "panel": {
+            "role": "tabpanel",
+            "id": "dsh-adv-tabpanel",
+            "labelledby": "dsh-adv-tab-settings",
+            "view": "overview",
+            "className": "dsh-adv-body dsh-adv-overview"
+          }
+        },
+        {
+          "key": "End",
+          "active": {
+            "id": "dsh-adv-tab-settings",
+            "tag": "BUTTON",
+            "role": "tab",
+            "label": "设置",
+            "inside": true,
+            "focusVisible": true,
+            "ring": true,
+            "index": 1640
+          },
+          "settings": {
+            "id": "dsh-adv-tab-settings",
+            "text": "设置",
+            "role": "tab",
+            "selected": "true",
+            "tabIndex": 0,
+            "controls": "dsh-adv-tabpanel",
+            "disabled": null,
+            "describedby": null
+          },
+          "chat": {
+            "id": "dsh-adv-tab-chat",
+            "text": "追问顾问",
+            "role": "tab",
+            "selected": "false",
+            "tabIndex": -1,
+            "controls": "dsh-adv-tabpanel",
+            "disabled": "true",
+            "describedby": "dsh-adv-chat-tab-reason"
+          },
+          "panel": {
+            "role": "tabpanel",
+            "id": "dsh-adv-tabpanel",
+            "labelledby": "dsh-adv-tab-settings",
+            "view": "overview",
+            "className": "dsh-adv-body dsh-adv-overview"
+          }
+        }
+      ]
+    },
+    "blank: clicking unavailable chat neither selects nor focuses it": {
+      "ok": true,
+      "detail": {
+        "active": {
+          "id": "dsh-adv-tab-settings",
+          "tag": "BUTTON",
+          "role": "tab",
+          "label": "设置",
+          "inside": true,
+          "focusVisible": true,
+          "ring": false,
+          "index": 1640
+        },
+        "tabs": [
+          {
+            "id": "dsh-adv-tab-settings",
+            "text": "设置",
+            "role": "tab",
+            "selected": "true",
+            "tabIndex": 0,
+            "controls": "dsh-adv-tabpanel",
+            "disabled": null,
+            "describedby": null
+          },
+          {
+            "id": "dsh-adv-tab-chat",
+            "text": "追问顾问",
+            "role": "tab",
+            "selected": "false",
+            "tabIndex": -1,
+            "controls": "dsh-adv-tabpanel",
+            "disabled": "true",
+            "describedby": "dsh-adv-chat-tab-reason"
+          }
+        ]
+      }
+    },
+    "blank: Tab from settings skips the unavailable chat tab": {
+      "ok": true,
+      "detail": {
+        "id": "",
+        "tag": "BUTTON",
+        "role": null,
+        "label": "顾问模型\nDeepSeek V4.1 Flash\n更换",
+        "inside": true,
+        "focusVisible": true,
+        "ring": true,
+        "index": 1644
+      }
+    },
+    "dialog error is the only conditional alert with original copy": {
+      "ok": true,
+      "detail": [
+        {
+          "text": "操作失败: 巡检间隔: 1–100",
+          "role": "alert",
+          "atomic": "true",
+          "visible": true
+        }
+      ]
+    },
+    "dialog error is inserted once (no repeated alert mounts)": {
+      "ok": true,
+      "detail": [
+        {
+          "text": "操作失败: 巡检间隔: 1–100",
+          "cls": "dsh-adv-error"
+        }
+      ]
+    },
+    "dialog alert light contrast": {
+      "ok": true,
+      "detail": []
+    },
+    "dialog alert dark contrast": {
+      "ok": true,
+      "detail": []
+    },
+    "reopening the dialog does not remount the stale alert": {
+      "ok": true,
+      "detail": {
+        "errors": [],
+        "adds": [
+          {
+            "text": "操作失败: 巡检间隔: 1–100",
+            "cls": "dsh-adv-error"
+          }
+        ]
+      }
+    },
+    "fixing the interval removes the alert": {
+      "ok": true,
+      "detail": []
+    },
+    "active session: chat tab is enabled and kept out of the Tab order until selected": {
+      "ok": true,
+      "detail": [
+        {
+          "id": "dsh-adv-tab-settings",
+          "text": "设置",
+          "role": "tab",
+          "selected": "true",
+          "tabIndex": 0,
+          "controls": "dsh-adv-tabpanel",
+          "disabled": null,
+          "describedby": null
+        },
+        {
+          "id": "dsh-adv-tab-chat",
+          "text": "追问顾问",
+          "role": "tab",
+          "selected": "false",
+          "tabIndex": -1,
+          "controls": "dsh-adv-tabpanel",
+          "disabled": null,
+          "describedby": null
+        }
+      ]
+    },
+    "active session: only one tab currently has tabIndex=0 / is tabbable": {
+      "ok": true
+    },
+    "ArrowRight: chat becomes selected, focused, and labelled panel matches": {
+      "ok": true,
+      "detail": {
+        "active": {
+          "id": "dsh-adv-tab-chat",
+          "tag": "BUTTON",
+          "role": "tab",
+          "label": "追问顾问",
+          "inside": true,
+          "focusVisible": true,
+          "ring": true,
+          "index": 1917
+        },
+        "tabs": [
+          {
+            "id": "dsh-adv-tab-settings",
+            "text": "设置",
+            "role": "tab",
+            "selected": "false",
+            "tabIndex": -1,
+            "controls": "dsh-adv-tabpanel",
+            "disabled": null,
+            "describedby": null
+          },
+          {
+            "id": "dsh-adv-tab-chat",
+            "text": "追问顾问",
+            "role": "tab",
+            "selected": "true",
+            "tabIndex": 0,
+            "controls": "dsh-adv-tabpanel",
+            "disabled": null,
+            "describedby": null
+          }
+        ],
+        "panel": {
+          "role": "tabpanel",
+          "id": "dsh-adv-tabpanel",
+          "labelledby": "dsh-adv-tab-chat",
+          "view": null,
+          "className": "dsh-adv-chat"
+        }
+      }
+    },
+    "ArrowRight wraps chat -> settings and focuses settings": {
+      "ok": true,
+      "detail": {
+        "active": {
+          "id": "dsh-adv-tab-settings",
+          "tag": "BUTTON",
+          "role": "tab",
+          "label": "设置",
+          "inside": true,
+          "focusVisible": true,
+          "ring": true,
+          "index": 1927
+        },
+        "panel": {
+          "role": "tabpanel",
+          "id": "dsh-adv-tabpanel",
+          "labelledby": "dsh-adv-tab-settings",
+          "view": "overview",
+          "className": "dsh-adv-body dsh-adv-overview"
+        }
+      }
+    },
+    "ArrowLeft wraps settings -> chat": {
+      "ok": true,
+      "detail": {
+        "id": "dsh-adv-tab-chat",
+        "tag": "BUTTON",
+        "role": "tab",
+        "label": "追问顾问",
+        "inside": true,
+        "focusVisible": true,
+        "ring": true,
+        "index": 1917
+      }
+    },
+    "ArrowLeft chat -> settings": {
+      "ok": true,
+      "detail": {
+        "id": "dsh-adv-tab-settings",
+        "tag": "BUTTON",
+        "role": "tab",
+        "label": "设置",
+        "inside": true,
+        "focusVisible": true,
+        "ring": true,
+        "index": 1927
+      }
+    },
+    "End selects chat and focuses it": {
+      "ok": true,
+      "detail": {
+        "id": "dsh-adv-tab-chat",
+        "tag": "BUTTON",
+        "role": "tab",
+        "label": "追问顾问",
+        "inside": true,
+        "focusVisible": true,
+        "ring": true,
+        "index": 1917
+      }
+    },
+    "Home selects settings and focuses it": {
+      "ok": true,
+      "detail": {
+        "id": "dsh-adv-tab-settings",
+        "tag": "BUTTON",
+        "role": "tab",
+        "label": "设置",
+        "inside": true,
+        "focusVisible": true,
+        "ring": true,
+        "index": 1927
+      }
+    },
+    "Tab walk closes the loop without escaping the dialog": {
+      "ok": true,
+      "detail": {
+        "stops": 13,
+        "stopped": true,
+        "escaped": []
+      }
+    },
+    "every Tab stop has a visible focus ring": {
+      "ok": true,
+      "detail": {
+        "missing": []
+      }
+    },
+    "the walk still includes summary focus stops": {
+      "ok": true,
+      "detail": {
+        "tags": [
+          "BUTTON",
+          "INPUT",
+          "SUMMARY"
+        ]
+      }
+    },
+    "roving tabindex keeps only the selected tab in the Tab walk": {
+      "ok": true,
+      "detail": {
+        "tabStops": [
+          "dsh-adv-tab-settings"
+        ],
+        "stops": 13
+      }
+    },
+    "Shift+Tab from the first stop wraps to the last": {
+      "ok": true,
+      "detail": {
+        "active": {
+          "id": "",
+          "tag": "BUTTON",
+          "cls": "dsh-adv-btn dsh-adv-primary dsh-adv-done-action",
+          "label": "完成",
+          "inside": true,
+          "focusVisible": true,
+          "ring": true,
+          "index": 2006
+        },
+        "expected": {
+          "count": 26,
+          "tag": "BUTTON",
+          "id": "",
+          "cls": "dsh-adv-btn dsh-adv-primary dsh-adv-done-action",
+          "label": "完成",
+          "idx": 2006
+        }
+      }
+    },
+    "Tab from the last stop wraps back to the first": {
+      "ok": true,
+      "detail": {
+        "active": {
+          "id": "",
+          "tag": "BUTTON",
+          "cls": "dsh-adv-btn dsh-adv-ghost dsh-adv-icon dsh-adv-close",
+          "label": "关闭",
+          "inside": true,
+          "focusVisible": true,
+          "ring": true,
+          "index": 1909
+        },
+        "expected": {
+          "count": 26,
+          "tag": "BUTTON",
+          "id": "",
+          "cls": "dsh-adv-btn dsh-adv-ghost dsh-adv-icon dsh-adv-close",
+          "label": "关闭",
+          "idx": 1909
+        }
+      }
+    },
+    "Escape closes the dialog and returns focus to the trigger": {
+      "ok": true,
+      "detail": {
+        "dialog": false,
+        "activeClass": "dsh-adv-pill"
+      }
+    },
+    "before chat failure: chat tabpanel is active and no error exists": {
+      "ok": true,
+      "detail": {
+        "panel": {
+          "role": "tabpanel",
+          "id": "dsh-adv-tabpanel",
+          "labelledby": "dsh-adv-tab-chat",
+          "view": null,
+          "className": "dsh-adv-chat"
+        },
+        "errors": []
+      }
+    },
+    "chat failure renders one atomic alert inside the chat tabpanel": {
+      "ok": true,
+      "detail": [
+        {
+          "text": "操作失败: fixture chat failure",
+          "role": "alert",
+          "atomic": "true",
+          "visible": true
+        }
+      ]
+    },
+    "chat alert is inserted once": {
+      "ok": true,
+      "detail": [
+        {
+          "text": "操作失败: fixture chat failure",
+          "cls": "dsh-adv-error"
+        }
+      ]
+    },
+    "chat alert light contrast": {
+      "ok": true,
+      "detail": []
+    },
+    "chat alert dark contrast": {
+      "ok": true,
+      "detail": []
+    },
+    "switching away from chat clears the chat error": {
+      "ok": true,
+      "detail": {
+        "errors": [],
+        "active": {
+          "id": "dsh-adv-tab-settings",
+          "tag": "BUTTON",
+          "role": "tab",
+          "label": "设置",
+          "inside": true,
+          "focusVisible": true,
+          "ring": true,
+          "index": 1927
+        }
+      }
+    },
+    "returning to chat does not remount the stale alert": {
+      "ok": true,
+      "detail": {
+        "errors": [],
+        "adds": [
+          {
+            "text": "操作失败: fixture chat failure",
+            "cls": "dsh-adv-error"
+          }
+        ]
+      }
+    },
+    "a successful chat send clears the error and adds messages": {
+      "ok": true,
+      "detail": {
+        "before": 1,
+        "after": 2,
+        "errors": [],
+        "adds": [
+          {
+            "text": "操作失败: fixture chat failure",
+            "cls": "dsh-adv-error"
+          }
+        ]
+      }
+    },
+    "full Tab walk: settings overview with all details open has a visible ring at every stop": {
+      "ok": true,
+      "detail": {
+        "stops": 26,
+        "stopped": true,
+        "tags": [
+          "BUTTON",
+          "TEXTAREA",
+          "SUMMARY",
+          "INPUT"
+        ],
+        "missingRing": [],
+        "openedDetails": 5
+      }
+    },
+    "full Tab walk: model picker has a visible ring at every stop": {
+      "ok": true,
+      "detail": {
+        "stops": 27,
+        "stopped": true,
+        "tags": [
+          "BUTTON",
+          "SUMMARY",
+          "INPUT"
+        ],
+        "missingRing": []
+      }
+    },
+    "full Tab walk: chat tabpanel (with messages and clear action) has a visible ring at every stop": {
+      "ok": true,
+      "detail": {
+        "stops": 5,
+        "stopped": true,
+        "tags": [
+          "BUTTON",
+          "TEXTAREA",
+          "SUMMARY"
+        ],
+        "missingRing": []
+      }
+    },
+    "full three-view Tab walk covers at least the old 56-stop baseline": {
+      "ok": true,
+      "detail": {
+        "visits": 58,
+        "unique": 50,
+        "byView": {
+          "settings": 26,
+          "models": 27,
+          "chat": 5
+        }
+      }
+    }
+  },
+  "blank": {
+    "tablist": {
+      "role": "tablist",
+      "label": "顾问设置",
+      "tabCount": 2
+    },
+    "tabs": [
+      {
+        "id": "dsh-adv-tab-settings",
+        "text": "设置",
+        "role": "tab",
+        "selected": "true",
+        "tabIndex": 0,
+        "controls": "dsh-adv-tabpanel",
+        "disabled": null,
+        "describedby": null
+      },
+      {
+        "id": "dsh-adv-tab-chat",
+        "text": "追问顾问",
+        "role": "tab",
+        "selected": "false",
+        "tabIndex": -1,
+        "controls": "dsh-adv-tabpanel",
+        "disabled": "true",
+        "describedby": "dsh-adv-chat-tab-reason"
+      }
+    ],
+    "panel": {
+      "role": "tabpanel",
+      "id": "dsh-adv-tabpanel",
+      "labelledby": "dsh-adv-tab-settings",
+      "view": "overview",
+      "className": "dsh-adv-body dsh-adv-overview"
+    },
+    "reason": "开始对话后可用于追问。"
+  },
+  "dialogError": [
+    {
+      "text": "操作失败: 巡检间隔: 1–100",
+      "role": "alert",
+      "atomic": "true",
+      "visible": true
+    }
+  ],
+  "active": {
+    "tablist": {
+      "role": "tablist",
+      "label": "顾问设置",
+      "tabCount": 2
+    },
+    "tabs": [
+      {
+        "id": "dsh-adv-tab-settings",
+        "text": "设置",
+        "role": "tab",
+        "selected": "true",
+        "tabIndex": 0,
+        "controls": "dsh-adv-tabpanel",
+        "disabled": null,
+        "describedby": null
+      },
+      {
+        "id": "dsh-adv-tab-chat",
+        "text": "追问顾问",
+        "role": "tab",
+        "selected": "false",
+        "tabIndex": -1,
+        "controls": "dsh-adv-tabpanel",
+        "disabled": null,
+        "describedby": null
+      }
+    ],
+    "panel": {
+      "role": "tabpanel",
+      "id": "dsh-adv-tabpanel",
+      "labelledby": "dsh-adv-tab-settings",
+      "view": "overview",
+      "className": "dsh-adv-body dsh-adv-overview"
+    }
+  },
+  "tabWalk": {
+    "candidateCount": 26,
+    "stops": 13,
+    "first": {
+      "count": 26,
+      "tag": "BUTTON",
+      "id": "",
+      "cls": "dsh-adv-btn dsh-adv-ghost dsh-adv-icon dsh-adv-close",
+      "label": "关闭",
+      "idx": 1909
+    },
+    "last": {
+      "count": 26,
+      "tag": "BUTTON",
+      "id": "",
+      "cls": "dsh-adv-btn dsh-adv-primary dsh-adv-done-action",
+      "label": "完成",
+      "idx": 2006
+    },
+    "stopped": true,
+    "tags": [
+      "BUTTON",
+      "INPUT",
+      "SUMMARY"
+    ],
+    "missingRing": []
+  },
+  "chatError": [
+    {
+      "text": "操作失败: fixture chat failure",
+      "role": "alert",
+      "atomic": "true",
+      "visible": true
+    }
+  ],
+  "fullWalk": {
+    "settings": {
+      "stops": 26,
+      "stopped": true,
+      "tags": [
+        "BUTTON",
+        "TEXTAREA",
+        "SUMMARY",
+        "INPUT"
+      ],
+      "missingRing": [],
+      "openedDetails": 5
+    },
+    "models": {
+      "stops": 27,
+      "stopped": true,
+      "tags": [
+        "BUTTON",
+        "SUMMARY",
+        "INPUT"
+      ],
+      "missingRing": []
+    },
+    "chat": {
+      "stops": 5,
+      "stopped": true,
+      "tags": [
+        "BUTTON",
+        "TEXTAREA",
+        "SUMMARY"
+      ],
+      "missingRing": []
+    },
+    "totalVisits": 58,
+    "uniqueControls": 50
+  },
+  "summary": {
+    "total": 40,
+    "failed": []
+  }
+}

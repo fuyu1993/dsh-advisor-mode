@@ -139,9 +139,19 @@
 - **状态**：已发布（tag `v1.4.2`；commit `920c5dc`；publish workflow 成功，npm `@fuyu1993/dsh-advisor-mode@1.4.2` 已成为 `latest`）。`package.json` 为 1.4.2。
 
 
+### v1.4.3：对话框无障碍收尾（UI-27、UI-28）
+
+- **页签语义**：设置 / 追问两个 tab 现在有稳定 `id`（`dsh-adv-tab-settings` / `dsh-adv-tab-chat`）与 `aria-controls="dsh-adv-tabpanel"`；三个内容 pane（overview / models / chat）本身带 `role="tabpanel"`、`id="dsh-adv-tabpanel"` 与随选中页签同步的 `aria-labelledby`，tablist 增加 `aria-label`。不新增包装 DOM，不改页签可见文案与结构。
+- **键盘与 roving tabindex**：只有当前选中的可用 tab 为 `tabIndex=0`，另一个启用中的 tab 为 `-1`；`ArrowLeft` / `ArrowRight` 左右循环、`Home` / `End` 取首尾，切换后把焦点留在目标 tab（忽略 `defaultPrevented` 与 IME）。不可用的「追问顾问」始终 `tabIndex=-1`、保留 `aria-disabled` + `aria-describedby="dsh-adv-chat-tab-reason"`；方向键跳过它、鼠标 mousedown 不取得焦点，store 里遗留的 `chat` 选择在不可用时按 `settings` 渲染（`aria-selected` / 面板 / 页脚一致）。
+- **焦点陷阱不回归**：窗口级 Tab 陷阱候选过滤 `tabIndex >= 0`，未选中 tab 不再进入首尾环；`summary` 仍在环内，Escape 关闭并把焦点还给触发胶囊。实测首尾 `Shift+Tab` / `Tab` 环绕。
+- **异步错误可播报**：追问 `chatError` 与对话框 `error` 两处 `.dsh-adv-error` 加 `role="alert"` + `aria-atomic="true"`，仍只在错误存在时条件渲染、错误文案不变；关闭弹窗或切换页签时清空这两份错误，旧 alert 不会在重开 / 切回时再次挂载。
+- **测试**：`test/client.test.mjs` 新增 v1.4.3 静态 + 行为块（tab id / aria-controls / tabpanel / aria-labelledby / roving `tabIndex`、←→ / Home / End 切换与焦点、不可用页签跳过与 reason、click 不切换、陈旧 chat 选择归一、mousedown 防聚焦、trap 过滤、两处 alert 精确分支与清除 effect）；`test/v120-packaging.test.mjs` 版本断言 → 1.4.3，23 套件不变。
+- **验证**：`npm test`（23 套件）、`npm run typecheck`、`npm run check:preset` 通过。真实 DSH 0.4.0-alpha.1 Web UI **40/40** 检查通过：空白态 chat 不可聚焦、可用态 ←→ / Home / End 的焦点与 `aria-selected` / `aria-labelledby` / pane 同步、焦点环可见、Escape 返回触发胶囊；两处错误 alert 各只插入一次，关闭重开 / 切 tab 后不重播，成功后移除，浅深对比扫描 0 个 <4.5:1。三视图全量 Tab 走查（设置全部 details 展开 26 / 模型选择 27 / 追问 5）**58 次停靠 / 50 个去重控件**，每站焦点环可见。截图 `docs/assets/ui-v1.4.3/after/`（9 张）与 `docs/assets/ui-v1.4.3/verify-report.json`。
+- **状态**：已实现并验证，**待发布**（`package.json` 为 1.4.3）。
+
 ## 从 v1.0 / v1.1 升级（v1.2.0）
 
-1. 把插件升级/安装到 `1.2.0` 或以上（当前版本 `1.4.2`）并重启 DSH。已有 `~/.dsh/advisor-mode.json` 偏好、已选顾问模型、会话级开关与审阅历史无需迁移；新对话在任意预设中通过输入框模型菜单的「顾问 / Advisor」、首页轻量胶囊或 `/advisor` 一键开启即可。
+1. 把插件升级/安装到 `1.2.0` 或以上（当前版本 `1.4.3`）并重启 DSH。已有 `~/.dsh/advisor-mode.json` 偏好、已选顾问模型、会话级开关与审阅历史无需迁移；新对话在任意预设中通过输入框模型菜单的「顾问 / Advisor」、首页轻量胶囊或 `/advisor` 一键开启即可。
 2. 原先的「顾问模式」预设从默认模式选择器中消失，这是预期行为——不再需要单开一个预设，任意预设都能开启顾问。若你曾把 `advisor` 预设写进自定义配置，也请改回任意常规预设并开启顾问开关。
 3. 只有需要**恢复历史 `agentPreset: 'advisor'` 会话**时，才启用 `legacy-preset.patch.yml`（包内导出名 `@fuyu1993/dsh-advisor-mode/legacy-preset.patch.yml`）：
    - **CLI / 自定义 profile 一次性加载**：把它作为额外补丁层传入，例如

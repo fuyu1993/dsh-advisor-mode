@@ -439,6 +439,14 @@ window.__ModuleLoader__.load({
     }
     let copy = copies[browserZh ? 'zh' : 'en']
 
+    // v1.4.3 (UI-27): stable ids that tie the two dialog tabs to the single
+    // rendered tabpanel, so `aria-controls` / `aria-labelledby` stay in sync.
+    const DIALOG_TAB_IDS = {
+      settings: 'dsh-adv-tab-settings',
+      chat: 'dsh-adv-tab-chat',
+      panel: 'dsh-adv-tabpanel',
+    }
+
     /**
      * FEAT-8: one-click review-rule templates.
      *
@@ -2230,6 +2238,7 @@ window.__ModuleLoader__.load({
       const isPrimary = store.isPrimaryDialogHost(hostId)
       const activeOpen = open && isPrimary
       const dialogView = store.getDialogView ? store.getDialogView() : 'overview'
+      const dialogTab = store.getDialogTab ? store.getDialogTab() : 'settings'
       queryRef.current = query
       dialogViewRef.current = dialogView
 
@@ -2238,6 +2247,9 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         if (!activeOpen) {
           lastDialogOpenRef.current = false
+          // v1.4.3 (UI-28): do not remount a stale alert when reopening.
+          setError(undefined)
+          setChatError(undefined)
           return
         }
         if (lastDialogOpenRef.current) return
@@ -2247,6 +2259,13 @@ window.__ModuleLoader__.load({
         setChatInput('')
         setChatError(undefined)
       }, [activeOpen])
+
+      // v1.4.3 (UI-28): an error belongs to the pane that showed it; clear it
+      // when the tab changes so returning cannot re-announce the old alert.
+      useEffect(() => {
+        setError(undefined)
+        setChatError(undefined)
+      }, [dialogTab])
 
       // v1.3.0 (UI-01): switching between the overview and the model picker
       // unmounts the control that had focus. Hand focus to the new view's
@@ -2305,9 +2324,9 @@ window.__ModuleLoader__.load({
           if (event.key === 'Tab') {
             const root = dialogRef.current
             if (root === null || typeof root.querySelectorAll !== 'function') return
-            const focusable = root.querySelectorAll(
+            const focusable = Array.from(root.querySelectorAll(
               'button:not([disabled]),summary,input:not([disabled]),select:not([disabled]),textarea:not([disabled]),a[href],[tabindex]:not([tabindex="-1"])',
-            )
+            )).filter(el => typeof el.tabIndex !== 'number' || el.tabIndex >= 0)
             if (focusable.length === 0) return
             const first = focusable[0]
             const last = focusable[focusable.length - 1]
@@ -2539,7 +2558,6 @@ window.__ModuleLoader__.load({
       const triggerLabel = (kind) => copy.triggerKinds?.[kind] ?? kind ?? ''
 
       // v0.10.0: shared status/actions used by settings, side chat and history.
-      const dialogTab = store.getDialogTab ? store.getDialogTab() : 'settings'
       const chatDraft = typeof store.getChatDraft === 'function' ? store.getChatDraft() : {}
       // Prefill (e.g. "About round N: ") comes from the store draft; once the
       // user edits the field, the local text takes over and the draft is cleared.
@@ -2637,7 +2655,13 @@ window.__ModuleLoader__.load({
           }, copy.askAdvisor),
         ])
       }
-      const chatPane = h('div', { className: 'dsh-adv-chat', key: 'chat' }, [
+      const chatPane = h('div', {
+        className: 'dsh-adv-chat',
+        key: 'chat',
+        role: 'tabpanel',
+        id: DIALOG_TAB_IDS.panel,
+        'aria-labelledby': DIALOG_TAB_IDS.chat,
+      }, [
         h('div', { className: 'dsh-adv-hint', key: 'hint' }, copy.chatHint),
         state.restricted === true ? h('div', { className: 'dsh-adv-warn dsh-adv-restricted-hint', key: 'restricted' }, copy.chatRestrictedHint) : null,
         h('div', { className: 'dsh-adv-chat-list', key: 'list' }, chatMessages.length === 0
@@ -2650,7 +2674,7 @@ window.__ModuleLoader__.load({
               h('div', { className: 'dsh-adv-chat-role', key: 'r' }, `${item.role === 'user' ? copy.chatYou : copy.chatAdvisor}${item.round !== undefined ? ` · #${item.round}` : ''}`),
               h('div', { key: 't' }, String(item.text ?? '')),
             ]))),
-        chatError === undefined ? null : h('div', { className: 'dsh-adv-error', key: 'err' }, `${copy.error}: ${chatError}`),
+        chatError === undefined ? null : h('div', { className: 'dsh-adv-error', key: 'err', role: 'alert', 'aria-atomic': true }, `${copy.error}: ${chatError}`),
         h('textarea', {
           key: 'input',
           className: 'dsh-adv-guidelines-area dsh-adv-chat-input',
@@ -2697,6 +2721,38 @@ window.__ModuleLoader__.load({
         : state.enabled !== true
           ? (current === null || current === undefined ? copy.chatUnavailableBoth : copy.chatUnavailableEnable)
           : copy.chatUnavailableModel
+      // v1.4.3 (UI-27): roving tabindex — only the selected *available* tab is
+      // in the Tab order; the unavailable chat tab is never tabbable. A stale
+      // chat selection falls back to settings when chat is no longer available.
+      const activeDialogTab = dialogTab === 'chat' && chatAvailable ? 'chat' : 'settings'
+      const dialogTabTabbable = activeDialogTab
+      const focusDialogTab = (tab) => {
+        try {
+          const target = typeof document !== 'undefined' ? document.getElementById(DIALOG_TAB_IDS[tab]) : null
+          target?.focus?.()
+        } catch {}
+      }
+      const onDialogTabKeyDown = (currentTab, event) => {
+        const key = event?.key
+        if (key !== 'ArrowLeft' && key !== 'ArrowRight' && key !== 'Home' && key !== 'End') return
+        if (event.defaultPrevented || event.isComposing || event.nativeEvent?.isComposing || event.keyCode === 229) return
+        // UI-27: arrow keys move only between usable tabs, skipping the
+        // unavailable chat tab and wrapping at both ends.
+        const availableTabs = chatAvailable ? ['settings', 'chat'] : ['settings']
+        const currentIndex = availableTabs.indexOf(currentTab)
+        if (currentIndex < 0) return
+        event.preventDefault?.()
+        let targetTab
+        if (key === 'ArrowRight') targetTab = availableTabs[(currentIndex + 1) % availableTabs.length]
+        else if (key === 'ArrowLeft') targetTab = availableTabs[(currentIndex - 1 + availableTabs.length) % availableTabs.length]
+        else if (key === 'Home') targetTab = availableTabs[0]
+        else targetTab = availableTabs[availableTabs.length - 1]
+        if (targetTab !== dialogTab) {
+          setConfirmDisable(false)
+          if (typeof store.setDialogTab === 'function') store.setDialogTab(targetTab)
+        }
+        focusDialogTab(targetTab)
+      }
       const modeLabel = intervention === 'hybrid' ? copy.hybrid : intervention === 'proactive' ? copy.proactive : copy.onDemand
       const currentModelName = current === null || current === undefined ? undefined : resolveDisplayName(state)
       const modelSummaryText = currentModelName === undefined ? copy.pick : currentModelName
@@ -2708,7 +2764,7 @@ window.__ModuleLoader__.load({
       // v1.3.0: exactly one primary action per view — the enable CTA while the
       // advisor is off (the status bar is shared by overview and model view),
       // the requirements save while editing, otherwise Done.
-      const footerPrimary = dialogTab !== 'chat' && !showEnableAction
+      const footerPrimary = activeDialogTab !== 'chat' && !showEnableAction
         && !(dialogView === 'overview' && requirementsEditing && requirementsSectionShown)
       const toggleEnable = () => {
         // v1.1.0: the primary toggle applies to THIS conversation (blank or
@@ -3014,7 +3070,14 @@ window.__ModuleLoader__.load({
         ]),
       ]
 
-      const modelsPane = h('div', { className: 'dsh-adv-body dsh-adv-models', key: 'models', 'data-adv-view': 'models' }, [
+      const modelsPane = h('div', {
+        className: 'dsh-adv-body dsh-adv-models',
+        key: 'models',
+        'data-adv-view': 'models',
+        role: 'tabpanel',
+        id: DIALOG_TAB_IDS.panel,
+        'aria-labelledby': DIALOG_TAB_IDS.settings,
+      }, [
         h('div', { className: 'dsh-adv-models-head', key: 'models-head' }, [
           h('button', {
             key: 'back',
@@ -3291,7 +3354,14 @@ window.__ModuleLoader__.load({
         ])
       }
 
-      const overviewPane = h('div', { className: 'dsh-adv-body dsh-adv-overview', key: 'overview', 'data-adv-view': 'overview' }, [
+      const overviewPane = h('div', {
+        className: 'dsh-adv-body dsh-adv-overview',
+        key: 'overview',
+        'data-adv-view': 'overview',
+        role: 'tabpanel',
+        id: DIALOG_TAB_IDS.panel,
+        'aria-labelledby': DIALOG_TAB_IDS.settings,
+      }, [
         confirmDisable
           ? h('div', { className: 'dsh-adv-disable-confirm', key: 'confirm-disable' }, [
               h('div', { key: 'warn' }, copy.disableMidSessionWarn),
@@ -3421,7 +3491,7 @@ window.__ModuleLoader__.load({
           'aria-label': copy.title,
           tabIndex: -1,
           ref: dialogRef,
-          'data-adv-view': dialogTab === 'chat' ? 'chat' : dialogView,
+          'data-adv-view': activeDialogTab === 'chat' ? 'chat' : dialogView,
         }, [
           h('div', { className: 'dsh-adv-head', key: 'head' }, [
             h('div', { className: 'dsh-adv-head-top', key: 'top' }, [
@@ -3442,41 +3512,50 @@ window.__ModuleLoader__.load({
               ]),
               h('p', { key: 'p', className: 'dsh-adv-head-detail' }, copy.detail),
             ]),
-            state.restricted === true && dialogTab !== 'chat' ? h('div', { className: 'dsh-adv-warn dsh-adv-restricted-hint', key: 'restricted' }, copy.restrictedHint) : null,
+            state.restricted === true && activeDialogTab !== 'chat' ? h('div', { className: 'dsh-adv-warn dsh-adv-restricted-hint', key: 'restricted' }, copy.restrictedHint) : null,
           ]),
-          dialogTab !== 'chat' ? statusBar : null,
-          h('div', { className: 'dsh-adv-tabs', key: 'tabs', role: 'tablist' }, [
+          activeDialogTab !== 'chat' ? statusBar : null,
+          h('div', { className: 'dsh-adv-tabs', key: 'tabs', role: 'tablist', 'aria-label': copy.title }, [
             h('button', {
               key: 'settings',
               type: 'button',
+              id: DIALOG_TAB_IDS.settings,
               role: 'tab',
               className: 'dsh-adv-tab',
-              'aria-selected': dialogTab !== 'chat',
+              'aria-selected': activeDialogTab !== 'chat',
+              'aria-controls': DIALOG_TAB_IDS.panel,
+              tabIndex: dialogTabTabbable === 'settings' ? 0 : -1,
               onClick: () => {
                 setConfirmDisable(false)
                 if (typeof store.setDialogTab === 'function') store.setDialogTab('settings')
               },
+              onKeyDown: (e) => onDialogTabKeyDown('settings', e),
             }, copy.tabSettings),
             h('button', {
               key: 'chat',
               type: 'button',
+              id: DIALOG_TAB_IDS.chat,
               role: 'tab',
               className: 'dsh-adv-tab dsh-adv-chat-tab',
-              'aria-selected': dialogTab === 'chat',
+              'aria-selected': activeDialogTab === 'chat',
+              'aria-controls': DIALOG_TAB_IDS.panel,
               'aria-disabled': chatAvailable ? undefined : 'true',
               'aria-describedby': chatAvailable ? undefined : 'dsh-adv-chat-tab-reason',
+              tabIndex: dialogTabTabbable === 'chat' ? 0 : -1,
               title: chatAvailable ? undefined : chatUnavailableText,
               onClick: () => {
                 if (!chatAvailable) return
                 setConfirmDisable(false)
                 if (typeof store.setDialogTab === 'function') store.setDialogTab('chat')
               },
+              onMouseDown: (e) => { if (!chatAvailable) e.preventDefault?.() },
+              onKeyDown: (e) => onDialogTabKeyDown('chat', e),
             }, copy.tabChat),
           ]),
           !chatAvailable ? h('div', { className: 'dsh-adv-tab-reason', id: 'dsh-adv-chat-tab-reason', key: 'chat-reason' }, chatUnavailableText) : null,
-          dialogTab === 'chat' ? chatPane : (dialogView === 'models' ? modelsPane : overviewPane),
-          error === undefined ? null : h('div', { className: 'dsh-adv-error', key: 'err' }, `${copy.error}: ${error}`),
-          dialogTab !== 'chat' ? h('div', { className: 'dsh-adv-foot', key: 'foot' }, [
+          activeDialogTab === 'chat' ? chatPane : (dialogView === 'models' ? modelsPane : overviewPane),
+          error === undefined ? null : h('div', { className: 'dsh-adv-error', key: 'err', role: 'alert', 'aria-atomic': true }, `${copy.error}: ${error}`),
+          activeDialogTab !== 'chat' ? h('div', { className: 'dsh-adv-foot', key: 'foot' }, [
             h('button', {
               key: 'done',
               type: 'button',

@@ -2164,4 +2164,207 @@ assert.doesNotMatch(englishText, /本任务顾问用量/)
   }
 }
 
+// ---------------------------------------------------------------------------
+// v1.4.3 (UI-27, UI-28): dialog tab / tabpanel semantics, roving tabindex,
+// arrow / Home / End navigation, and alert roles on the async error nodes.
+// ---------------------------------------------------------------------------
+{
+  // UI-28: exactly the two asynchronous error containers are alerts; both stay
+  // conditional and keep the existing `${copy.error}: ...` text.
+  assert.equal((clientSource.match(/className: 'dsh-adv-error'/g) ?? []).length, 2, 'only the two error containers use .dsh-adv-error')
+  assert.equal((clientSource.match(/role: 'alert'/g) ?? []).length, 2, 'only chatError and the dialog error are alerts')
+  assert.ok(clientSource.includes("chatError === undefined ? null : h('div', { className: 'dsh-adv-error', key: 'err', role: 'alert', 'aria-atomic': true }, `${copy.error}: ${chatError}`)"), 'chatError stays conditional and is an atomic alert with unchanged copy')
+  assert.ok(clientSource.includes("error === undefined ? null : h('div', { className: 'dsh-adv-error', key: 'err', role: 'alert', 'aria-atomic': true }, `${copy.error}: ${error}`)"), 'the dialog error stays conditional and is an atomic alert with unchanged copy')
+  assert.equal((clientSource.match(/role: 'tabpanel'/g) ?? []).length, 3, 'overview, models and chat panes carry the tabpanel role')
+  assert.ok(clientSource.includes(")).filter(el => typeof el.tabIndex !== 'number' || el.tabIndex >= 0)"), 'UI-27: the Tab trap ignores tabindex=-1 entries')
+  assert.ok(clientSource.includes("      // v1.4.3 (UI-28): an error belongs to the pane that showed it; clear it\n      // when the tab changes so returning cannot re-announce the old alert.\n      useEffect(() => {\n        setError(undefined)\n        setChatError(undefined)\n      }, [dialogTab])"), 'UI-28: switching tabs clears stale errors')
+  assert.ok(clientSource.includes("          setError(undefined)\n          setChatError(undefined)\n          return\n        }\n        if (lastDialogOpenRef.current) return"), 'UI-28: closing the dialog clears stale errors before the next opening')
+
+  const renderDialogPanel = () => {
+    const hostEl = heroReg.component({ ...heroReg.opts.inject('blank-adv') }).children[1]
+    return hostEl.type(hostEl.props)
+  }
+  const tabById = (panel, id) => findNode(panel, n => n.props?.role === 'tab' && n.props.id === id)
+  const tabPanelOf = (panel) => findNode(panel, n => n.props?.role === 'tabpanel')
+  const pressTabKey = (node, key) => {
+    let prevented = false
+    node.props.onKeyDown({ key, preventDefault: () => { prevented = true } })
+    return prevented
+  }
+  const withFocusSpy = (fn) => {
+    const previous = document.getElementById
+    const focused = []
+    document.getElementById = (id) => ({ focus: () => { focused.push(id) } })
+    try {
+      fn(focused)
+    } finally {
+      if (previous === undefined) delete document.getElementById
+      else document.getElementById = previous
+    }
+  }
+
+  // --- chat available: roving tabindex across settings <-> chat ------------
+  await primeDockState('active-adv')
+  store.setDialogTab('settings')
+  store.openDialog('active-adv', null)
+  await new Promise(resolve => setTimeout(resolve, 0))
+  let panel = renderDialogPanel()
+  assert.ok(findNode(panel, n => n.props?.role === 'tablist'), 'the two tabs stay inside a tablist')
+  let settingsTab = tabById(panel, 'dsh-adv-tab-settings')
+  let chatTab = tabById(panel, 'dsh-adv-tab-chat')
+  assert.ok(settingsTab && chatTab, 'both tabs expose stable ids')
+  assert.equal(collectText(settingsTab).join(''), '设置', 'the settings tab label is unchanged')
+  assert.equal(collectText(chatTab).join(''), '追问顾问', 'the chat tab label is unchanged')
+  assert.equal(settingsTab.props['aria-controls'], 'dsh-adv-tabpanel')
+  assert.equal(chatTab.props['aria-controls'], 'dsh-adv-tabpanel')
+  let tabpanel = tabPanelOf(panel)
+  assert.ok(tabpanel, 'the settings pane is a tabpanel')
+  assert.equal(tabpanel.props.id, 'dsh-adv-tabpanel', 'the tabpanel id matches aria-controls')
+  assert.equal(tabpanel.props['aria-labelledby'], 'dsh-adv-tab-settings', 'the settings tabpanel is labelled by the settings tab')
+  assert.equal(settingsTab.props['aria-selected'], true)
+  assert.equal(settingsTab.props.tabIndex, 0, 'the selected settings tab is in the Tab order')
+  assert.equal(chatTab.props['aria-selected'], false)
+  assert.equal(chatTab.props.tabIndex, -1, 'an unselected enabled tab is not in the Tab order')
+  assert.equal(chatTab.props['aria-disabled'], undefined, 'the enabled chat tab is not aria-disabled')
+
+  // The model-picker view stays inside the same tabpanel contract.
+  findNode(panel, n => n.props?.className === 'dsh-adv-model-row').props.onClick()
+  assert.equal(store.getDialogView(), 'models')
+  panel = renderDialogPanel()
+  tabpanel = tabPanelOf(panel)
+  assert.ok(tabpanel && tabpanel.props['data-adv-view'] === 'models', 'the model view is still the settings tabpanel')
+  assert.equal(tabpanel.props.id, 'dsh-adv-tabpanel')
+  assert.equal(tabpanel.props['aria-labelledby'], 'dsh-adv-tab-settings')
+  findNode(panel, n => n.props?.['data-adv-back'] === true).props.onClick()
+  assert.equal(store.getDialogView(), 'overview')
+  panel = renderDialogPanel()
+
+  // ArrowRight: settings -> chat, focus follows to the chat tab.
+  settingsTab = tabById(panel, 'dsh-adv-tab-settings')
+  withFocusSpy((focused) => {
+    assert.equal(pressTabKey(settingsTab, 'ArrowRight'), true, 'ArrowRight is consumed on the tab')
+    assert.equal(store.getDialogTab(), 'chat', 'ArrowRight selects the chat tab when it is available')
+    assert.deepEqual([...focused], ['dsh-adv-tab-chat'], 'focus moves to the target tab')
+  })
+  panel = renderDialogPanel()
+  settingsTab = tabById(panel, 'dsh-adv-tab-settings')
+  chatTab = tabById(panel, 'dsh-adv-tab-chat')
+  tabpanel = tabPanelOf(panel)
+  assert.equal(settingsTab.props['aria-selected'], false)
+  assert.equal(settingsTab.props.tabIndex, -1, 'the unselected settings tab leaves the Tab order')
+  assert.equal(chatTab.props['aria-selected'], true)
+  assert.equal(chatTab.props.tabIndex, 0, 'the selected chat tab enters the Tab order')
+  assert.match(tabpanel.props.className, /dsh-adv-chat/, 'the chat pane itself is the tabpanel')
+  assert.equal(tabpanel.props.id, 'dsh-adv-tabpanel')
+  assert.equal(tabpanel.props['aria-labelledby'], 'dsh-adv-tab-chat', 'the panel is labelled by the currently selected tab')
+
+  // ArrowRight from the last available tab wraps to settings.
+  withFocusSpy((focused) => {
+    assert.equal(pressTabKey(chatTab, 'ArrowRight'), true)
+    assert.equal(store.getDialogTab(), 'settings', 'ArrowRight wraps from chat to settings')
+    assert.deepEqual([...focused], ['dsh-adv-tab-settings'])
+  })
+  panel = renderDialogPanel()
+
+  // ArrowLeft from the first available tab wraps back to chat.
+  withFocusSpy((focused) => {
+    assert.equal(pressTabKey(tabById(panel, 'dsh-adv-tab-settings'), 'ArrowLeft'), true)
+    assert.equal(store.getDialogTab(), 'chat', 'ArrowLeft wraps from settings to chat')
+    assert.deepEqual([...focused], ['dsh-adv-tab-chat'])
+  })
+  panel = renderDialogPanel()
+
+  // ArrowLeft from chat moves to settings.
+  withFocusSpy((focused) => {
+    assert.equal(pressTabKey(tabById(panel, 'dsh-adv-tab-chat'), 'ArrowLeft'), true)
+    assert.equal(store.getDialogTab(), 'settings', 'ArrowLeft moves from chat back to settings')
+    assert.deepEqual([...focused], ['dsh-adv-tab-settings'])
+  })
+  panel = renderDialogPanel()
+
+  // End: settings -> chat; Home: chat -> settings.
+  withFocusSpy((focused) => {
+    assert.equal(pressTabKey(tabById(panel, 'dsh-adv-tab-settings'), 'End'), true)
+    assert.equal(store.getDialogTab(), 'chat', 'End selects the last available tab')
+    assert.deepEqual([...focused], ['dsh-adv-tab-chat'])
+  })
+  panel = renderDialogPanel()
+  withFocusSpy((focused) => {
+    assert.equal(pressTabKey(tabById(panel, 'dsh-adv-tab-chat'), 'Home'), true)
+    assert.equal(store.getDialogTab(), 'settings', 'Home selects the first available tab')
+    assert.deepEqual([...focused], ['dsh-adv-tab-settings'])
+  })
+  panel = renderDialogPanel()
+
+  // Home on the first tab and End on the last tab are no-ops for the store.
+  assert.equal(pressTabKey(tabById(panel, 'dsh-adv-tab-settings'), 'Home'), true)
+  assert.equal(store.getDialogTab(), 'settings', 'Home on settings keeps settings')
+  assert.equal(pressTabKey(tabById(panel, 'dsh-adv-tab-settings'), 'End'), true)
+  assert.equal(store.getDialogTab(), 'chat')
+  panel = renderDialogPanel()
+  assert.equal(pressTabKey(tabById(panel, 'dsh-adv-tab-chat'), 'End'), true)
+  assert.equal(store.getDialogTab(), 'chat', 'End on chat keeps chat')
+
+  // Existing click behaviour is unchanged for both tabs.
+  panel = renderDialogPanel()
+  tabById(panel, 'dsh-adv-tab-settings').props.onClick()
+  assert.equal(store.getDialogTab(), 'settings', 'clicking the settings tab still switches')
+  panel = renderDialogPanel()
+  tabById(panel, 'dsh-adv-tab-chat').props.onClick()
+  assert.equal(store.getDialogTab(), 'chat', 'clicking the enabled chat tab still switches')
+  store.closeDialog()
+  store.setDialogTab('settings')
+
+  // --- chat unavailable: arrow keys only move among usable tabs ------------
+  await primeDockState('disabled-adv')
+  store.openDialog('disabled-adv', null)
+  await new Promise(resolve => setTimeout(resolve, 0))
+  panel = renderDialogPanel()
+  settingsTab = tabById(panel, 'dsh-adv-tab-settings')
+  chatTab = tabById(panel, 'dsh-adv-tab-chat')
+  assert.equal(chatTab.props.tabIndex, -1, 'the unavailable chat tab is never in the Tab order')
+  assert.equal(chatTab.props['aria-disabled'], 'true', 'the unavailable chat tab keeps aria-disabled')
+  assert.equal(chatTab.props['aria-describedby'], 'dsh-adv-chat-tab-reason', 'the unavailable chat tab keeps its visible reason')
+  assert.equal(chatTab.props['aria-selected'], false)
+  assert.equal(settingsTab.props.tabIndex, 0, 'settings stays the only tabbable tab')
+  assert.equal(settingsTab.props['aria-controls'], 'dsh-adv-tabpanel')
+  assert.equal(chatTab.props['aria-controls'], 'dsh-adv-tabpanel')
+  assert.equal(tabPanelOf(panel).props['aria-labelledby'], 'dsh-adv-tab-settings')
+  assert.ok(findNode(panel, n => n.props?.id === 'dsh-adv-chat-tab-reason'), 'the reason node still exists')
+
+  for (const key of ['ArrowRight', 'ArrowLeft', 'Home', 'End']) {
+    withFocusSpy((focused) => {
+      assert.equal(pressTabKey(settingsTab, key), true, `${key} is still handled on the usable settings tab`)
+      assert.equal(store.getDialogTab(), 'settings', `${key} skips the unavailable chat tab`)
+      assert.deepEqual([...focused], ['dsh-adv-tab-settings'], `${key} keeps focus on the only usable tab`)
+    })
+  }
+  // UI-27 follow-up: a stale chat selection is rendered as settings while chat
+  // is unavailable, so aria-selected / tabIndex / pane / panel label agree.
+  let chatMousePrevented = false
+  chatTab.props.onMouseDown({ preventDefault: () => { chatMousePrevented = true } })
+  assert.equal(chatMousePrevented, true, 'mousedown on the unavailable chat tab is cancelled so it cannot take focus')
+  store.setDialogTab('chat')
+  panel = renderDialogPanel()
+  assert.equal(store.getDialogTab(), 'chat', 'the store can still hold a stale chat selection')
+  assert.equal(tabById(panel, 'dsh-adv-tab-settings').props['aria-selected'], true, 'a stale chat selection falls back to selected settings')
+  assert.equal(tabById(panel, 'dsh-adv-tab-settings').props.tabIndex, 0, 'settings stays tabbable for a stale selection')
+  assert.equal(tabById(panel, 'dsh-adv-tab-chat').props['aria-selected'], false, 'the unavailable chat tab never claims selection')
+  assert.equal(tabById(panel, 'dsh-adv-tab-chat').props.tabIndex, -1, 'the unavailable chat tab never enters the Tab order')
+  assert.equal(tabPanelOf(panel).props['data-adv-view'], 'overview', 'a stale chat selection still renders the settings overview')
+  assert.equal(tabPanelOf(panel).props['aria-labelledby'], 'dsh-adv-tab-settings', 'the panel label follows the effective tab')
+  store.setDialogTab('settings')
+  panel = renderDialogPanel()
+  // Even a synthetic key event on the unavailable tab cannot move selection.
+  let disabledPrevented = false
+  chatTab.props.onKeyDown({ key: 'ArrowLeft', preventDefault: () => { disabledPrevented = true } })
+  assert.equal(disabledPrevented, false, 'the unavailable tab does not claim arrow keys')
+  assert.equal(store.getDialogTab(), 'settings', 'the unavailable tab cannot be selected by keyboard')
+  chatTab.props.onClick()
+  assert.equal(store.getDialogTab(), 'settings', 'clicking the unavailable tab still does not switch')
+  store.closeDialog()
+  store.setDialogTab('settings')
+  await new Promise(resolve => setTimeout(resolve, 0))
+}
+
 console.log('advisor-mode client tests passed')

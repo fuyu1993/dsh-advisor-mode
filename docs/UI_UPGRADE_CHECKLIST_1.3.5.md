@@ -5,7 +5,7 @@
 > 依据：[`client.js`](../client.js) 的 CSS / JSX、`docs/assets/ui-v1.3.4/` 的 24 张实拍，以及 DSH 0.3.0-rc.4 的主题 token 值（v1.4.0 起按 DSH 0.4.* 复测）  
 > 相关计划：[第二轮 1.3.5 + 1.4.0 ~ 1.4.3 UI 升级计划](./UI_UPGRADE_PLAN_1.3.5.md)  
 > 相关前情：[第一轮 UI 建议清单（UI-01 ~ UI-22，全部已完成）](./UI_OPTIMIZATION_CHECKLIST.md)  
-> 状态：**v1.3.5 已发布（UI-23，2026-12-21，commit `c926801`，tag `v1.3.5`，npm `@fuyu1993/dsh-advisor-mode@1.3.5` 为 `latest`）**；**v1.4.0 已发布（UI-24 + DSH 0.4.* 适配，2026-12-25，tag `v1.4.0` · commit `2a034b9` · npm `@fuyu1993/dsh-advisor-mode@1.4.0` 为 `latest`）**；**v1.4.1 已发布（UI-25，2026-12-25，tag `v1.4.1` · commit `33e75a7` · npm `@fuyu1993/dsh-advisor-mode@1.4.1` 为 `latest`）**；**v1.4.2 已发布（UI-26，2026-12-25，tag `v1.4.2` · commit `920c5dc` · npm `@fuyu1993/dsh-advisor-mode@1.4.2` 为 `latest`）**；UI-27 ~ UI-28 待实施，`- [x]` 只在真正做完并写明版本后才改  
+> 状态：**v1.3.5 已发布（UI-23，2026-12-21，commit `c926801`，tag `v1.3.5`，npm `@fuyu1993/dsh-advisor-mode@1.3.5` 为 `latest`）**；**v1.4.0 已发布（UI-24 + DSH 0.4.* 适配，2026-12-25，tag `v1.4.0` · commit `2a034b9` · npm `@fuyu1993/dsh-advisor-mode@1.4.0` 为 `latest`）**；**v1.4.1 已发布（UI-25，2026-12-25，tag `v1.4.1` · commit `33e75a7` · npm `@fuyu1993/dsh-advisor-mode@1.4.1` 为 `latest`）**；**v1.4.2 已发布（UI-26，2026-12-25，tag `v1.4.2` · commit `920c5dc` · npm `@fuyu1993/dsh-advisor-mode@1.4.2` 为 `latest`）**；**v1.4.3 已实现（UI-27、UI-28，2026-12-25，待发布）**，`- [x]` 只在真正做完并写明版本后才改  
 > 版本线（2026-12-25 修订）：原 `v1.3.6` ~ `v1.3.9` 顺延为 `v1.4.0` ~ `v1.4.3`；`v1.4.0` 同时适配 DSH 0.4.*（工程项，不占 UI-ID，见计划）。
 
 **版本归属速查**
@@ -82,19 +82,23 @@
   - **验证（2026-12-25 · DSH 0.4.0-alpha.1）**：`npm test`（23 套件）、`npm run typecheck`、`npm run check:preset` 通过；`test/client.test.mjs` recent fixture 扩为 6 条（有 / 无 body、noConcerns、severity none、round0）并断言 summary 文本叶 1 次 / action group 1 / 2 feedback + 1 followup（仅可表态轮）/ 无 summary 内 button / actions 在 details 外 / 旧重复块不存在；`test/client-v010.test.mjs` 扩采纳 / 忽略禁用态 / 追问回归，`test/v120-packaging.test.mjs` 版本断言 → 1.4.2。真实 DSH 0.4 UI 8/8 checks PASS（内层 details 折叠时 actions 仍 isVisible=true）；截图 `docs/assets/ui-v1.4.2/{before,after}/`（after 4 / before 2），报告 `verify-report.json`。
   - **不做**：不改后端 `/state` 的 `reviews.recent` 或采纳接口；不把交互按钮塞进 `<summary>`。
 
-- [ ] **UI-27 · 设置 / 追问页签补齐 tab / tabpanel 语义与方向键**（S） · v1.4.3
+- [x] **UI-27 · 设置 / 追问页签补齐 tab / tabpanel 语义与方向键**（S） · v1.4.3
   - **来源**：本轮审计新发现（第一轮 UI-21 的 Tab 走查覆盖了焦点环，但没覆盖 tab 语义）。
   - **现状**：两个页签是 `role="tab"`、有 `aria-selected`（[L3398-L3425](../client.js#L3398-L3425)），但没有 `id`、`aria-controls`、`tabIndex`，也没有 ArrowLeft / ArrowRight 切换；[L3427](../client.js#L3427) 的 pane 没有 `role="tabpanel"` 与 `aria-labelledby`。不可用页签用 `aria-disabled` + `aria-describedby` 是有意为之，要保留。
   - **建议**：给 tab / panel 稳定 id，补 `aria-controls` / `aria-labelledby`，内容区加 `role="tabpanel"`；实现 roving tabindex 与 ← / → / Home / End（仅可用页签）；不可用页签不进入可聚焦的假 tab，仍用 `aria-describedby` 读出原因。切换后焦点留在 tab 上，不改变现有 Tab 焦点陷阱与 Escape 逻辑。
   - **验收**：两 tab 有 id / aria-controls，pane 为 tabpanel 且有 aria-labelledby；方向键可切换；未选中 tab 的 tabIndex 为 -1；不可用页签的原因仍可读；Escape 关闭、Tab 焦点环、现有行为断言不回归；`test/client.test.mjs` 增静态 + 行为断言；做一次全量 Tab 走查。
   - **不做**：不重写全站 ARIA；不改变页签可见文案与页面结构。
+  - **实施（v1.4.3）**：`DIALOG_TAB_IDS` 给两个 tab 与 pane 稳定 id；tab 加 `aria-controls` / `tabIndex` / `onKeyDown`，tablist 加 `aria-label`，pane 根节点直接加 `role="tabpanel"` + 动态 `aria-labelledby`。`activeDialogTab` 归一不可用 chat 的陈旧选中；roving 只给选中可用 tab `tabIndex=0`；←/→ 循环、Home/End 取首尾并聚焦目标 tab，忽略 IME / defaultPrevented；不可用 chat 保留 `aria-disabled` + `aria-describedby`，箭头跳过、mousedown preventDefault、click 不切换；焦点陷阱过滤 `tabIndex >= 0`，summary 仍在环内。
+  - **验证（v1.4.3）**：`test/client.test.mjs` 静态 + 行为块全部通过；真实 DSH 0.4 UI 40/40（方向键焦点与 aria 同步、不可用 chat 不可聚焦、首尾 Tab 环绕、Escape 回触发胶囊、全站焦点环可见）；三视图全量 Tab 走查 58 次停靠 / 50 个去重控件。证据 `docs/assets/ui-v1.4.3/verify-report.json`。
 
-- [ ] **UI-28 · 异步错误提示可被读屏播报**（S） · v1.4.3
+- [x] **UI-28 · 异步错误提示可被读屏播报**（S） · v1.4.3
   - **来源**：本轮审计新发现。
   - **现状**：两处错误容器只是普通 `div`：追问面板的 `chatError`（[L2605](../client.js#L2605)）和对话框的 `error`（[L3428](../client.js#L3428)）。它们是异步插进 DOM 的，读屏在保存 / 请求失败时不会主动播报。
   - **建议**：给这两处 `.dsh-adv-error` 加 `role="alert"`（必要时 `aria-atomic=true`），仅在错误出现时渲染；不要给计时 / 进度节点加 live。保持现有可见文案与位置。
   - **验收**：异步错误出现时有可被读屏读出的 alert；错误消失后节点移除；不重复播报；`test/client.test.mjs` 加断言；不改变错误文案。
   - **不做**：不改错误文案；不把 `role="alert"` 扩大到成功提示或状态栏。
+  - **实施（v1.4.3）**：两处 `.dsh-adv-error` 加 `role="alert"` + `aria-atomic="true"`，仍条件渲染且文案不变；关闭弹窗与切换页签时清空 `error` / `chatError`，阻止旧 alert 重挂载；未给计时 / 进度加 live。
+  - **验证（v1.4.3）**：真实 DSH 0.4 UI 中对话框校验错误与追问 HTTP 500 各只插入一次 alert，关闭重开 / 切 tab 后不重播，成功后移除；浅深对比扫描 0 个 <4.5:1；`test/client.test.mjs` 有精确静态分支与 cleanup effect 断言。
 
 ---
 
@@ -125,7 +129,7 @@
 - `v1.4.0`：DSH 0.4.* 适配（工程项，不占 UI-ID）+ UI-24（浅色对比度与状态色）——已发布
 - `v1.4.1`：UI-25（界面英文收口）——已发布
 - `v1.4.2`：UI-26（审阅历史去重）——已发布
-- `v1.4.3`：UI-27、UI-28（对话框无障碍收尾）
+- `v1.4.3`：UI-27、UI-28（对话框无障碍收尾）——已实现，待发布
 - `v1.4.4+`：回滚动池，不预设
 
 ## 仍未立项的候选（滚动池，不承诺）

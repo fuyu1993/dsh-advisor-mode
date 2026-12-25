@@ -4,7 +4,7 @@
 > 版本线：**`v1.3.5` 已发布；原 `v1.3.6` ~ `v1.3.9` 顺延为 `v1.4.0` ~ `v1.4.3`**；其中 `v1.4.0` 适配 DSH 0.4.*；不再发布 `v1.3.6+`。做完这四个版本后回到滚动池，不封版。  
 > 输入清单：[第二轮 UI 升级建议清单（UI-23 ~ UI-28）](./UI_UPGRADE_CHECKLIST_1.3.5.md)  
 > 前情：[第一轮 1.3.* UI 优化计划](./UI_OPTIMIZATION_PLAN.md)（UI-01 ~ UI-22 已在 v1.3.0 ~ v1.3.4 完成）  
-> 状态：**v1.3.5 已发布（UI-23，2026-12-21，tag `v1.3.5` · commit `c926801` · npm `@fuyu1993/dsh-advisor-mode@1.3.5` 为 `latest`）**；**v1.4.0 已发布（2026-12-25，tag `v1.4.0` · commit `2a034b9` · npm `@fuyu1993/dsh-advisor-mode@1.4.0` 为 `latest`；UI-24 + DSH 0.4.* 适配）**；**v1.4.1 已发布（2026-12-25，tag `v1.4.1` · commit `33e75a7` · npm `@fuyu1993/dsh-advisor-mode@1.4.1` 为 `latest`；UI-25）**；**v1.4.2 已发布（2026-12-25，tag `v1.4.2` · commit `920c5dc` · npm `@fuyu1993/dsh-advisor-mode@1.4.2` 为 `latest`；UI-26）**；v1.4.3 尚未开始（进度看板见下）
+> 状态：**v1.3.5 已发布（UI-23，2026-12-21，tag `v1.3.5` · commit `c926801` · npm `@fuyu1993/dsh-advisor-mode@1.3.5` 为 `latest`）**；**v1.4.0 已发布（2026-12-25，tag `v1.4.0` · commit `2a034b9` · npm `@fuyu1993/dsh-advisor-mode@1.4.0` 为 `latest`；UI-24 + DSH 0.4.* 适配）**；**v1.4.1 已发布（2026-12-25，tag `v1.4.1` · commit `33e75a7` · npm `@fuyu1993/dsh-advisor-mode@1.4.1` 为 `latest`；UI-25）**；**v1.4.2 已发布（2026-12-25，tag `v1.4.2` · commit `920c5dc` · npm `@fuyu1993/dsh-advisor-mode@1.4.2` 为 `latest`；UI-26）**；**v1.4.3 已实现（2026-12-25，待发布；UI-27、UI-28）**（进度看板见下）
 
 ## 1. 复盘：v1.3.4 之后还剩什么
 
@@ -48,7 +48,7 @@
 | v1.4.0 | 已发布 | 2026-12-25 | commit `2a034b9` · tag `v1.4.0` · npm `@fuyu1993/dsh-advisor-mode@1.4.0` 为 `latest`（tag 触发 publish workflow 成功，CI 通过；registry time 2026-12-25T05:33:52.167Z）· 截图 `docs/assets/ui-v1.4.0/` |
 | v1.4.1 | 已发布 | 2026-12-25 | commit `33e75a7` · tag `v1.4.1` · npm `@fuyu1993/dsh-advisor-mode@1.4.1` 为 `latest`（tag 触发 publish workflow 成功，CI 通过；registry time 2026-12-25T06:05:03.557Z）· 截图 `docs/assets/ui-v1.4.1/` |
 | v1.4.2 | 已发布 | 2026-12-25 | commit `920c5dc` · tag `v1.4.2` · npm `@fuyu1993/dsh-advisor-mode@1.4.2` 为 `latest`（tag 触发 publish workflow 成功，CI 通过；registry time 2026-12-25T06:31:41.887Z）· 截图 `docs/assets/ui-v1.4.2/` |
-| v1.4.3 | 未开始 | — | 计划：UI-27、UI-28 |
+| v1.4.3 | 已实现，待发布 | 2026-12-25 | UI-27、UI-28；`npm test` 23 套件 / typecheck / check:preset（DSH 0.4.0-alpha.1）通过 · 真实 DSH 0.4 UI 40/40 · 三视图全量 Tab 走查 58 站 / 50 控件、全部焦点环可见 · 证据 `docs/assets/ui-v1.4.3/` · 待 commit / tag |
 | v1.4.4+ | 滚动池 | — | 不预设，回第一轮滚动规则 |
 
 ---
@@ -185,18 +185,27 @@
 
 **目标**：用键盘和读屏的人也能知道「现在在哪个页签」以及「保存失败了」。
 
-- [ ] **UI-27** 设置 / 追问页签补齐 tab / tabpanel 语义与方向键（S）
-- [ ] **UI-28** 异步错误提示可被读屏播报（S）
+- [x] **UI-27** 设置 / 追问页签补齐 tab / tabpanel 语义与方向键（S）
+- [x] **UI-28** 异步错误提示可被读屏播报（S）
 
 **建议顺序**：先做 UI-27 的语义与键盘，再做 UI-28 的 alert 与回归；最后全量 Tab 走查一遍。
 
 **本轮出口**
 
-- [ ] 两个 tab 有稳定 id、`aria-controls`，内容区是 `role="tabpanel"` 并有 `aria-labelledby`；可用 ← / → / Home / End 在可用页签间移动，未选中的 tab 不进入 Tab 序（roving tabindex）。
-- [ ] 不可用的「追问顾问」仍有原因（`aria-describedby`）且不会变成可聚焦的假 tab；Escape 关闭与焦点陷阱（含 summary）不回归。
-- [ ] 两处 `.dsh-adv-error`（追问 / 对话框）有 `role="alert"`，在保存失败或请求失败出现时会被读屏播报，不重复播报。
-- [ ] 补 `test/client.test.mjs` 的静态 + 行为断言（方向键、tabIndex、aria-controls、alert）；做一次 56 个 Tab 站的焦点环复查。
-- [ ] `npm test` 与 `npm run typecheck` 通过。
+- [x] 两个 tab 有稳定 id、`aria-controls`，内容区是 `role="tabpanel"` 并有 `aria-labelledby`；可用 ← / → / Home / End 在可用页签间移动，未选中的 tab 不进入 Tab 序（roving tabindex）。
+- [x] 不可用的「追问顾问」仍有原因（`aria-describedby`）且不会变成可聚焦的假 tab；Escape 关闭与焦点陷阱（含 summary）不回归。
+- [x] 两处 `.dsh-adv-error`（追问 / 对话框）有 `role="alert"`，在保存失败或请求失败出现时会被读屏播报，不重复播报。
+- [x] 补 `test/client.test.mjs` 的静态 + 行为断言（方向键、tabIndex、aria-controls、alert）；做一次 56 个 Tab 站的焦点环复查。
+- [x] `npm test` 与 `npm run typecheck` 通过。
+
+**实施记录（2026-12-25 · v1.4.3）**
+
+- **页签语义**：新增 `DIALOG_TAB_IDS`（`dsh-adv-tab-settings` / `dsh-adv-tab-chat` / `dsh-adv-tabpanel`）；两个 tab 补 `id`、`aria-controls`、`tabIndex` 与 `onKeyDown`，三个 pane（overview / models / chat）直接复用原根节点加 `role="tabpanel"`、`id`、`aria-labelledby`，tablist 加 `aria-label`，无新增包装 DOM、无文案变化。roving：`activeDialogTab = dialogTab === "chat" && chatAvailable ? "chat" : "settings"`，仅选中可用 tab `tabIndex=0`；`ArrowLeft/ArrowRight` 循环、`Home/End` 取首尾，忽略 `defaultPrevented` / IME（含 `nativeEvent.isComposing`），切换时执行原有 `setConfirmDisable(false)` + `store.setDialogTab` 并把焦点移到目标 tab。不可用 chat 永远 `-1`，保留 `aria-disabled` / `aria-describedby`，新增 mousedown `preventDefault`；陈旧 chat 选中按 settings 渲染。窗口焦点陷阱候选过滤 `tabIndex >= 0`，`summary` 保留。
+- **错误播报**：chatError 与对话框 error 两处 `.dsh-adv-error` 加 `role="alert"` + `aria-atomic="true"`，条件渲染与 `${copy.error}: ...` 文案不变，无其它 live region。`activeOpen` 变 false 时和 `dialogTab` 变更时清空 `error` / `chatError`，避免关闭重开或切回时旧 alert 再次挂载播报。
+- **测试**：`test/client.test.mjs` v1.4.3 静态 + 行为块覆盖上述语义 / 键盘 / 不可用页签 / 陈旧选择 / trap 过滤 / 两处 alert 与 cleanup effect；`test/v120-packaging.test.mjs` 版本断言 → 1.4.3。`npm test` 23 套件、`npm run typecheck`、`npm run check:preset`（DSH 0.4.0-alpha.1）通过。
+- **真实 UI 验证**：DSH 0.4.0-alpha.1 Web UI（隔离 `DSH_HOME` + 本地 fake provider）**40/40** 检查通过。空白态 chat 不可聚焦且 reason 可读；可用态 ←/→/Home/End 焦点与 `aria-selected` / `aria-labelledby` / pane 同步；首尾 Tab 环绕、Escape 关闭回触发胶囊、所有站焦点环可见。两处 alert 出现时各只插入一次，`aria-atomic=true`；关闭重开 / 切换页签后不重挂载，成功后移除；浅深对比扫描 0 个 <4.5:1。三视图全量 Tab 走查（设置全部 details 展开 26 / 模型选择 27 / 追问 5）**58 次停靠 / 50 个去重控件**，全部 `ring` 与 `:focus-visible` 为真（覆盖旧 56 站基线；roving 后每个视图少一个未选中 tab 站）。
+- **证据**：`docs/assets/ui-v1.4.3/after/` 9 张（disabled / chat enabled × 浅深、dialog alert × 浅深、chat alert × 浅深、设置全部 details 展开 1 张）与 `docs/assets/ui-v1.4.3/verify-report.json`（40 checks，0 failed）。
+- **状态**：已实现并验证，待 commit / tag / publish（`package.json` 1.4.3）。
 
 **风险 / 不做**
 
