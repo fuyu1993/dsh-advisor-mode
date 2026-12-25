@@ -416,7 +416,8 @@ assert.match(dialogText, /Check the retry path/)
 assert.match(dialogText, /Full advisor reply body\.\nDetailed finding\./)
 assert.match(dialogText, /交付复核/)
 assert.match(dialogText, /阻断/)
-assert.match(dialogText, /in 900 · out 120/)
+assert.match(dialogText, /输入 900 · 输出 120/)
+assert.doesNotMatch(dialogText, /in 900 · out 120/, 'UI-25: Chinese history metadata uses localized input / output labels')
 // NEXT-2: adoption is visible.
 assert.match(dialogText, /采纳率: 1\/2 \(50%\)/)
 assert.match(dialogText, /1 阻断/)
@@ -1949,6 +1950,165 @@ assert.doesNotMatch(englishText, /本任务顾问用量/)
     assert.match(cssRule(selector), new RegExp(`border-color:color-mix\\(in srgb,var\\(--dsw-alias-state-${state}-primary\\) 55%,var\\(--dsw-alias-label-primary\\)\\)`), `${selector} border is >=3:1 in both themes`)
   }
   assert.match(cssRule('.dsh-adv-disable-confirm'), /border:1px solid color-mix\(in srgb,var\(--dsw-alias-state-warn-primary\) 55%,var\(--dsw-alias-label-primary\)\)/)
+}
+
+// ---------------------------------------------------------------------------
+// v1.4.1 (UI-25): structured / localized tool body, localized history units,
+// and the deduplicated follow-up placeholder.
+// ---------------------------------------------------------------------------
+{
+  const richBody = [
+    '先用缓存验证边界，再合并。',
+    '',
+    '不要当作 HTML：<b>bold</b> & <img src=x onerror=alert(1)>',
+    '',
+    'Truncated: reached advisor output token limit; showing written part. · Severity: MAJOR — address this before delivering.',
+    '',
+    'usage: 180 in / 91 out',
+    '',
+    'advisor so far: 2 call(s), 1.2k in (30% cached), 340 out, 12 thinking, 6.9s, ~$0.01*',
+  ].join('\n')
+  const richToolEl = toolViewReg.component({
+    ...toolViewReg.opts.inject('active-adv'),
+    block: {
+      kind: 'tool-result',
+      call: { argsRaw: '{"question":"检查取消路径"}' },
+      content: [{ type: 'text', text: 'Advisor · mock / m4 · round 3 · MAJOR\n\n' + richBody }],
+    },
+    useDisclosure: () => ({ expanded: true, toggle: () => {} }),
+  })
+  const richTool = richToolEl.type(richToolEl.props)
+  assert.equal(richTool.props['data-state'], 'major', 'the header badge still carries the severity')
+  const richText = collectText(richTool).join('')
+  const richPre = findNodes(richTool, n => n.props?.className === 'dsh-adv-tool-pre').at(-1)
+  assert.ok(richPre, 'the advice main text still renders in a pre')
+  assert.equal(collectText(richPre).join(''), '先用缓存验证边界，再合并。\n\n不要当作 HTML：<b>bold</b> & <img src=x onerror=alert(1)>\n\nTruncated: reached advisor output token limit; showing written part.', 'the advice and non-whitelist note stay verbatim')
+  assert.doesNotMatch(richText, /Severity:|usage:|advisor so far:/, 'no protocol English remains in the Chinese tool card')
+  assert.match(richText, /本轮用量: 输入 180 · 输出 91/)
+  assert.match(richText, /本任务顾问用量: 2 次调用 · 输入 1\.2k \(30% 缓存\) · 输出 340 · 思考 12 · 耗时 6\.9s · ~\$0\.01\*/)
+  assert.equal(findNodes(richTool, n => n.props?.className === 'dsh-adv-tool-usage').length, 2, 'round and task usage become two localized rows')
+  assert.equal(findNode(richTool, n => n.type === 'img' || n.type === 'b'), undefined, 'advisor text is never injected as HTML')
+  assert.ok(!clientSource.includes('dangerouslySetInnerHTML'), 'the client never uses raw HTML injection')
+
+  // Whitelist only: a non-protocol line that merely mentions usage stays put.
+  const whitelistToolEl = toolViewReg.component({
+    ...toolViewReg.opts.inject('active-adv'),
+    block: {
+      kind: 'tool-result',
+      call: { argsRaw: '{"question":"?"}' },
+      content: [{ type: 'text', text: 'Advisor · mock / m4 · round 4\n\n正文。\n\nliteral usage: 5 in / 6 out\n\nusage: 5 in / 6 out' }],
+    },
+    useDisclosure: () => ({ expanded: true, toggle: () => {} }),
+  })
+  const whitelistTool = whitelistToolEl.type(whitelistToolEl.props)
+  const whitelistPre = collectText(findNodes(whitelistTool, n => n.props?.className === 'dsh-adv-tool-pre').at(-1)).join('')
+  assert.match(whitelistPre, /literal usage: 5 in \/ 6 out/, 'a line outside the whitelist is preserved verbatim')
+  assert.equal(whitelistPre.includes('\nusage: 5 in / 6 out'), false, 'the bare whitelist protocol line is removed from the pre block')
+  assert.match(collectText(whitelistTool).join(''), /本轮用量: 输入 5 · 输出 6/)
+
+  // Malformed protocol-looking text falls back to the raw body, with no rows.
+  const fallbackRaw = '原样回退。\n\nusage: 1 in / not-a-number out\n\nadvisor so far: malformed'
+  const fallbackEl = toolViewReg.component({
+    ...toolViewReg.opts.inject('active-adv'),
+    block: { kind: 'tool-result', call: { argsRaw: '{"question":"?"}' }, content: [{ type: 'text', text: 'Advisor · mock / m4 · round 5\n\n' + fallbackRaw }] },
+    useDisclosure: () => ({ expanded: true, toggle: () => {} }),
+  })
+  const fallbackTool = fallbackEl.type(fallbackEl.props)
+  const fallbackPre = collectText(findNodes(fallbackTool, n => n.props?.className === 'dsh-adv-tool-pre').at(-1)).join('')
+  assert.equal(fallbackPre, fallbackRaw, 'an unrecognized usage line is left exactly as-is')
+  assert.equal(findNodes(fallbackTool, n => n.props?.className === 'dsh-adv-tool-usage').length, 0)
+
+
+  // Only the trailing protocol footer is parsed: quoted protocol-looking lines
+  // inside advice, followed by more prose, stay verbatim.
+  const quotedAdvice = [
+    '建议正文。',
+    '',
+    'These lines are quoted from the transcript:',
+    'Severity: MAJOR — address this before delivering.',
+    'usage: 180 in / 91 out',
+    'advisor so far: 1 call(s), 180 in, 91 out, 6.9s',
+    '',
+    '更后面的建议正文。',
+  ].join('\n')
+  const quotedBlock = { kind: 'tool-result', call: { argsRaw: '{"question":"?"}' }, content: [{ type: 'text', text: 'Advisor · mock / m4 · round 9 · MAJOR\n\n' + quotedAdvice }] }
+  const quotedToolEl = toolViewReg.component({
+    ...toolViewReg.opts.inject('active-adv'),
+    block: quotedBlock,
+    useDisclosure: () => ({ expanded: true, toggle: () => {} }),
+  })
+  const quotedTool = quotedToolEl.type(quotedToolEl.props)
+  assert.equal(collectText(findNodes(quotedTool, n => n.props?.className === 'dsh-adv-tool-pre').at(-1)).join(''), quotedAdvice, 'quoted protocol lines before more prose are never treated as footer')
+  assert.equal(findNodes(quotedTool, n => n.props?.className === 'dsh-adv-tool-usage').length, 0, 'quoted protocol lines do not produce usage rows')
+
+  const quotedFooterBlock = { kind: 'tool-result', call: { argsRaw: '{"question":"?"}' }, content: [{ type: 'text', text: 'Advisor · mock / m4 · round 9 · MAJOR\n\n' + quotedAdvice + '\n\nusage: 5 in / 6 out\n\nadvisor so far: 2 call(s), 5 in, 6 out' }] }
+  const quotedFooterEl = toolViewReg.component({ ...toolViewReg.opts.inject('active-adv'), block: quotedFooterBlock, useDisclosure: () => ({ expanded: true, toggle: () => {} }) })
+  const quotedFooterTool = quotedFooterEl.type(quotedFooterEl.props)
+  const quotedFooterText = collectText(findNodes(quotedFooterTool, n => n.props?.className === 'dsh-adv-tool-pre').at(-1)).join('')
+  assert.equal(quotedFooterText, quotedAdvice, 'the trailing footer is the only part removed; quoted lines above it survive')
+  assert.match(collectText(quotedFooterTool).join(''), /本轮用量: 输入 5 · 输出 6/)
+
+  // A standalone severity note is removed too; only the header badge carries it.
+  const severityEl = toolViewReg.component({
+    ...toolViewReg.opts.inject('active-adv'),
+    block: { kind: 'tool-result', call: { argsRaw: '{"question":"?"}' }, content: [{ type: 'text', text: 'Advisor · mock / m4 · round 6 · BLOCKER\n\n主文。\n\nSeverity: BLOCKER — do not deliver until this is fixed or verified. The user cannot accept delivery while a blocker is unresolved; fix it, then consult the advisor again.\n\nusage: 0 in / 0 out' }] },
+    useDisclosure: () => ({ expanded: true, toggle: () => {} }),
+  })
+  const severityTool = severityEl.type(severityEl.props)
+  assert.equal(severityTool.props['data-state'], 'blocker')
+  const severityText = collectText(severityTool).join('')
+  assert.doesNotMatch(severityText, /Severity:/)
+  assert.match(severityText, /本轮用量: 输入 0 · 输出 0/)
+
+  // A bare, malformed Severity note is not whitelisted and stays untouched.
+  const badSeverityEl = toolViewReg.component({ ...toolViewReg.opts.inject('active-adv'), block: { kind: 'tool-result', call: { argsRaw: '{"question":"?"}' }, content: [{ type: 'text', text: 'Advisor · mock / m4 · round 7\n\n正文。\n\nSeverity: something else' }] }, useDisclosure: () => ({ expanded: true, toggle: () => {} }) })
+  const badSeverityPre = collectText(findNodes(badSeverityEl.type(badSeverityEl.props), n => n.props?.className === 'dsh-adv-tool-pre').at(-1)).join('')
+  assert.match(badSeverityPre, /Severity: something else/)
+
+  // Chinese placeholder no longer repeats the keys; the footer hint stays.
+  assert.equal(clientSource.includes("chatPlaceholder: '向顾问提问…（Enter 发送"), false)
+  assert.ok(clientSource.includes("chatPlaceholder: '向顾问提问…'"))
+
+  // English: natural labels and the same structured rows; history uses in/out.
+  localeActive = 'en-US'
+  for (const listener of localeListeners) listener()
+  try {
+    const enToolEl = toolViewReg.component({
+      ...toolViewReg.opts.inject('active-adv'),
+      block: { kind: 'tool-result', call: { argsRaw: '{"question":"?"}' }, content: [{ type: 'text', text: 'Advisor · mock / m4 · round 8 · MAJOR\n\nAdvice.\n\nSeverity: MAJOR — address this before delivering.\n\nusage: 180 in / 91 out\n\nadvisor so far: 2 call(s), 1.2k in (30% cached), 340 out, 12 thinking, 6.9s, ~$0.01*' }] },
+      useDisclosure: () => ({ expanded: true, toggle: () => {} }),
+    })
+    const enToolText = collectText(enToolEl.type(enToolEl.props)).join('')
+    assert.match(enToolText, /Round usage: in 180 · out 91/)
+    assert.match(enToolText, /Advisor spend \(this task\): 2 calls · in 1\.2k \(30% cached\) · out 340 · thinking 12 · took 6\.9s · ~\$0\.01\*/)
+    assert.doesNotMatch(enToolText, /本轮用量|次调用|缓存|耗时/)
+    assert.doesNotMatch(enToolText, /Severity:|advisor so far:|usage: 180 in \/ 91 out/)
+
+    // English review history keeps the natural in/out units.
+    await primeDockState('active-adv')
+    const enPillTree = headerReg.component({ ...headerReg.opts.inject('active-adv') })
+    enPillTree.children[0].type(enPillTree.children[0].props).props.onClick()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const enDialogHost = heroReg.component({ ...heroReg.opts.inject('blank-adv') }).children[1]
+    const enDialogPanel = enDialogHost.type(enDialogHost.props)
+    const enDialogText = collectText(enDialogPanel).join('|')
+    assert.match(enDialogText, /in 900 · out 120/)
+    assert.doesNotMatch(enDialogText, /输入 900/)
+
+    // English placeholder is deduped and the footer still carries the key hint.
+    store.setDialogTab('chat')
+    const enChatHost = heroReg.component({ ...heroReg.opts.inject('blank-adv') }).children[1]
+    const enChatPanel = enChatHost.type(enChatHost.props)
+    const enChatInput = findNode(enChatPanel, n => n.type === 'textarea' && n.props?.className?.includes?.('dsh-adv-chat-input'))
+    assert.ok(enChatInput)
+    assert.equal(enChatInput.props.placeholder, 'Ask the advisor…')
+    assert.doesNotMatch(enChatInput.props.placeholder, /Enter|Shift\+Enter/)
+    assert.match(collectText(enChatPanel).join('|'), /Enter sends · Shift\+Enter adds a line/)
+  } finally {
+    localeActive = 'zh-CN'
+    for (const listener of localeListeners) listener()
+    store.closeDialog()
+  }
 }
 
 console.log('advisor-mode client tests passed')

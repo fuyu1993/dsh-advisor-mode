@@ -1,0 +1,74 @@
+{
+  "generatedAt": "2026-12-25T05:54:50.121Z",
+  "checks": {
+    "tool card state major": {
+      "ok": true
+    },
+    "tool body no raw protocol English": {
+      "ok": true,
+      "detail": "咨询顾问\n重要\nshenlan / deepseek-v4.1-flash · round 1 · 取消路径的回归测试是否覆盖了回退路由？\n咨询问题\n取消路径的回归测试是否覆盖了回退路由？\n顾问建议\n建议先为取消路径补一条回归测试，并核对回退路由的受限提示是否始终可见。\n本轮用量: 输入 180 · 输出 91\n本任务顾问用量: 1 次调用 · 输入 180 · 输出 91 · 耗时 6.9s\n采纳\n忽略\n追问"
+    },
+    "tool body shows localized round usage": {
+      "ok": true,
+      "detail": [
+        "本轮用量: 输入 180 · 输出 91",
+        "本任务顾问用量: 1 次调用 · 输入 180 · 输出 91 · 耗时 6.9s"
+      ]
+    },
+    "tool body shows localized task usage": {
+      "ok": true,
+      "detail": [
+        "本轮用量: 输入 180 · 输出 91",
+        "本任务顾问用量: 1 次调用 · 输入 180 · 输出 91 · 耗时 6.9s"
+      ]
+    },
+    "advice main text preserved": {
+      "ok": true
+    },
+    "tool expanded light contrast": {
+      "ok": true,
+      "detail": []
+    },
+    "tool expanded dark contrast": {
+      "ok": true,
+      "detail": []
+    },
+    "history meta is localized": {
+      "ok": true,
+      "detail": "按需咨询 · 重要 · 6.9s · 输入 180 · 输出 91 · deepseek-v4.1-flash"
+    },
+    "chat placeholder is deduped": {
+      "ok": true,
+      "detail": "向顾问提问…"
+    },
+    "chat placeholder has no keyboard hint": {
+      "ok": true
+    },
+    "chat footer key hint appears exactly once": {
+      "ok": true,
+      "detail": 1
+    },
+    "chat light contrast": {
+      "ok": true,
+      "detail": []
+    },
+    "chat dark contrast": {
+      "ok": true,
+      "detail": []
+    }
+  },
+  "tool": {
+    "text": "咨询顾问\n重要\nshenlan / deepseek-v4.1-flash · round 1 · 取消路径的回归测试是否覆盖了回退路由？\n咨询问题\n取消路径的回归测试是否覆盖了回退路由？\n顾问建议\n建议先为取消路径补一条回归测试，并核对回退路由的受限提示是否始终可见。\n本轮用量: 输入 180 · 输出 91\n本任务顾问用量: 1 次调用 · 输入 180 · 输出 91 · 耗时 6.9s\n采纳\n忽略\n追问",
+    "usageRows": [
+      "本轮用量: 输入 180 · 输出 91",
+      "本任务顾问用量: 1 次调用 · 输入 180 · 输出 91 · 耗时 6.9s"
+    ]
+  },
+  "historyText": "顾问设置\n×\n顾问会审阅完整对话（含工具结果与图片），只给建议，不能改写文件或执行命令。\n数据范围\n顾问\n已开启\n·\nDeepSeek V4.1 Flash\n·\n按需咨询\n设置\n追问顾问\n顾问模型\nDeepSeek V4.1 Flash\n更换\n同时设为新对话默认\n跟随全局默认\n介入方式\n按需咨询\n主模型在动手前、卡住时、换方案前、交付前主动咨询\n定期审阅\n隐藏工具，系统按步数自动巡检并在交付前复核\n混合\n保留 consult_advisor 随时主动求助，同时按步数兜底巡检；只读探索权重低，写文件与连续报错会更快触发\n与当前主模型相同，建议换一个不同或更强的模型以获得交叉视角。\n高级与历史\n后台通知\n已关闭\n窗口在后台时，对阻断级建议、顾问熔断与超时发送系统通知。\n本任务顾问用量: 1 次调用 · 输入 180 · 输出 91 · 耗时 6.9s\n本任务审阅: 1 次 · 0 无问题 · 1 建议 · 1 重要\n采纳率: 0/2 (0%)\n审阅历史 (1)\n[1] 建议先为取消路径补一条回归测试，并核对回退路由的受限提示是否始终可见。\n按需咨询 · 重要 · 6.9s · 输入 180 · 输出 91 · deepseek-v4.1-flash\n建议先为取消路径补一条回归测试，并核对回退路由的受限提示是否始终可见。\n[1] 建议先为取消路径补一条回归测试，并核对回退路由的受限提示是否始终可见。\n采纳\n忽略\n追问\n···\n自定义审阅规则\n常用模板\n最小改动\n并发安全\n向后兼容\n安全边界\n保存规则\n完成",
+  "historyMeta": "按需咨询 · 重要 · 6.9s · 输入 180 · 输出 91 · deepseek-v4.1-flash",
+  "chat": {
+    "placeholder": "向顾问提问…",
+    "enterCount": 1,
+    "text": "顾问设置\n×\n顾问会审阅完整对话（含工具结果与图片），只给建议，不能改写文件或执行命令。\n数据范围\n设置\n追问顾问\n直接向顾问提问当前会话的任何问题。顾问会看到主对话的最新转录稿；这里的问答不会写入主对话，也不影响审阅与门禁。\n还没有向顾问提问。问问方案是否靠谱、某个风险是否真实，或请顾问解释上一轮建议。\nEnter 发送 · Shift+Enter 换行\n发送"
+  }
+}

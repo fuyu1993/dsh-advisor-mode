@@ -122,9 +122,17 @@
 - **验证**：`npm test`（23 个测试套件）、`npm run typecheck`、`npm run check:preset`（DSH 0.4.0-alpha.1）通过；`test/client.test.mjs` 新增 UI-24 静态契约，`test/v120-packaging.test.mjs` 版本断言 1.4.0。真实 DSH 0.4.0-alpha.1 Web UI（隔离 `DSH_HOME` + 本地假 OpenAI / 模型目录）`getComputedStyle` 实测：修复前同 7 状态浅色 74 / 227、深色 4 / 228 条启用文本 <4.5:1；修复后同为 0（加工具卡 major / 错误态共 245 条仍 0），最低浅 4.88、深 6.09；6 个视口（1728×1020 / 1280×900 / 1024×600 / 800×480 / 640×450 zoom200 / 390×844 touch@2x）× 浅深 overview 均 0 条 <4.5:1（最低 800×480 浅色 4.82）；focus ring / 状态边线 3.91–11.63。未修项：`aria-disabled` 追问 tab 浅 3.71（WCAG 1.4.3 豁免）、`--dsw-alias-border-l2` 中性 hairline 1.25（归滚动池高对比度 / forced-colors）。审计表 `docs/assets/ui-v1.4.0/contrast.md`；截图 `docs/assets/ui-v1.4.0/{before,after}/`。
 - **状态**：已发布（tag `v1.4.0`；commit `2a034b9`；publish workflow 成功，npm `@fuyu1993/dsh-advisor-mode@1.4.0` 已成为 `latest`）。`package.json` 为 1.4.0。
 
+### v1.4.1：界面英文收口（UI-25）
+
+- **工具卡正文结构化**：新增 `splitAdvisorToolBody` / `parseAdvisorSpend` / `formatTaskSpend` 纯函数，只识别 `tools.js` render 输出的 `Severity: (MINOR|MAJOR|BLOCKER) — …`（含 ` · ` 连接的 note 尾部严重度）、`usage: …`、`advisor so far: …` 行：`Severity` 由头部徽标表达，`usage` 渲染为「本轮用量: 输入 180 · 输出 91」，`advisor so far` 渲染为「本任务顾问用量: 1 次调用 · 输入 180 · 输出 91 · 耗时 6.9s」（缓存 / 思考 / 费用有则保留）；主文与白名单以外的行原样保留，解析失败回退原文，不把顾问文本当 HTML 注入。**未改 `tools.js`**（render / schema / prompts 均未动）。
+- **审阅历史与追问**：中文界面审阅历史元信息 `in / out` → `输入 / 输出`（英文仍自然）；`chatPlaceholder` 去掉重复键位提示（中文「向顾问提问…」/ 英文 "Ask the advisor…"），footer `chatKeyHint` 保留唯一一处，输入框 `aria-label` 不变。
+- **测试**：`test/client.test.mjs` 新增 UI-25 行为契约（完整主文、白名单、畸形回退、组合 note 的 Severity 去除、不注入 HTML、中英双语与审阅历史单位）；`test/client-v010.test.mjs` 更新 placeholder 断言并校验键位提示只出现一次；`test/v120-packaging.test.mjs` 版本断言 1.4.1。23 套件不变。
+- **验证**：`npm test`（23 个测试套件）、`npm run typecheck`、`npm run check:preset` 通过；真实 DSH 0.4.0-alpha.1 Web UI（隔离 `DSH_HOME` + 本地 fake provider）13/13 检查通过：展开 `consult_advisor` 工具卡显示本轮 / 本任务用量且无 `Severity:` / `usage:` / `advisor so far:`；审阅历史显示「输入 180 · 输出 91」；追问 placeholder 为「向顾问提问…」、footer `Enter 发送` 只出现 1 次；工具卡与追问页的浅 / 深文本对比度仍无 <4.5:1。截图 `docs/assets/ui-v1.4.1/{before,after}/`（after 6 张：浅深 × tool-expanded / review-history / chat-placeholder；before 4 张 v1.4.0 状态），验证报告 `docs/assets/ui-v1.4.1/verify-report.json`。
+- **状态**：已实现并验证，**待发布**（`package.json` 为 1.4.1）。
+
 ## 从 v1.0 / v1.1 升级（v1.2.0）
 
-1. 把插件升级/安装到 `1.2.0` 或以上（当前版本 `1.4.0`）并重启 DSH。已有 `~/.dsh/advisor-mode.json` 偏好、已选顾问模型、会话级开关与审阅历史无需迁移；新对话在任意预设中通过输入框模型菜单的「顾问 / Advisor」、首页轻量胶囊或 `/advisor` 一键开启即可。
+1. 把插件升级/安装到 `1.2.0` 或以上（当前版本 `1.4.1`）并重启 DSH。已有 `~/.dsh/advisor-mode.json` 偏好、已选顾问模型、会话级开关与审阅历史无需迁移；新对话在任意预设中通过输入框模型菜单的「顾问 / Advisor」、首页轻量胶囊或 `/advisor` 一键开启即可。
 2. 原先的「顾问模式」预设从默认模式选择器中消失，这是预期行为——不再需要单开一个预设，任意预设都能开启顾问。若你曾把 `advisor` 预设写进自定义配置，也请改回任意常规预设并开启顾问开关。
 3. 只有需要**恢复历史 `agentPreset: 'advisor'` 会话**时，才启用 `legacy-preset.patch.yml`（包内导出名 `@fuyu1993/dsh-advisor-mode/legacy-preset.patch.yml`）：
    - **CLI / 自定义 profile 一次性加载**：把它作为额外补丁层传入，例如

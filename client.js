@@ -174,11 +174,13 @@ window.__ModuleLoader__.load({
           spendOutput: '输出',
           spendCached: '缓存',
           spendElapsed: '耗时',
+          spendThinking: '思考',
           stepPrefix: '第',
           stepSuffix: '步',
           toolTitle: '咨询顾问',
           toolExpandedInput: '咨询问题',
           toolExpandedOutput: '顾问建议',
+          toolRoundUsage: '本轮用量',
           toolBadgeRunning: '审阅中',
           toolBadgeDone: '已回复',
           toolBadgeNone: '无问题',
@@ -191,7 +193,7 @@ window.__ModuleLoader__.load({
           tabChat: '追问顾问',
           chatHint: '直接向顾问提问当前会话的任何问题。顾问会看到主对话的最新转录稿；这里的问答不会写入主对话，也不影响审阅与门禁。',
           chatEmpty: '还没有向顾问提问。问问方案是否靠谱、某个风险是否真实，或请顾问解释上一轮建议。',
-          chatPlaceholder: '向顾问提问…（Enter 发送，Shift+Enter 换行）',
+          chatPlaceholder: '向顾问提问…',
           chatSend: '发送',
           chatClear: '清空对话',
           chatInputLabel: '向顾问追问',
@@ -375,11 +377,13 @@ window.__ModuleLoader__.load({
           spendOutput: 'out',
           spendCached: 'cached',
           spendElapsed: 'took',
+          spendThinking: 'thinking',
           stepPrefix: 'step ',
           stepSuffix: '',
           toolTitle: 'Consulting advisor',
           toolExpandedInput: 'Question',
           toolExpandedOutput: 'Advice',
+          toolRoundUsage: 'Round usage',
           toolBadgeRunning: 'Reviewing',
           toolBadgeDone: 'Answered',
           toolBadgeNone: 'No concerns',
@@ -392,7 +396,7 @@ window.__ModuleLoader__.load({
           tabChat: 'Ask advisor',
           chatHint: 'Ask the advisor directly about this conversation. It sees the latest main transcript; nothing said here is written to the main conversation or affects reviews or gates.',
           chatEmpty: 'No questions yet. Ask whether a plan is sound, whether a risk is real, or ask the advisor to explain earlier advice.',
-          chatPlaceholder: 'Ask the advisor… (Enter sends, Shift+Enter adds a line)',
+          chatPlaceholder: 'Ask the advisor…',
           chatSend: 'Send',
           chatClear: 'Clear conversation',
           chatInputLabel: 'Ask the advisor a follow-up question',
@@ -709,6 +713,7 @@ window.__ModuleLoader__.load({
       .dsh-adv-tool-body{padding:8px 12px 12px;border-top:1px solid var(--dsw-alias-border-l1);display:flex;flex-direction:column;gap:8px}
       .dsh-adv-tool-sec{font-size:12px;font-weight:600;line-height:1.5;color:var(--dsw-alias-label-secondary);margin-bottom:4px}
       .dsh-adv-tool-pre{margin:0;white-space:pre-wrap;word-break:break-word;font-size:13px;line-height:1.5;color:var(--dsw-alias-label-primary)}
+      .dsh-adv-tool-usage{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}
       .dsh-adv-tool>.dsh-adv-tool-actions{padding:0 12px 12px}
       .dsh-adv-id{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       .dsh-adv-radio{position:relative;flex:none;width:16px;height:16px;box-sizing:border-box;border-radius:999px;border:1.5px solid var(--dsw-alias-label-tertiary);background:transparent}
@@ -2879,8 +2884,8 @@ window.__ModuleLoader__.load({
                     triggerLabel(item.kind),
                     badge,
                     typeof item.durationMs === 'number' && item.durationMs > 0 ? `${(item.durationMs / 1000).toFixed(1)}s` : undefined,
-                    typeof item.inputTokens === 'number' ? `in ${item.inputTokens}` : undefined,
-                    typeof item.outputTokens === 'number' ? `out ${item.outputTokens}` : undefined,
+                    typeof item.inputTokens === 'number' ? `${copy.spendInput} ${item.inputTokens}` : undefined,
+                    typeof item.outputTokens === 'number' ? `${copy.spendOutput} ${item.outputTokens}` : undefined,
                     item.model,
                   ].filter(part => part !== undefined && part !== '').join(' · ')
                   return typeof item.body === 'string' && item.body.length > 0
@@ -3802,6 +3807,88 @@ window.__ModuleLoader__.load({
         .join('\n')
     }
 
+    /**
+     * UI-25: parse the fixed `advisor so far:` usage line produced by
+     * state.js usageLine(). Unknown shapes return undefined, so the caller
+     * leaves the line verbatim (fallback to the raw tool output).
+     */
+    function parseAdvisorSpend(text) {
+      const match = /^(\d+) call\(s\), ([\d.]+k?) in(?: \((\d+)% cached\))?, ([\d.]+k?) out(?:, ([\d.]+k?) thinking)?(?:, ([\d.]+)s)?(?:, ~(.+))?$/.exec(text)
+      if (match === null) return undefined
+      return {
+        calls: Number(match[1]),
+        input: match[2],
+        ...(match[3] === undefined ? {} : { cachedPct: Number(match[3]) }),
+        output: match[4],
+        ...(match[5] === undefined ? {} : { thinking: match[5] }),
+        ...(match[6] === undefined ? {} : { seconds: match[6] }),
+        ...(match[7] === undefined ? {} : { cost: match[7] }),
+      }
+    }
+
+    /**
+     * UI-25: split the fixed protocol lines out of a settled consult_advisor
+     * body. Only the three whitelist lines tools.js renders are recognized;
+     * every other line (and any malformed protocol-looking line) stays
+     * verbatim. With no recognized line the raw body is returned unchanged.
+     */
+    function splitAdvisorToolBody(raw) {
+      if (typeof raw !== 'string' || raw.length === 0) return { text: raw ?? '', roundUsage: undefined, taskUsage: undefined }
+      const lines = raw.split('\n')
+      let end = lines.length - 1
+      while (end >= 0 && lines[end].trim() === '') end--
+      let roundUsage
+      let taskUsage
+      let recognized = false
+
+      // tools.js appends the protocol footer in this order: note (which may
+      // end in Severity), usage, spend. Walk backwards over optional blank
+      // lines so only that trailing footer is recognized; any prose after or
+      // between protocol-shaped lines stops the parse and keeps the body raw.
+      if (end >= 0) {
+        const spend = /^\s*advisor so far:\s*(.+?)\s*$/.exec(lines[end])
+        if (spend !== null) {
+          const parsed = parseAdvisorSpend(spend[1])
+          if (parsed !== undefined) {
+            taskUsage = parsed
+            recognized = true
+            end--
+            while (end >= 0 && lines[end].trim() === '') end--
+          }
+        }
+      }
+      if (end >= 0) {
+        const usage = /^\s*usage:\s*(\d+)\s+in\s*\/\s*(\d+)\s+out\s*$/.exec(lines[end])
+        if (usage !== null) {
+          roundUsage = { input: Number(usage[1]), output: Number(usage[2]) }
+          recognized = true
+          end--
+          while (end >= 0 && lines[end].trim() === '') end--
+        }
+      }
+      if (end >= 0) {
+        const severity = /(?:^| · )Severity: (?:MINOR|MAJOR|BLOCKER) — .*$/.exec(lines[end])
+        if (severity !== null) {
+          const before = lines[end].slice(0, severity.index).replace(/\s+$/, '')
+          recognized = true
+          if (before.length > 0) lines[end] = before
+          else end--
+        }
+      }
+      if (!recognized) return { text: raw, roundUsage: undefined, taskUsage: undefined }
+      while (end >= 0 && lines[end].trim() === '') end--
+      return { text: lines.slice(0, end + 1).join('\n').trim(), roundUsage, taskUsage }
+    }
+
+    /** UI-25: localized text for the parsed task usage line. */
+    function formatTaskSpend(usage) {
+      const cached = usage.cachedPct === undefined ? '' : ' (' + usage.cachedPct + '% ' + copy.spendCached + ')'
+      const thinking = usage.thinking === undefined ? '' : ' · ' + copy.spendThinking + ' ' + usage.thinking
+      const elapsed = usage.seconds === undefined ? '' : ' · ' + copy.spendElapsed + ' ' + usage.seconds + 's'
+      const cost = usage.cost === undefined ? '' : ' · ~' + usage.cost
+      return usage.calls + ' ' + copy.spendCalls + ' · ' + copy.spendInput + ' ' + usage.input + cached + ' · ' + copy.spendOutput + ' ' + usage.output + thinking + elapsed + cost
+    }
+
     function AdvisorToolView({ store, ctx, sessionId, block, useDisclosure }) {
       const done = block !== undefined && block !== null && 'kind' in block
       const running = !done
@@ -3867,6 +3954,7 @@ window.__ModuleLoader__.load({
       const bodyText = firstLine.startsWith('Advisor · ')
         ? lines.slice(1).join('\n').trim()
         : rawOut.trim()
+      const parsedBody = splitAdvisorToolBody(bodyText)
       const headerLabel = firstLine.startsWith('Advisor · ')
         ? firstLine.replace(/^Advisor · /, '').replace(/ · (?:BLOCKER|MAJOR|MINOR|NONE)\s*$/i, '')
         : modelName
@@ -3937,7 +4025,17 @@ window.__ModuleLoader__.load({
               bodyText
                 ? h('div', { key: 'a' }, [
                     h('div', { className: 'dsh-adv-tool-sec', key: 'al' }, copy.toolExpandedOutput),
-                    h('pre', { className: 'dsh-adv-tool-pre', key: 'at' }, bodyText),
+                    parsedBody.text
+                      ? h('pre', { className: 'dsh-adv-tool-pre', key: 'at' }, parsedBody.text)
+                      : null,
+                    parsedBody.roundUsage
+                      ? h('div', { className: 'dsh-adv-tool-usage', key: 'ru' },
+                          `${copy.toolRoundUsage}: ${copy.spendInput} ${parsedBody.roundUsage.input} · ${copy.spendOutput} ${parsedBody.roundUsage.output}`)
+                      : null,
+                    parsedBody.taskUsage
+                      ? h('div', { className: 'dsh-adv-tool-usage', key: 'tu' },
+                          `${copy.spendLabel}: ${formatTaskSpend(parsedBody.taskUsage)}`)
+                      : null,
                   ])
                 : null,
             ])
