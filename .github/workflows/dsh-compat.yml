@@ -2,8 +2,8 @@
 #
 # DSH is still pre-1.0: host APIs such as the per-Agent tool registry or the
 # dynamic system-prompt sections can change between releases. This workflow
-# installs the DSH releases behind the npm `latest` and `next` dist-tags on a
-# schedule, runs the full unit suite and the Host mount / DSH 0.3 contract
+# installs the DSH releases behind the npm `latest`, `next` and `alpha`
+# dist-tags on a schedule, runs the full unit suite and the Host mount / DSH 0.4 contract
 # check (`check:preset`) against each, and opens (or updates) a GitHub issue
 # when a tag stops working.
 name: dsh-compat
@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'DSH dist-tag to check (latest or next)'
+        description: 'DSH dist-tag to check (latest, next or alpha)'
         required: false
         default: ''
 
@@ -29,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tag: [latest, next]
+        tag: [latest, next, alpha]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -55,7 +55,7 @@ jobs:
       - name: Unit tests against this DSH
         if: steps.resolve.outputs.version != ''
         run: npm test
-      - name: Host mount & DSH 0.3 contract check
+      - name: Host mount & DSH 0.4 contract check
         if: steps.resolve.outputs.version != ''
         run: npm run check:preset
         env:

@@ -1,5 +1,5 @@
 # Continuous integration: unit tests and the JSDoc typecheck on every push and
-# pull request, plus the Host mount & DSH 0.3 contract check against the DSH
+# pull request, plus the Host mount & DSH 0.4 contract check against the DSH
 # release this package targets.
 #
 # The contract job installs `@deepseek-ai/dsh` from npm rather than using the
@@ -48,7 +48,7 @@ jobs:
       - run: npm run typecheck
 
   preset:
-    name: Host mount & DSH 0.3 contract
+    name: Host mount & DSH 0.4 contract
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -56,13 +56,13 @@ jobs:
         with:
           node-version: '22'
       - name: Install the DSH release this package targets
-        # Same range as `engines.dsh`, so a 0.3.x that breaks the preset is
+        # Same range as `engines.dsh`, so a 0.4.x that breaks the preset is
         # caught before release rather than after.
         run: |
           mkdir -p "$RUNNER_TEMP/dsh-runtime"
           cd "$RUNNER_TEMP/dsh-runtime"
           npm init --yes > /dev/null
-          npm install --no-audit --no-fund '@deepseek-ai/dsh@^0.3.0-rc.1'
+          npm install --no-audit --no-fund '@deepseek-ai/dsh@^0.4.0-alpha.1'
       - name: Check the Host mount contract against this DSH
         run: npm run check:preset
         env:

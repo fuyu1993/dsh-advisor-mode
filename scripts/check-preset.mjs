@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * Host mount & DSH 0.3 contract check (v1.2.0 / DECOUPLE-6).
+ * Host mount & DSH 0.4 contract check (v1.2.0 / DECOUPLE-6).
  *
  * v1.1.0 moved the advisor runtime to the Host level and v1.2.0 removed the
  * default `advisor` agent preset (with its copy of Standard's 24 plugin rows).
@@ -14,7 +14,7 @@
  *   3. package exports / published `files` include both patch files and point
  *      at existing entry points, and `dsh.bundle.patch` auto-loads only the
  *      default Host patch;
- *   4. the DSH 0.3 core services the Host runtime relies on resolve and expose
+ *   4. the DSH 0.4 core services the Host runtime relies on resolve and expose
  *      the primitives it uses (`tools`, `AgentToolRegistry`, `systemPrompt`
  *      dynamic sections with retirement, and the preset loader).
  *
@@ -227,7 +227,7 @@ try {
 }
 
 // ---------------------------------------------------------------------------
-// 4. DSH 0.3 core services the Host-level runtime depends on.
+// 4. DSH 0.4 core services the Host-level runtime depends on.
 // ---------------------------------------------------------------------------
 let requireFrom
 try {
@@ -271,4 +271,4 @@ if (failures > 0) {
   console.error(`check:preset: ${failures} problem(s) against ${INSTALL_DIR}`)
   process.exit(1)
 }
-console.log('check:preset: Host-level mount contract (2 rows, no default preset), legacy-preset.patch.yml, package exports/files, and DSH 0.3 core services hold.')
+console.log('check:preset: Host-level mount contract (2 rows, no default preset), legacy-preset.patch.yml, package exports/files, and DSH 0.4 core services hold.')

@@ -1529,7 +1529,7 @@ assert.doesNotMatch(englishText, /本任务顾问用量/)
   // UI-15: only defined DSH tokens are referenced, and their fallbacks are
   // gone so a misspelled token can no longer hide behind a hard-coded colour.
   assert.ok(!clientSource.includes('state-warning-primary'), 'the non-existent warning token is gone')
-  assert.match(cssRule('.dsh-adv-warn'), /color:var\(--dsw-alias-state-warn-primary\)/)
+  assert.match(cssRule('.dsh-adv-warn'), /color:color-mix\(in srgb,var\(--dsw-alias-state-warn-primary\) 55%,var\(--dsw-alias-label-primary\)\)/, 'v1.4.0 UI-24: the warning label mixes its state colour with label-primary for AA contrast')
   assert.ok(!/var\(--dsw-[a-z0-9-]+,\s*/.test(clientSource), 'defined DSH tokens carry no hard-coded fallback')
 
   // -------------------------------------------------------------------------
@@ -1681,10 +1681,10 @@ assert.doesNotMatch(englishText, /本任务顾问用量/)
   // UI-20: a 2px semantic stripe, conclusion badge, running spinner/skeleton
   // and actions that are outside the collapsed advice body.
   assert.match(cssRule('.dsh-adv-tool'), /border-left:2px solid var\(--dsw-alias-border-l1\)/, 'advisor cards get a left semantic stripe')
-  assert.match(cssRule('.dsh-adv-tool[data-state=running]'), /border-left-color:var\(--dsw-alias-state-business-primary\)/)
-  assert.match(cssRule('.dsh-adv-tool[data-state=blocker],.dsh-adv-tool[data-state=unavailable]'), /border-left-color:var\(--dsw-alias-state-error-primary\)/)
-  assert.match(cssRule('.dsh-adv-tool[data-state=major],.dsh-adv-tool[data-state=minor]'), /border-left-color:var\(--dsw-alias-state-warn-primary\)/)
-  assert.match(cssRule('.dsh-adv-tool[data-state=none]'), /border-left-color:var\(--dsw-alias-state-success-primary\)/)
+  assert.match(cssRule('.dsh-adv-tool[data-state=running]'), /border-left-color:color-mix\(in srgb,var\(--dsw-alias-state-business-primary\) 55%,var\(--dsw-alias-label-primary\)\)/)
+  assert.match(cssRule('.dsh-adv-tool[data-state=blocker],.dsh-adv-tool[data-state=unavailable]'), /border-left-color:color-mix\(in srgb,var\(--dsw-alias-state-error-primary\) 55%,var\(--dsw-alias-label-primary\)\)/)
+  assert.match(cssRule('.dsh-adv-tool[data-state=major],.dsh-adv-tool[data-state=minor]'), /border-left-color:color-mix\(in srgb,var\(--dsw-alias-state-warn-primary\) 55%,var\(--dsw-alias-label-primary\)\)/)
+  assert.match(cssRule('.dsh-adv-tool[data-state=none]'), /border-left-color:color-mix\(in srgb,var\(--dsw-alias-state-success-primary\) 55%,var\(--dsw-alias-label-primary\)\)/)
   assert.match(cssRule('.dsh-adv-tool-badge'), /min-height:24px/, 'the conclusion badge is a compact pill')
   assert.match(cssRule('.dsh-adv-tool-badge'), /font-size:12px/)
   for (const selector of ['.dsh-adv-tool[data-state=running] .dsh-adv-tool-badge', '.dsh-adv-tool[data-state=blocker] .dsh-adv-tool-badge,.dsh-adv-tool[data-state=unavailable] .dsh-adv-tool-badge', '.dsh-adv-tool[data-state=major] .dsh-adv-tool-badge,.dsh-adv-tool[data-state=minor] .dsh-adv-tool-badge', '.dsh-adv-tool[data-state=none] .dsh-adv-tool-badge']) {
@@ -1860,6 +1860,95 @@ assert.doesNotMatch(englishText, /本任务顾问用量/)
   assert.match(mainText135, /混合/)
   assert.match(mainText135, /每 10 步/)
   store.closeDialog()
+}
+
+
+
+// ---------------------------------------------------------------------------
+// v1.4.0 (UI-24) static contracts: AA text colour and >=3:1 state edges.
+// ---------------------------------------------------------------------------
+{
+  const cssRule = (selector) => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const match = new RegExp(`(?:^|\\n)\\s*${escaped}\\{([^}]*)\\}`).exec(clientSource)
+    assert.ok(match, `missing CSS rule: ${selector}`)
+    return match[1]
+  }
+  const mix = (state, pct = 55) => new RegExp(`color:color-mix\\(in srgb,var\\(--dsw-alias-state-${state}-primary\\) ${pct}%,var\\(--dsw-alias-label-primary\\)\\)`)
+
+  // Weak informational text switches from label-tertiary to label-secondary.
+  // Every selector below renders 12–14px text on the dialog surface.
+  for (const selector of [
+    '.dsh-adv-hint',
+    '.dsh-adv-tab-reason',
+    '.dsh-adv-model-row-action',
+    '.dsh-adv-recent-title',
+    '.dsh-adv-search-meta',
+    '.dsh-adv-group h3',
+    '.dsh-adv-recent',
+    '.dsh-adv-recent-meta',
+    '.dsh-adv-tool-sec',
+    '.dsh-adv-id',
+    '.dsh-adv-spend',
+    '.dsh-adv-chips-label',
+    '.dsh-adv-efforts-lbl',
+    '.dsh-adv-chat-role',
+    '.dsh-adv-notify-status',
+    '.dsh-adv-action-done',
+    '.dsh-adv-menu-val',
+    '.dsh-adv-status-sep',
+  ]) {
+    const rule = cssRule(selector)
+    assert.match(rule, /color:var\(--dsw-alias-label-secondary\)/, `${selector} uses the AA-safe secondary label color`)
+    assert.doesNotMatch(rule, /color:var\(--dsw-alias-label-tertiary\)/, `${selector} no longer uses low-contrast tertiary text`)
+  }
+  // Only icons and the aria-disabled tab may still use label-tertiary as color.
+  const tertiaryText = [...clientSource.matchAll(/^(?!.*aria-disabled.*)\s*([^{}\n]+)\{[^}]*color:var\(--dsw-alias-label-tertiary\)/gm)]
+    .map(m => m[1].trim())
+    .filter(s => !/icon|vision-mark|empty-icon/.test(s))
+  assert.deepEqual(tertiaryText, [], 'no informative text is left on label-tertiary')
+
+  // Semantic text uses the existing 55% state + label-primary mix on light and dark.
+  assert.match(cssRule('.dsh-adv-warn'), mix('warn'))
+  assert.match(cssRule('.dsh-adv-error'), mix('error'))
+  assert.match(cssRule('.dsh-adv-scope-link'), mix('business'))
+  assert.match(cssRule('.dsh-adv-statusbar[data-enabled=true] .dsh-adv-status-state'), mix('business'))
+  assert.match(cssRule('.dsh-adv-badge[data-warn=true]'), mix('warn', 50), 'the warn badge deepens to 50% so it stays >=4.5:1 on a keyboard-highlighted row')
+  assert.match(cssRule('.dsh-adv-chip[aria-pressed=true]'), mix('business'))
+  assert.match(cssRule('.dsh-adv-effort-btn[aria-pressed=true]'), mix('business'))
+  assert.match(cssRule('.dsh-adv-action-btn[data-kind=adopt]'), mix('success'))
+
+  // No raw state token is used as a text color: raw state colors can be <3:1 on light.
+  assert.doesNotMatch(clientSource, /(?:^|[;{])color:var\(--dsw-alias-state-/, 'state text colors always mix with label-primary')
+  // Selected chip / effort keep the full business border (>=3:1 on their tint).
+  for (const selector of ['.dsh-adv-chip[aria-pressed=true]', '.dsh-adv-effort-btn[aria-pressed=true]']) {
+    assert.match(cssRule(selector), /border-color:var\(--dsw-alias-state-business-primary\)/, `${selector} border uses the selected state color`)
+  }
+  // Other state borders need the opaque 55% mix to clear 3:1 in both themes.
+  for (const [selector, state] of [
+    ['.dsh-adv-action-btn[data-kind=adopt]', 'success'],
+    ['.dsh-adv-badge[data-warn=true]', 'warn'],
+    ['.dsh-adv-pill[data-state=on]', 'business'],
+  ]) {
+    assert.match(cssRule(selector), new RegExp(`border-color:color-mix\\(in srgb,var\\(--dsw-alias-state-${state}-primary\\) 55%,var\\(--dsw-alias-label-primary\\)\\)`), `${selector} border is >=3:1 in both themes`)
+  }
+  // State borders on the dock are opaque 55% mixes too (not the old faint alpha edge).
+  for (const selector of [
+    '.dsh-adv-dock[data-state=no_concerns]',
+    '.dsh-adv-dock[data-state=unavailable]',
+    '.dsh-adv-dock[data-state=advice]',
+    '.dsh-adv-dock[data-state=blocker]',
+  ]) assert.match(cssRule(selector), /border-color:color-mix\(in srgb,var\(--dsw-alias-state-(?:success|error|warn)-primary\) 55%,var\(--dsw-alias-label-primary\)\)/)
+  // Tool-badge borders and the disable-confirm border use the same opaque 55% mix.
+  for (const [selector, state] of [
+    ['.dsh-adv-tool[data-state=running] .dsh-adv-tool-badge', 'business'],
+    ['.dsh-adv-tool[data-state=blocker] .dsh-adv-tool-badge,.dsh-adv-tool[data-state=unavailable] .dsh-adv-tool-badge', 'error'],
+    ['.dsh-adv-tool[data-state=major] .dsh-adv-tool-badge,.dsh-adv-tool[data-state=minor] .dsh-adv-tool-badge', 'warn'],
+    ['.dsh-adv-tool[data-state=none] .dsh-adv-tool-badge', 'success'],
+  ]) {
+    assert.match(cssRule(selector), new RegExp(`border-color:color-mix\\(in srgb,var\\(--dsw-alias-state-${state}-primary\\) 55%,var\\(--dsw-alias-label-primary\\)\\)`), `${selector} border is >=3:1 in both themes`)
+  }
+  assert.match(cssRule('.dsh-adv-disable-confirm'), /border:1px solid color-mix\(in srgb,var\(--dsw-alias-state-warn-primary\) 55%,var\(--dsw-alias-label-primary\)\)/)
 }
 
 console.log('advisor-mode client tests passed')

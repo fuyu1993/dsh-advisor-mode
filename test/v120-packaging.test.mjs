@@ -39,7 +39,7 @@ function insertRows(text) {
 }
 
 // ---- 1. default cordis.patch.yml is Host-only ------------------------------
-assert.equal(manifest.version, '1.3.5')
+assert.equal(manifest.version, '1.4.0')
 assert.equal(manifest.dsh?.bundle?.patch, './cordis.patch.yml', 'bundle auto-loads only the Host patch')
 assert.ok(!defaultPatch.includes('preset-advisor'), 'default patch must not register preset-advisor')
 assert.ok(!defaultPatch.includes('@deepseek-ai/dsh-agent-preset'), 'default patch must not register any agent preset')
@@ -179,4 +179,4 @@ const runCheck = (dsh) => execFileSync(process.execPath, [scriptPath], {
 // `advisor` config id matches that expectation path.)
 assert.match(legacyPreset.block, /^\s{8}id:\s*advisor\s*$/m)
 
-console.log('advisor-mode v1.3.5 packaging & migration tests passed')
+console.log('advisor-mode v1.4.0 packaging & migration tests passed')

@@ -1,0 +1,697 @@
+{
+  "capturedAt": "2026-12-25T05:11:10.570Z",
+  "dshVersion": "0.4.0-alpha.1",
+  "method": "getComputedStyle text color / backgroundColor (getComputedStyle borderColor); ancestor backgrounds composited with alpha; WCAG 2.1 relative-luminance contrast; 4.5:1 for 12–14px text; 3:1 for non-text state edges / focus ring.",
+  "thresholds": {
+    "normalText": 4.5,
+    "largeTextOrNonText": 3
+  },
+  "statesScanned": [
+    "overview (advanced collapsed)",
+    "advanced expanded + selected template chip",
+    "models view (selected effort, warn badge)",
+    "chat tab",
+    "running dock",
+    "advice dock",
+    "review history with adopt action",
+    "tool card running / settled / expanded (major)",
+    "validation error"
+  ],
+  "before": {
+    "light": {
+      "records": 233,
+      "enabledRecords": 227,
+      "failingRecords": 74,
+      "failingSelectors": 26,
+      "minContrast": 1.96,
+      "minSample": {
+        "cls": "dsh-adv-btn dsh-adv-btn-sm dsh-adv-action-btn dsh-adv-dock-adopt",
+        "text": "采纳",
+        "color": "rgb(34, 197, 94)",
+        "bg": "rgb(245, 237, 223)",
+        "fontSize": "12px"
+      },
+      "failingClasses": [
+        "dsh-adv-scope-link",
+        "dsh-adv-status-state",
+        "dsh-adv-status-sep",
+        "dsh-adv-status-sep dsh-adv-status-sep-meta",
+        "dsh-adv-tab-reason",
+        "dsh-adv-model-row-action",
+        "dsh-adv-warn",
+        "dsh-adv-notify-status",
+        "dsh-adv-hint",
+        "dsh-adv-recent-title",
+        "dsh-adv-chips-label",
+        "dsh-adv-btn dsh-adv-btn-sm dsh-adv-chip",
+        "dsh-adv-search-meta",
+        "dsh-adv-id",
+        "h3",
+        "dsh-adv-efforts-lbl",
+        "dsh-adv-btn dsh-adv-btn-sm dsh-adv-effort-btn",
+        "dsh-adv-badge",
+        "dsh-adv-hint dsh-adv-chat-keyhint",
+        "dsh-adv-btn dsh-adv-btn-sm dsh-adv-action-btn dsh-adv-dock-adopt",
+        "dsh-adv-spend dsh-adv-spend-line",
+        "dsh-adv-spend",
+        "summary",
+        "dsh-adv-recent-meta",
+        "dsh-adv-recent-entry-title",
+        "dsh-adv-btn dsh-adv-btn-sm dsh-adv-action-btn dsh-adv-feedback-btn"
+      ]
+    },
+    "dark": {
+      "records": 234,
+      "enabledRecords": 228,
+      "failingRecords": 4,
+      "failingSelectors": 3,
+      "minContrast": 4.21,
+      "minSample": {
+        "cls": "dsh-adv-btn dsh-adv-btn-sm dsh-adv-effort-btn",
+        "text": "最高",
+        "color": "rgb(122, 170, 255)",
+        "bg": "rgb(61, 68, 80)",
+        "fontSize": "12px"
+      },
+      "failingClasses": [
+        "dsh-adv-btn dsh-adv-btn-sm dsh-adv-chip",
+        "dsh-adv-btn dsh-adv-btn-sm dsh-adv-effort-btn",
+        "dsh-adv-btn dsh-adv-btn-sm dsh-adv-action-btn dsh-adv-dock-adopt"
+      ]
+    }
+  },
+  "after": {
+    "light": {
+      "records": 251,
+      "enabledRecords": 245,
+      "failingRecords": 0,
+      "failingSelectors": 0,
+      "minContrast": 4.88,
+      "minSample": {
+        "cls": "dsh-adv-mode-card-desc",
+        "text": "主模型在动手前、卡住时、换方案前、交付前主动咨询",
+        "color": "rgb(97, 102, 107)",
+        "bg": "rgb(231, 236, 246)",
+        "fontSize": "12px"
+      },
+      "failingClasses": []
+    },
+    "dark": {
+      "records": 251,
+      "enabledRecords": 245,
+      "failingRecords": 0,
+      "failingSelectors": 0,
+      "minContrast": 6.09,
+      "minSample": {
+        "cls": "dsh-adv-error",
+        "text": "操作失败: 巡检间隔: 1–100",
+        "color": "color(srgb 0.961373 0.635294 0.637059)",
+        "bg": "rgb(53, 54, 56)",
+        "fontSize": "12px"
+      },
+      "failingClasses": []
+    }
+  },
+  "viewportSweep": {
+    "1728x1020": {
+      "light": {
+        "enabled": 37,
+        "bad": 0,
+        "min": 4.88,
+        "minClass": "dsh-adv-mode-card-desc",
+        "shot": "settings-overview-1728x1020-light.png"
+      },
+      "dark": {
+        "enabled": 37,
+        "bad": 0,
+        "min": 6.99,
+        "minClass": "dsh-adv-mode-card-desc",
+        "shot": "settings-overview-1728x1020-dark.png"
+      }
+    },
+    "1280x900": {
+      "light": {
+        "enabled": 37,
+        "bad": 0,
+        "min": 4.88,
+        "minClass": "dsh-adv-mode-card-desc",
+        "shot": "settings-overview-1280x900-light.png"
+      },
+      "dark": {
+        "enabled": 37,
+        "bad": 0,
+        "min": 6.99,
+        "minClass": "dsh-adv-mode-card-desc",
+        "shot": "settings-overview-1280x900-dark.png"
+      }
+    },
+    "1024x600": {
+      "light": {
+        "enabled": 37,
+        "bad": 0,
+        "min": 4.88,
+        "minClass": "dsh-adv-mode-card-desc",
+        "shot": "settings-overview-1024x600-light.png"
+      },
+      "dark": {
+        "enabled": 37,
+        "bad": 0,
+        "min": 6.99,
+        "minClass": "dsh-adv-mode-card-desc",
+        "shot": "settings-overview-1024x600-dark.png"
+      }
+    },
+    "800x480": {
+      "light": {
+        "enabled": 37,
+        "bad": 0,
+        "min": 4.82,
+        "minClass": "dsh-adv-field-label",
+        "shot": "settings-overview-800x480-light.png"
+      },
+      "dark": {
+        "enabled": 37,
+        "bad": 0,
+        "min": 6.26,
+        "minClass": "dsh-adv-field-label",
+        "shot": "settings-overview-800x480-dark.png"
+      }
+    },
+    "640x450-zoom200": {
+      "light": {
+        "enabled": 37,
+        "bad": 0,
+        "min": 4.88,
+        "minClass": "dsh-adv-mode-card-desc",
+        "shot": "settings-overview-640x450-zoom200-light.png"
+      },
+      "dark": {
+        "enabled": 37,
+        "bad": 0,
+        "min": 6.99,
+        "minClass": "dsh-adv-mode-card-desc",
+        "shot": "settings-overview-640x450-zoom200-dark.png"
+      }
+    },
+    "390x844-touch": {
+      "light": {
+        "enabled": 36,
+        "bad": 0,
+        "min": 4.88,
+        "minClass": "dsh-adv-mode-card-desc",
+        "shot": "settings-overview-390x844-touch-light.png"
+      },
+      "dark": {
+        "enabled": 36,
+        "bad": 0,
+        "min": 6.99,
+        "minClass": "dsh-adv-mode-card-desc",
+        "shot": "settings-overview-390x844-touch-dark.png"
+      }
+    }
+  },
+  "errorAfter": {
+    "light": {
+      "tag": "div",
+      "cls": "dsh-adv-error",
+      "text": "操作失败: 巡检间隔: 1–100",
+      "color": "color(srgb 0.53549 0.0709804 0.0780392)",
+      "bg": "rgb(245, 246, 247)",
+      "contrast": 8.98,
+      "fontSize": "12px",
+      "fontWeight": "400",
+      "opacity": "1",
+      "disabled": false
+    },
+    "dark": {
+      "tag": "div",
+      "cls": "dsh-adv-error",
+      "text": "操作失败: 巡检间隔: 1–100",
+      "color": "color(srgb 0.961373 0.635294 0.637059)",
+      "bg": "rgb(53, 54, 56)",
+      "contrast": 6.09,
+      "fontSize": "12px",
+      "fontWeight": "400",
+      "opacity": "1",
+      "disabled": false
+    }
+  },
+  "borders": {
+    "overview-light": {
+      ".dsh-adv-pill[data-state=on]": {
+        "count": 1,
+        "text": "顾问 · DeepSeek V4.1 Flash (最高)",
+        "borderTopColor": "color(srgb 0.166667 0.28451 0.533137)",
+        "borderTopWidth": "1px",
+        "borderContrast": 8.71,
+        "borderLeftColor": "color(srgb 0.166667 0.28451 0.533137)",
+        "borderLeftWidth": "1px",
+        "borderLeftContrast": 8.71,
+        "backgroundColor": "color(srgb 0.254902 0.462745 0.901961 / 0.12)",
+        "bgContrast": 1.16,
+        "outlineColor": "color(srgb 0.166667 0.28451 0.533137)",
+        "outlineStyle": "none",
+        "outlineWidth": "3px",
+        "outlineContrast": 8.71,
+        "focusVisible": false
+      },
+      ".dsh-adv-mode-card[aria-checked=true]": {
+        "count": 1,
+        "text": "按需咨询\n主模型在动手前、卡住时、换方案前、交付前主动咨询",
+        "borderTopColor": "rgb(65, 118, 230)",
+        "borderTopWidth": "1px",
+        "borderContrast": 3.91,
+        "borderLeftColor": "rgb(65, 118, 230)",
+        "borderLeftWidth": "1px",
+        "borderLeftContrast": 3.91,
+        "backgroundColor": "color(srgb 0.254902 0.462745 0.901961 / 0.08)",
+        "bgContrast": 1.1,
+        "outlineColor": "rgb(15, 17, 21)",
+        "outlineStyle": "none",
+        "outlineWidth": "3px",
+        "outlineContrast": 17.46,
+        "focusVisible": false
+      },
+      ".dsh-adv-statusbar[data-enabled=true] .dsh-adv-status-dot": {
+        "count": 1,
+        "text": "",
+        "borderTopColor": "rgb(65, 118, 230)",
+        "borderTopWidth": "1px",
+        "borderContrast": 4.23,
+        "borderLeftColor": "rgb(65, 118, 230)",
+        "borderLeftWidth": "1px",
+        "borderLeftContrast": 4.23,
+        "backgroundColor": "rgb(65, 118, 230)",
+        "bgContrast": 4.23,
+        "outlineColor": "rgb(97, 102, 107)",
+        "outlineStyle": "none",
+        "outlineWidth": "3px",
+        "outlineContrast": 5.8,
+        "focusVisible": false
+      },
+      ".dsh-adv-switch[aria-checked=true]": {
+        "count": 1,
+        "text": "",
+        "borderTopColor": "rgb(65, 118, 230)",
+        "borderTopWidth": "1px",
+        "borderContrast": 4.23,
+        "borderLeftColor": "rgb(65, 118, 230)",
+        "borderLeftWidth": "1px",
+        "borderLeftContrast": 4.23,
+        "backgroundColor": "rgb(65, 118, 230)",
+        "bgContrast": 4.23,
+        "outlineColor": "rgb(15, 17, 21)",
+        "outlineStyle": "none",
+        "outlineWidth": "3px",
+        "outlineContrast": 18.9,
+        "focusVisible": false
+      },
+      ".dsh-adv-statusbar[data-enabled=true] .dsh-adv-status-state": {
+        "count": 1,
+        "text": "已开启",
+        "borderTopColor": "color(srgb 0.166667 0.28451 0.533137)",
+        "borderTopWidth": "0px",
+        "borderContrast": 8.71,
+        "borderLeftColor": "color(srgb 0.166667 0.28451 0.533137)",
+        "borderLeftWidth": "0px",
+        "borderLeftContrast": 8.71,
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "bgContrast": null,
+        "outlineColor": "color(srgb 0.166667 0.28451 0.533137)",
+        "outlineStyle": "none",
+        "outlineWidth": "3px",
+        "outlineContrast": 8.71,
+        "focusVisible": false
+      }
+    },
+    "overview-dark": {
+      ".dsh-adv-pill[data-state=on]": {
+        "count": 1,
+        "text": "顾问 · DeepSeek V4.1 Flash (最高)",
+        "borderTopColor": "color(srgb 0.702549 0.807843 0.992941)",
+        "borderTopWidth": "1px",
+        "borderContrast": 11.43,
+        "borderLeftColor": "color(srgb 0.702549 0.807843 0.992941)",
+        "borderLeftWidth": "1px",
+        "borderLeftContrast": 11.43,
+        "backgroundColor": "color(srgb 0.478431 0.666667 1 / 0.12)",
+        "bgContrast": 1.22,
+        "outlineColor": "color(srgb 0.702549 0.807843 0.992941)",
+        "outlineStyle": "none",
+        "outlineWidth": "3px",
+        "outlineContrast": 11.43,
+        "focusVisible": false
+      },
+      ".dsh-adv-mode-card[aria-checked=true]": {
+        "count": 1,
+        "text": "按需咨询\n主模型在动手前、卡住时、换方案前、交付前主动咨询",
+        "borderTopColor": "rgb(122, 170, 255)",
+        "borderTopWidth": "1px",
+        "borderContrast": 5.2,
+        "borderLeftColor": "rgb(122, 170, 255)",
+        "borderLeftWidth": "1px",
+        "borderLeftContrast": 5.2,
+        "backgroundColor": "color(srgb 0.478431 0.666667 1 / 0.08)",
+        "bgContrast": 1.15,
+        "outlineColor": "rgb(249, 250, 251)",
+        "outlineStyle": "none",
+        "outlineWidth": "3px",
+        "outlineContrast": 11.57,
+        "focusVisible": false
+      },
+      ".dsh-adv-statusbar[data-enabled=true] .dsh-adv-status-dot": {
+        "count": 1,
+        "text": "",
+        "borderTopColor": "rgb(122, 170, 255)",
+        "borderTopWidth": "1px",
+        "borderContrast": 7.83,
+        "borderLeftColor": "rgb(122, 170, 255)",
+        "borderLeftWidth": "1px",
+        "borderLeftContrast": 7.83,
+        "backgroundColor": "rgb(122, 170, 255)",
+        "bgContrast": 7.83,
+        "outlineColor": "rgb(207, 211, 214)",
+        "outlineStyle": "none",
+        "outlineWidth": "3px",
+        "outlineContrast": 12.11,
+        "focusVisible": false
+      },
+      ".dsh-adv-switch[aria-checked=true]": {
+        "count": 1,
+        "text": "",
+        "borderTopColor": "rgb(122, 170, 255)",
+        "borderTopWidth": "1px",
+        "borderContrast": 7.83,
+        "borderLeftColor": "rgb(122, 170, 255)",
+        "borderLeftWidth": "1px",
+        "borderLeftContrast": 7.83,
+        "backgroundColor": "rgb(122, 170, 255)",
+        "bgContrast": 7.83,
+        "outlineColor": "rgb(249, 250, 251)",
+        "outlineStyle": "none",
+        "outlineWidth": "3px",
+        "outlineContrast": 17.45,
+        "focusVisible": false
+      },
+      ".dsh-adv-statusbar[data-enabled=true] .dsh-adv-status-state": {
+        "count": 1,
+        "text": "已开启",
+        "borderTopColor": "color(srgb 0.702549 0.807843 0.992941)",
+        "borderTopWidth": "0px",
+        "borderContrast": 11.43,
+        "borderLeftColor": "color(srgb 0.702549 0.807843 0.992941)",
+        "borderLeftWidth": "0px",
+        "borderLeftContrast": 11.43,
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "bgContrast": null,
+        "outlineColor": "color(srgb 0.702549 0.807843 0.992941)",
+        "outlineStyle": "none",
+        "outlineWidth": "3px",
+        "outlineContrast": 11.43,
+        "focusVisible": false
+      }
+    },
+    "focus-status-model-light": {
+      ".dsh-adv-status-model": {
+        "count": 1,
+        "text": "DeepSeek V4.1 Flash",
+        "borderTopColor": "rgb(15, 17, 21)",
+        "borderTopWidth": "0px",
+        "borderContrast": 18.9,
+        "borderLeftColor": "rgb(15, 17, 21)",
+        "borderLeftWidth": "0px",
+        "borderLeftContrast": 18.9,
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "bgContrast": null,
+        "outlineColor": "rgb(65, 118, 230)",
+        "outlineStyle": "solid",
+        "outlineWidth": "2px",
+        "outlineContrast": 4.23,
+        "focusVisible": true
+      }
+    },
+    "chip-light": {
+      ".dsh-adv-chip[aria-pressed=true]": {
+        "count": 1,
+        "text": "最小改动",
+        "borderTopColor": "rgb(65, 118, 230)",
+        "borderTopWidth": "1px",
+        "borderContrast": 3.91,
+        "borderLeftColor": "rgb(65, 118, 230)",
+        "borderLeftWidth": "1px",
+        "borderLeftContrast": 3.91,
+        "backgroundColor": "color(srgb 0.254902 0.462745 0.901961 / 0.1)",
+        "bgContrast": 1.12,
+        "outlineColor": "color(srgb 0.166667 0.28451 0.533137)",
+        "outlineStyle": "none",
+        "outlineWidth": "3px",
+        "outlineContrast": 8.05,
+        "focusVisible": false
+      },
+      ".dsh-adv-guidelines-area": {
+        "count": 1,
+        "text": "",
+        "borderTopColor": "rgba(0, 0, 0, 0.1)",
+        "borderTopWidth": "1px",
+        "borderContrast": 1.25,
+        "borderLeftColor": "rgba(0, 0, 0, 0.1)",
+        "borderLeftWidth": "1px",
+        "borderLeftContrast": 1.25,
+        "backgroundColor": "rgb(255, 255, 255)",
+        "bgContrast": 1.08,
+        "outlineColor": "rgb(15, 17, 21)",
+        "outlineStyle": "none",
+        "outlineWidth": "3px",
+        "outlineContrast": 17.46,
+        "focusVisible": false
+      }
+    },
+    "chip-dark": {
+      ".dsh-adv-chip[aria-pressed=true]": {
+        "count": 1,
+        "text": "最小改动",
+        "borderTopColor": "rgb(122, 170, 255)",
+        "borderTopWidth": "1px",
+        "borderContrast": 5.2,
+        "borderLeftColor": "rgb(122, 170, 255)",
+        "borderLeftWidth": "1px",
+        "borderLeftContrast": 5.2,
+        "backgroundColor": "color(srgb 0.478431 0.666667 1 / 0.1)",
+        "bgContrast": 1.19,
+        "outlineColor": "color(srgb 0.702549 0.807843 0.992941)",
+        "outlineStyle": "none",
+        "outlineWidth": "3px",
+        "outlineContrast": 7.58,
+        "focusVisible": false
+      }
+    },
+    "models-light": {
+      ".dsh-adv-effort-btn[aria-pressed=true]": {
+        "count": 1,
+        "text": "最高",
+        "borderTopColor": "rgb(65, 118, 230)",
+        "borderTopWidth": "1px",
+        "borderContrast": 3.91,
+        "borderLeftColor": "rgb(65, 118, 230)",
+        "borderLeftWidth": "1px",
+        "borderLeftContrast": 3.91,
+        "backgroundColor": "color(srgb 0.254902 0.462745 0.901961 / 0.12)",
+        "bgContrast": 1.15,
+        "outlineColor": "color(srgb 0.166667 0.28451 0.533137)",
+        "outlineStyle": "none",
+        "outlineWidth": "3px",
+        "outlineContrast": 8.05,
+        "focusVisible": false
+      },
+      ".dsh-adv-badge[data-warn=true]": {
+        "count": 4,
+        "text": "受限",
+        "borderTopColor": "color(srgb 0.554902 0.370784 0.0607843)",
+        "borderTopWidth": "1px",
+        "borderContrast": 5.12,
+        "borderLeftColor": "color(srgb 0.554902 0.370784 0.0607843)",
+        "borderLeftWidth": "1px",
+        "borderLeftContrast": 5.12,
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "bgContrast": null,
+        "outlineColor": "color(srgb 0.554902 0.370784 0.0607843)",
+        "outlineStyle": "none",
+        "outlineWidth": "3px",
+        "outlineContrast": 5.12,
+        "focusVisible": false
+      }
+    },
+    "models-dark": {
+      ".dsh-adv-effort-btn[aria-pressed=true]": {
+        "count": 1,
+        "text": "最高",
+        "borderTopColor": "rgb(122, 170, 255)",
+        "borderTopWidth": "1px",
+        "borderContrast": 5.2,
+        "borderLeftColor": "rgb(122, 170, 255)",
+        "borderLeftWidth": "1px",
+        "borderLeftContrast": 5.2,
+        "backgroundColor": "color(srgb 0.478431 0.666667 1 / 0.12)",
+        "bgContrast": 1.23,
+        "outlineColor": "color(srgb 0.702549 0.807843 0.992941)",
+        "outlineStyle": "none",
+        "outlineWidth": "3px",
+        "outlineContrast": 7.58,
+        "focusVisible": false
+      },
+      ".dsh-adv-badge[data-warn=true]": {
+        "count": 4,
+        "text": "受限",
+        "borderTopColor": "color(srgb 0.967843 0.781961 0.466667)",
+        "borderTopWidth": "1px",
+        "borderContrast": 7.71,
+        "borderLeftColor": "color(srgb 0.967843 0.781961 0.466667)",
+        "borderLeftWidth": "1px",
+        "borderLeftContrast": 7.71,
+        "backgroundColor": "rgba(0, 0, 0, 0)",
+        "bgContrast": null,
+        "outlineColor": "color(srgb 0.967843 0.781961 0.466667)",
+        "outlineStyle": "none",
+        "outlineWidth": "3px",
+        "outlineContrast": 7.71,
+        "focusVisible": false
+      }
+    }
+  },
+  "dockBorders": {
+    "light": {
+      ".dsh-adv-dock[data-state=advice]": {
+        "text": "顾问建议\n建议先为取消路径补一条回归测试，并核对回退路由的受限提示是否始终可见。\n采纳\n忽略\n追问\n×",
+        "borderTopColor": "color(srgb 0.554902 0.370784 0.0607843)",
+        "borderTopWidth": "1px",
+        "borderContrast": 5.54,
+        "bg": "color(srgb 0.960784 0.930196 0.876078)",
+        "bgContrast": 1.16,
+        "color": "rgb(97, 102, 107)"
+      },
+      ".dsh-adv-dock-adopt": {
+        "text": "采纳",
+        "borderTopColor": "color(srgb 0.0998039 0.454902 0.239804)",
+        "borderTopWidth": "1px",
+        "borderContrast": 5.01,
+        "bg": "rgba(0, 0, 0, 0)",
+        "bgContrast": null,
+        "color": "color(srgb 0.0998039 0.454902 0.239804)"
+      },
+      ".dsh-adv-dock-icon": {
+        "text": "",
+        "borderTopColor": "color(srgb 0.554902 0.370784 0.0607843)",
+        "borderTopWidth": "0px",
+        "borderContrast": 4.76,
+        "bg": "rgba(0, 0, 0, 0)",
+        "bgContrast": null,
+        "color": "color(srgb 0.554902 0.370784 0.0607843)"
+      },
+      ".dsh-adv-dock-title": {
+        "text": "顾问建议",
+        "borderTopColor": "rgb(15, 17, 21)",
+        "borderTopWidth": "0px",
+        "borderContrast": 16.25,
+        "bg": "rgba(0, 0, 0, 0)",
+        "bgContrast": null,
+        "color": "rgb(15, 17, 21)"
+      },
+      ".dsh-adv-dock-meta": {
+        "text": "建议先为取消路径补一条回归测试，并核对回退路由的受限提示是否始终可见。",
+        "borderTopColor": "rgb(97, 102, 107)",
+        "borderTopWidth": "0px",
+        "borderContrast": 4.99,
+        "bg": "rgba(0, 0, 0, 0)",
+        "bgContrast": null,
+        "color": "rgb(97, 102, 107)"
+      }
+    },
+    "dark": {
+      ".dsh-adv-dock[data-state=advice]": {
+        "text": "顾问建议\n建议先为取消路径补一条回归测试，并核对回退路由的受限提示是否始终可见。\n采纳\n忽略\n追问\n×",
+        "borderTopColor": "color(srgb 0.967843 0.781961 0.466667)",
+        "borderTopWidth": "1px",
+        "borderContrast": 11.63,
+        "bg": "color(srgb 0.283137 0.252549 0.201961)",
+        "bgContrast": 1.79,
+        "color": "rgb(207, 211, 214)"
+      },
+      ".dsh-adv-dock-adopt": {
+        "text": "采纳",
+        "borderTopColor": "color(srgb 0.512745 0.866078 0.645686)",
+        "borderTopWidth": "1px",
+        "borderContrast": 6.24,
+        "bg": "rgba(0, 0, 0, 0)",
+        "bgContrast": null,
+        "color": "color(srgb 0.512745 0.866078 0.645686)"
+      },
+      ".dsh-adv-dock-icon": {
+        "text": "",
+        "borderTopColor": "color(srgb 0.967843 0.781961 0.466667)",
+        "borderTopWidth": "0px",
+        "borderContrast": 6.51,
+        "bg": "rgba(0, 0, 0, 0)",
+        "bgContrast": null,
+        "color": "color(srgb 0.967843 0.781961 0.466667)"
+      },
+      ".dsh-adv-dock-title": {
+        "text": "顾问建议",
+        "borderTopColor": "rgb(249, 250, 251)",
+        "borderTopWidth": "0px",
+        "borderContrast": 9.76,
+        "bg": "rgba(0, 0, 0, 0)",
+        "bgContrast": null,
+        "color": "rgb(249, 250, 251)"
+      },
+      ".dsh-adv-dock-meta": {
+        "text": "建议先为取消路径补一条回归测试，并核对回退路由的受限提示是否始终可见。",
+        "borderTopColor": "rgb(207, 211, 214)",
+        "borderTopWidth": "0px",
+        "borderContrast": 6.77,
+        "bg": "rgba(0, 0, 0, 0)",
+        "bgContrast": null,
+        "color": "rgb(207, 211, 214)"
+      }
+    }
+  },
+  "focusRing": {
+    "light": {
+      "selector": ".dsh-adv-status-model:focus-visible",
+      "outlineColor": "rgb(65, 118, 230)",
+      "outlineStyle": "solid",
+      "outlineWidth": "2px",
+      "outlineContrast": 4.23
+    },
+    "dark": {
+      "selector": ".dsh-adv-status-model:focus-visible",
+      "outlineColor": "rgb(122, 170, 255)",
+      "outlineStyle": "solid",
+      "outlineWidth": "2px",
+      "outlineContrast": 7.83
+    }
+  },
+  "warnBadgeRowStates": {
+    "resting": {
+      "light": {
+        "contrast": 5.85,
+        "color": "color(srgb 0.509804 0.343137 0.0627451)",
+        "bg": "rgb(245, 246, 247)"
+      },
+      "dark": {
+        "contrast": 8.02,
+        "color": "color(srgb 0.968627 0.8 0.513726)",
+        "bg": "rgb(53, 54, 56)"
+      }
+    },
+    "activeRow": {
+      "light": {
+        "contrast": 5.02,
+        "bg": "rgb(222, 229, 245)"
+      },
+      "dark": {
+        "contrast": 6.39,
+        "bg": "rgb(62, 69, 82)"
+      }
+    }
+  }
+}

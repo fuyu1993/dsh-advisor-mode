@@ -1,22 +1,26 @@
-# @fuyu1993/dsh-advisor-mode · 1.3.5+ 第二轮 UI 升级建议清单（UI-23 ~ UI-28）
+# @fuyu1993/dsh-advisor-mode · 第二轮 UI 升级建议清单（1.3.5 + 1.4.0 ~ 1.4.3，UI-23 ~ UI-28）
 
 > 审查基线：`v1.3.4`（`b40e880`，已发布，2026-12-18）  
 > 审查范围：顾问设置弹窗、追问面板、运行态 dock、`consult_advisor` 工具卡、审阅历史、header / hero 胶囊  
-> 依据：[`client.js`](../client.js) 的 CSS / JSX、`docs/assets/ui-v1.3.4/` 的 24 张实拍，以及 DSH 0.3.0-rc.4 的主题 token 值  
-> 相关计划：[第二轮 1.3.5 ~ 1.3.9 UI 升级计划](./UI_UPGRADE_PLAN_1.3.5.md)  
+> 依据：[`client.js`](../client.js) 的 CSS / JSX、`docs/assets/ui-v1.3.4/` 的 24 张实拍，以及 DSH 0.3.0-rc.4 的主题 token 值（v1.4.0 起按 DSH 0.4.* 复测）  
+> 相关计划：[第二轮 1.3.5 + 1.4.0 ~ 1.4.3 UI 升级计划](./UI_UPGRADE_PLAN_1.3.5.md)  
 > 相关前情：[第一轮 UI 建议清单（UI-01 ~ UI-22，全部已完成）](./UI_OPTIMIZATION_CHECKLIST.md)  
-> 状态：**v1.3.5 已发布（UI-23，2026-12-21，commit `c926801`，tag `v1.3.5`，npm `@fuyu1993/dsh-advisor-mode@1.3.5` 为 `latest`）**；UI-24 ~ UI-28 待实施，`- [x]` 只在真正做完并写明版本后才改
+> 状态：**v1.3.5 已发布（UI-23，2026-12-21，commit `c926801`，tag `v1.3.5`，npm `@fuyu1993/dsh-advisor-mode@1.3.5` 为 `latest`）**；**v1.4.0 已实现（UI-24 + DSH 0.4.* 适配，2026-12-25，待发布）**；UI-25 ~ UI-28 待实施，`- [x]` 只在真正做完并写明版本后才改  
+> 版本线（2026-12-25 修订）：原 `v1.3.6` ~ `v1.3.9` 顺延为 `v1.4.0` ~ `v1.4.3`；`v1.4.0` 同时适配 DSH 0.4.*（工程项，不占 UI-ID，见计划）。
 
 **版本归属速查**
 
 | ID | 一句话 | 量 | 版本 |
 | --- | --- | --- | --- |
 | UI-23 | 窄屏重排：介入方式卡改单列、状态条可读 | M | v1.3.5 |
-| UI-24 | 状态色与弱提示文本对比度达标 | M | v1.3.6 |
-| UI-25 | 工具卡正文结构化 + 元信息本地化 + placeholder 去重 | M | v1.3.7 |
-| UI-26 | 审阅历史去重：同一轮只出现一次 | M | v1.3.8 |
-| UI-27 | 设置 / 追问页签的 tab / tabpanel 语义与方向键 | S | v1.3.9 |
-| UI-28 | 异步错误提示可被读屏播报 | S | v1.3.9 |
+| UI-24 | 状态色与弱提示文本对比度达标 | M | v1.4.0 |
+| UI-25 | 工具卡正文结构化 + 元信息本地化 + placeholder 去重 | M | v1.4.1 |
+| UI-26 | 审阅历史去重：同一轮只出现一次 | M | v1.4.2 |
+| UI-27 | 设置 / 追问页签的 tab / tabpanel 语义与方向键 | S | v1.4.3 |
+| UI-28 | 异步错误提示可被读屏播报 | S | v1.4.3 |
+| — | DSH 0.4.* 适配（工程项，不占 UI-ID） | — | v1.4.0 |
+
+> `v1.4.0` 同版承担 DSH 0.4.* 适配：`engines.dsh` 与 README / DETAIL 兼容性声明改到 0.4.*，并在 DSH 0.4.* 上跑通 `npm test` / `npm run typecheck` / `npm run check:preset` 与真实 Web UI 冒烟；只动兼容层，不改审阅协议与工具输出。详见计划「v1.4.0」一节。
 
 ---
 
@@ -31,7 +35,7 @@
   - **实施（2026-12-21 · v1.3.5）**：`client.js` 新增 `@media (max-width: 520px)`（遮罩 8px、弹窗 `calc(100vw - 16px)` / `94vh`、头部 12/16/8、状态条 `flex-wrap` + `status-main{flex:1 1 0%;flex-wrap:wrap;white-space:normal}`、`status-meta{order:1;flex:0 1 auto;overflow:visible;text-overflow:clip}`、`sep-meta{display:none}`、`status-model{order:2;flex:1 1 100%}` + `title` 含完整模型名、`mode-cards{grid-template-columns:minmax(0,1fr)}`、页签 32px 与 16px 侧边 padding）与 `@media (max-height: 560px)`（头部 8/16/4、状态条 4px、页签 4px、底部 8px、正文 12/16/12 等）；无 JS resize / 内联样式。记录见 [`UI_UPGRADE_PLAN_1.3.5.md`](./UI_UPGRADE_PLAN_1.3.5.md) 的 v1.3.5 实施记录；截图 [`docs/assets/ui-v1.3.5/`](./assets/ui-v1.3.5/)（before 7 张 / after 17 张）。
   - **验证**：DSH 0.3.0-rc.4 真实 Web UI（v1.3.4 快照为基线）fixture 11/11；验收目标基线 2/8 → **9/9 PASS**，0 error：390×844 touch @2x 单列（`340px`）三卡标题单行完整、说明无单字行；状态条 `● 顾问 已开启 · 按需咨询` / `定期审阅 · 每 5 步` 完整无截断（`clipped:false`）；超长模型名 `clip:true` 且 `title` 含完整名称；800×480 三列标题完整、紧凑 padding、正文可滚到底且完成可见；640×450 / 512×300 @200% 不破版、单滚动区、完成可见、命中区无 <32px；1728×1020 / 1280×900 / 1024×600 与 v1.3.4 基线对话框区域逐像素一致。`npm test`（23 套件）、`npm run typecheck`、经 Electron 运行时的 `npm run check:preset` 通过。
 
-- [ ] **UI-24 · 状态色与弱提示文本对比度达标（浅色为主）**（M） · v1.3.6
+- [x] **UI-24 · 状态色与弱提示文本对比度达标（浅色为主）**（M） · v1.4.0
   - **来源**：第一轮滚动池候选「深色主题对比度与状态色专项巡检」的扩展：这次审计发现浅色问题更严重。
   - **现状**：多处 12–13px 文字直接用弱色 / 状态色做 `color`：
     - `.dsh-adv-hint` 用 `label-tertiary`（[L720](../client.js#L720)）；
@@ -52,8 +56,10 @@
     截图橙色文字采样值（245,174,55）与 token 一致。该表是静态估算，开工前必须用真实 UI 的 `getComputedStyle` 复测并覆盖实际背景。
   - **建议**：做一次「文字用色」审计后只改 CSS 用色：信息类 hint 换 `label-secondary`（浅 5.36:1）；状态色文字沿用 v1.3.3 / v1.3.4 已经采用并被认可的 `color-mix(55% state, label-primary)` 或 DSH 的 `*-label` token；不要用 `opacity` 压暗控件。选中态、按钮描边、focus ring 也要 ≥3:1。不要改 DSH 全局 token 或背景色。
   - **验收**：审计表覆盖上述 selector 与所有文字用色；12–13px 文本 ≥4.5:1，大号文字 / 非文字边线 ≥3:1；浅 / 深都实测，未修项逐条说明；`test/client.test.mjs` 增加不回归的静态断言；实施记录附 `getComputedStyle` 实测表与浅/深截图。
+  - **实施（2026-12-25 · v1.4.0）**：`client.js` 仅改 CSS 用色——`label-tertiary` 的 12–14px 文本（hint、tab-reason、search-meta、group h3、recent / meta / title、spend、tool-sec、id、efforts-lbl、chips-label、chat-role、notify-status、action-done、menu-val、status-sep 等 18 条规则）改为 `label-secondary`；语义文本（warn、error、scope-link、状态条启用态、选中 chip / effort、采纳按钮）改为 `color-mix(55% state, label-primary)`（受限 badge 文字用 50% warn mix 以覆盖键盘高亮行）；状态边线（采纳、受限 badge、pill 开启、disable-confirm、dock 四个状态、tool 语义条 / badge 边线）改为不透明 55% mix；模式卡 / chip / effort 边框、状态点、开关、focus ring 原已 ≥3:1 的直接 state 色保留。未改 DSH 全局 token、背景色或布局。
+  - **验证（DSH 0.4.0-alpha.1 实测）**：`npm test`（23 套件）、`npm run typecheck`、`npm run check:preset` 通过；`test/client.test.mjs` 新增 UI-24 静态契约。真实 Web UI `getComputedStyle` 合成背景后：修复前同 7 状态浅色 74 / 227、深色 4 / 228 条启用文本 <4.5:1（最低 1.96 / 4.21，26 / 3 个 class）；修复后同为 0 条，加入工具卡 + 错误态共 245 条仍 0，最低浅 4.88、深 6.09；6 视口 × 浅深 overview 0 条 <4.5:1（最低 800×480 浅色 4.82）。focus ring / 状态边线 3.91–11.63。未修项：`aria-disabled` 追问 tab 浅 3.71（WCAG 1.4.3 豁免）、`--dsw-alias-border-l2` 中性 hairline 1.25（不改 DSH 全局 token，归滚动池高对比度 / forced-colors）。审计表 `docs/assets/ui-v1.4.0/contrast.md`，截图 `docs/assets/ui-v1.4.0/{before,after}/`。
 
-- [ ] **UI-25 · 界面英文收口：工具卡正文结构化 + 审阅元信息本地化 + 追问 placeholder 去重**（M） · v1.3.7
+- [ ] **UI-25 · 界面英文收口：工具卡正文结构化 + 审阅元信息本地化 + 追问 placeholder 去重**（M） · v1.4.1
   - **来源**：第一轮滚动池候选「文案打磨：长句、重复术语、中英文长度差异」。
   - **现状**：
     - 展开的 `AdvisorToolView` 把首行之后的全部文本原样放进一个 `<pre>`（[L3824-L3826](../client.js#L3824-L3826)、[L3894-L3898](../client.js#L3894-L3898)）。v1.3.4 实拍 [`tool-settled-expanded-1280-light.png`](./assets/ui-v1.3.4/tool-settled-expanded-1280-light.png) / [`tool-settled-expanded-390-touch-light.png`](./assets/ui-v1.3.4/tool-settled-expanded-390-touch-light.png) 里可见 `Severity: MAJOR — address this before delivering.`、`usage: 180 in / 91 out`、`advisor so far: 1 call(s), 180 in, 91 out, 14.2s`。这些是 `tools.js` 写给主模型的输出（[`tools.js` L604-L611](../tools.js#L604-L611)、[L726-L745](../tools.js#L726-L745)），不是给用户看的。
@@ -65,21 +71,21 @@
 
 ## P1 · 信息架构与无障碍
 
-- [ ] **UI-26 · 审阅历史去重：同一轮建议只出现一次**（M） · v1.3.8
+- [ ] **UI-26 · 审阅历史去重：同一轮建议只出现一次**（M） · v1.4.2
   - **来源**：本轮审计新发现（不是旧候选）。
   - **现状**：审阅历史先 `state.reviews.recent.map(...)` 渲染所有可展开条目（[L2833-L2853](../client.js#L2833-L2853)），紧接着 `dsh-adv-recent-actions` 又把所有非 clean 的轮次渲染成 `[n] summary` + `entryActions(...)`（[L2855-L2860](../client.js#L2855-L2860)）。同一轮因此出现两份 `[n] summary`：第一份给正文 / 元信息，第二份（沉在下面）才给「采纳 / 忽略 / 追问」。当前 v1.3.4 截图集没有审阅历史态，开工前先补拍；代码行已可复现。
   - **建议**：把 `entryActions(round, summary)` 并进第一份的条目里（在 `details` 内容区或摘要下方、不要嵌套进 `<summary>`）；`dsh-adv-recent` 只保留一条列表。可保留原有 `data-kind` / `data-round` / `dsh-adv-feedback-btn` 供测试定位。去掉 `dsh-adv-recent-actions` 重复区块。
   - **验收**：展开「审阅历史」后每个 round 只有一次 `[n] summary`；可点「采纳 / 忽略 / 追问」的轮数与之前一致，已表态的按钮为「已采纳 / 已忽略」禁用态，clean / `none` 轮没有表态按钮；`test/client.test.mjs` 新增同一 round summary 只出现 1 次的断言；补修复前 / 后截图（深浅）；`npm test` + `npm run typecheck` 通过。
   - **不做**：不改后端 `/state` 的 `reviews.recent` 或采纳接口；不把交互按钮塞进 `<summary>`。
 
-- [ ] **UI-27 · 设置 / 追问页签补齐 tab / tabpanel 语义与方向键**（S） · v1.3.9
+- [ ] **UI-27 · 设置 / 追问页签补齐 tab / tabpanel 语义与方向键**（S） · v1.4.3
   - **来源**：本轮审计新发现（第一轮 UI-21 的 Tab 走查覆盖了焦点环，但没覆盖 tab 语义）。
   - **现状**：两个页签是 `role="tab"`、有 `aria-selected`（[L3398-L3425](../client.js#L3398-L3425)），但没有 `id`、`aria-controls`、`tabIndex`，也没有 ArrowLeft / ArrowRight 切换；[L3427](../client.js#L3427) 的 pane 没有 `role="tabpanel"` 与 `aria-labelledby`。不可用页签用 `aria-disabled` + `aria-describedby` 是有意为之，要保留。
   - **建议**：给 tab / panel 稳定 id，补 `aria-controls` / `aria-labelledby`，内容区加 `role="tabpanel"`；实现 roving tabindex 与 ← / → / Home / End（仅可用页签）；不可用页签不进入可聚焦的假 tab，仍用 `aria-describedby` 读出原因。切换后焦点留在 tab 上，不改变现有 Tab 焦点陷阱与 Escape 逻辑。
   - **验收**：两 tab 有 id / aria-controls，pane 为 tabpanel 且有 aria-labelledby；方向键可切换；未选中 tab 的 tabIndex 为 -1；不可用页签的原因仍可读；Escape 关闭、Tab 焦点环、现有行为断言不回归；`test/client.test.mjs` 增静态 + 行为断言；做一次全量 Tab 走查。
   - **不做**：不重写全站 ARIA；不改变页签可见文案与页面结构。
 
-- [ ] **UI-28 · 异步错误提示可被读屏播报**（S） · v1.3.9
+- [ ] **UI-28 · 异步错误提示可被读屏播报**（S） · v1.4.3
   - **来源**：本轮审计新发现。
   - **现状**：两处错误容器只是普通 `div`：追问面板的 `chatError`（[L2605](../client.js#L2605)）和对话框的 `error`（[L3428](../client.js#L3428)）。它们是异步插进 DOM 的，读屏在保存 / 请求失败时不会主动播报。
   - **建议**：给这两处 `.dsh-adv-error` 加 `role="alert"`（必要时 `aria-atomic=true`），仅在错误出现时渲染；不要给计时 / 进度节点加 live。保持现有可见文案与位置。
@@ -102,21 +108,21 @@
 
 ### 自动化回归
 
-- 每轮运行 `npm test`（23 个套件）与 `npm run typecheck`，并更新相关 `test/client.test.mjs` 的 CSS / 行为断言。
-- 新增静态契约：窄屏断点存在、`dsh-adv-status-main` 不再固定 nowrap、对比度用色不直接回退到低对比 token、tab 有 `aria-controls` / `tabpanel`、错误容器有 `role="alert"`。
+- 每轮运行 `npm test`（23 个套件）与 `npm run typecheck`，并更新相关 `test/client.test.mjs` 的 CSS / 行为断言；`v1.4.0` 起在 DSH 0.4.* 上运行，并跑 `npm run check:preset` 与真实 Web UI 冒烟。
+- 新增静态契约：窄屏断点存在、`dsh-adv-status-main` 不再固定 nowrap、对比度用色不直接回退到低对比 token（v1.4.0 已实现：18 个弱文本选择器用 `label-secondary`、语义文本 / 状态边线用 55% mix、无裸 `color:var(--dsw-alias-state-*)`）、tab 有 `aria-controls` / `tabpanel`、错误容器有 `role="alert"`。
 - 新增行为契约：UI-25 的正文拆分 / 回退（纯函数）、UI-26 的 summary 唯一性 / 表态按钮数、UI-27 的方向键与 roving tabindex、UI-28 的 alert 节点。
 - 保留 v1.2.2 起的弹窗高度与模型列表可见性断言；保留 v1.3.0 的单滚动区 / 唯一主按钮 / 状态条断言、v1.3.1 的字号与按钮刻度、v1.3.4 的 focus-visible / ≥32px / reduced-motion / IME 断言。
 
 ### 版本落地批次
 
-见 [第二轮 1.3.5 ~ 1.3.9 UI 升级计划](./UI_UPGRADE_PLAN_1.3.5.md)：
+见 [第二轮 1.3.5 + 1.4.0 ~ 1.4.3 UI 升级计划](./UI_UPGRADE_PLAN_1.3.5.md)：
 
-- `v1.3.5`：UI-23（窄屏与小视口）
-- `v1.3.6`：UI-24（浅色对比度与状态色）
-- `v1.3.7`：UI-25（界面英文收口）
-- `v1.3.8`：UI-26（审阅历史去重）
-- `v1.3.9`：UI-27、UI-28（对话框无障碍收尾）
-- `v1.3.10+`：回滚动池，不预设
+- `v1.3.5`：UI-23（窄屏与小视口，已发布）
+- `v1.4.0`：DSH 0.4.* 适配（工程项，不占 UI-ID）+ UI-24（浅色对比度与状态色）——已实现，待发布
+- `v1.4.1`：UI-25（界面英文收口）
+- `v1.4.2`：UI-26（审阅历史去重）
+- `v1.4.3`：UI-27、UI-28（对话框无障碍收尾）
+- `v1.4.4+`：回滚动池，不预设
 
 ## 仍未立项的候选（滚动池，不承诺）
 

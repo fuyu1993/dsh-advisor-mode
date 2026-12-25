@@ -1,10 +1,10 @@
-# @fuyu1993/dsh-advisor-mode · 1.3.5 ~ 1.3.9 第二轮 UI 升级计划
+# @fuyu1993/dsh-advisor-mode · 1.3.5 + 1.4.0 ~ 1.4.3 第二轮 UI 升级计划
 
-> 规划基线：`v1.3.4`（已发布，commit `b40e880`；规划文档 commit `7fe03d5`，2026-12-18）  
-> 版本锁定：**`v1.3.5` → `v1.3.9`，全部在 `1.3.*` 内**；本轮不为 UI 改动申请 `1.4.0`。做完这五个补丁版后回到滚动池，不封版。  
+> 规划基线：`v1.3.4`（已发布，commit `b40e880`；规划文档 commit `7fe03d5`，2026-12-18；2026-12-25 修订：版本线改到 `1.4.*`，`v1.4.0` 适配 DSH 0.4.*）  
+> 版本线：**`v1.3.5` 已发布；原 `v1.3.6` ~ `v1.3.9` 顺延为 `v1.4.0` ~ `v1.4.3`**；其中 `v1.4.0` 适配 DSH 0.4.*；不再发布 `v1.3.6+`。做完这四个版本后回到滚动池，不封版。  
 > 输入清单：[第二轮 UI 升级建议清单（UI-23 ~ UI-28）](./UI_UPGRADE_CHECKLIST_1.3.5.md)  
 > 前情：[第一轮 1.3.* UI 优化计划](./UI_OPTIMIZATION_PLAN.md)（UI-01 ~ UI-22 已在 v1.3.0 ~ v1.3.4 完成）  
-> 状态：**v1.3.5 已发布（UI-23，2026-12-21，tag `v1.3.5` · commit `c926801` · npm `@fuyu1993/dsh-advisor-mode@1.3.5` 为 `latest`）**；v1.3.6 ~ v1.3.9 尚未开始（进度看板见下）
+> 状态：**v1.3.5 已发布（UI-23，2026-12-21，tag `v1.3.5` · commit `c926801` · npm `@fuyu1993/dsh-advisor-mode@1.3.5` 为 `latest`）**；v1.4.0 已实现（2026-12-25，待发布；UI-24 + DSH 0.4.* 适配）；v1.4.1 ~ v1.4.3 尚未开始（进度看板见下）
 
 ## 1. 复盘：v1.3.4 之后还剩什么
 
@@ -19,10 +19,10 @@
 
 ## 2. 迭代原则
 
-- **版本锁定在 `1.3.*`。** 本轮只排 `v1.3.5` ~ `v1.3.9` 五个补丁版；出现新的功能 / 协议行为才另议 `1.4.0`，不混进这五个版本。
+- **版本线改到 `1.4.*`。** `v1.3.5` 已发布；其后原 `v1.3.6` ~ `v1.3.9` 顺延为 `v1.4.0` ~ `v1.4.3`；`v1.4.0` 同时承担 DSH 0.4.* 适配（工程项，不占 UI-ID），不再排 `v1.3.6+`。后续新功能 / 协议行为另议 `1.5.0`。
 - **一个 patch 一个主题。** 每轮只做一组相关问题，最多 **1 个 M 或 2 个 S**（见建议清单的量级标注）。做不完就顺延版本号，不往同一次发布里加塞。
 - **每轮至少 1 个用户看得见的改善。** 纯工程项不单占版本；放「跨轮工程护栏」或本轮 DoD。
-- **只改 UI。** 不动 `core.js` / `runner.js` / `prompts.js` / `tools.js` 的协议与输出，不新增功能、不新增依赖；不重排 v1.3.0 ~ v1.3.4 已验收的弹窗骨架、单滚动区和唯一主按钮约定。
+- **只改 UI（v1.4.0 例外：DSH 0.4.* 适配）。** 不动 `core.js` / `runner.js` / `prompts.js` / `tools.js` 的协议与输出，不新增功能、不新增依赖；不重排 v1.3.0 ~ v1.3.4 已验收的弹窗骨架、单滚动区和唯一主按钮约定。v1.4.0 的 DSH 0.4.* 适配只改兼容层（`engines.dsh`、宿主挂载契约、`check:preset` 与文档），不碰审阅协议。
 - **先证据后动手。** 每条开工前必须有：UI-ID、现状截图或可复现的 DOM / 计算式、代码位置、验收标准、明确不做的内容（DoR）。
 - **门槛驱动。** 上一轮出口全部勾选才开下一轮；未达成就顺延版本号。
 
@@ -31,25 +31,25 @@
 | 版本 | 主题 | 清单项 | 量 | 主要结果 | 出口一句话 |
 | --- | --- | --- | --- | --- | --- |
 | **v1.3.5** | 窄屏与小视口 | UI-23 | M | 介入方式卡窄屏改单列；状态条允许换行；800×480 / 200% 缩放可读 | 390 宽与 800×480 下关键状态文案完整可读 |
-| **v1.3.6** | 浅色对比度与状态色 | UI-24 | M | hint、警告、错误、采纳、选中态等文字过 AA | 两主题信息文本 ≥4.5:1，数值有记录 |
-| **v1.3.7** | 界面英文收口 | UI-25 | M | 工具卡正文与审阅元信息结构化、本地化；去掉重复键位提示 | 中文界面不再露出协议英文 |
-| **v1.3.8** | 审阅历史去重 | UI-26 | M | 每轮建议只在审阅历史中出现一次，正文、元信息、表态在同一处 | 同轮不再出现两个 `[n] summary` |
-| **v1.3.9** | 对话框无障碍收尾 | UI-27、UI-28 | 2S | tab / tabpanel 语义 + 方向键；异步错误可被读屏播报 | 键盘和读屏能正确理解页签与错误 |
+| **v1.4.0** | DSH 0.4.* 适配 + 浅色对比度与状态色 | DSH 0.4.*；UI-24 | M | 兼容 DSH 0.4.*；hint、警告、错误、采纳、选中态等文字过 AA | DSH 0.4.* 下兼容校验与真实 UI 通过；两主题信息文本 ≥4.5:1，数值有记录 |
+| **v1.4.1** | 界面英文收口 | UI-25 | M | 工具卡正文与审阅元信息结构化、本地化；去掉重复键位提示 | 中文界面不再露出协议英文 |
+| **v1.4.2** | 审阅历史去重 | UI-26 | M | 每轮建议只在审阅历史中出现一次，正文、元信息、表态在同一处 | 同轮不再出现两个 `[n] summary` |
+| **v1.4.3** | 对话框无障碍收尾 | UI-27、UI-28 | 2S | tab / tabpanel 语义 + 方向键；异步错误可被读屏播报 | 键盘和读屏能正确理解页签与错误 |
 
 > 量级 S / M / L 沿用第一轮建议清单的定义，只表示相对改动量，不是工期承诺。
 >
-> `v1.3.10+` 不在本次承诺里：这五个版本完成后回到 [第一轮 UI 计划](./UI_OPTIMIZATION_PLAN.md#L194) 的滚动池，再按「每次一个最小主题」认领；不封版。
+> `v1.4.4+` 不在本次承诺里：这四个版本完成后回到 [第一轮 UI 计划](./UI_OPTIMIZATION_PLAN.md#L194) 的滚动池，再按「每次一个最小主题」认领；不封版。
 
 ## 4. 进度看板（实施时更新）
 
 | 版本 | 状态 | 开始日期 | 发布 commit / 备注 |
 | --- | --- | --- | --- |
 | v1.3.5 | 已发布 | 2026-12-21 | commit `c926801` · tag `v1.3.5` · npm `@fuyu1993/dsh-advisor-mode@1.3.5`（tag 触发 publish workflow 成功，CI 通过）· 截图 `docs/assets/ui-v1.3.5/` |
-| v1.3.6 | 未开始 | — | 计划：UI-24 |
-| v1.3.7 | 未开始 | — | 计划：UI-25 |
-| v1.3.8 | 未开始 | — | 计划：UI-26 |
-| v1.3.9 | 未开始 | — | 计划：UI-27、UI-28 |
-| v1.3.10+ | 滚动池 | — | 不预设，回第一轮滚动规则 |
+| v1.4.0 | 已实现，待发布 | 2026-12-25 | UI-24 + DSH 0.4.* 适配；`npm test` 23 套件 / typecheck / check:preset（DSH 0.4.0-alpha.1）通过 · 证据 `docs/assets/ui-v1.4.0/` · 待 commit / tag |
+| v1.4.1 | 未开始 | — | 计划：UI-25 |
+| v1.4.2 | 未开始 | — | 计划：UI-26 |
+| v1.4.3 | 未开始 | — | 计划：UI-27、UI-28 |
+| v1.4.4+ | 滚动池 | — | 不预设，回第一轮滚动规则 |
 
 ---
 
@@ -85,28 +85,44 @@
 - 不要拿掉状态信息来换空间；模型名可省略，seat / state / 介入方式不能。
 - 不动弹窗的分页、开关、保存逻辑。
 
-### v1.3.6 · 浅色对比度与状态色
+### v1.4.0 · DSH 0.4.* 适配 + 浅色对比度与状态色
 
-**目标**：把「浅色发灰、发黄、发绿看不清」的说明文字与语义文字修到 WCAG AA；不改变原有层级，只改文字可用色。
+**目标**：先让插件在 DSH 0.4.* 上可加载并通过兼容校验，再完成「浅色发灰、发黄、发绿看不清」的说明文字与语义文字对比度修复，达到 WCAG AA；不改变原有层级，只改文字可用色。
 
-- [ ] **UI-24** 状态色与弱提示文本对比度达标（浅色为主）（M）
+- [x] **DSH 0.4.* 适配**（工程项，不占 UI-ID，与 UI-24 同版）
+  - `package.json` 的 `engines.dsh` 与 README / `docs/DETAIL.md` 的兼容性声明改到 DSH 0.4.*（0.4.x 可加载；是否继续兼容 0.3.x 按实测写明）。
+  - 在 DSH 0.4.* 上跑通 `npm test`、`npm run typecheck`、`npm run check:preset`，并用真实 Web UI 冒烟设置弹窗、启用、审阅、工具卡、追问、审阅历史。
+  - 若 DSH 0.4 的宿主契约有变化：只改兼容层（宿主挂载、契约检查脚本、兼容矩阵文档）并逐条写明；不碰审阅协议与工具输出，不借机加功能。
 
-**建议顺序**：先出对比度审计表（选择器 / token / 实际背景 / 两主题比值），再改 token 用法，最后把复测方法与数字写回实施记录。
+- [x] **UI-24** 状态色与弱提示文本对比度达标（浅色为主）（M） · v1.4.0
+
+**建议顺序**：先在 DSH 0.4.* 上跑通挂载 / 兼容校验与真实 UI 冒烟，确认宿主契约变化只落在兼容层；再出对比度审计表（选择器 / token / 实际背景 / 两主题比值），再改 token 用法，最后把复测方法与数字写回实施记录。
 
 **本轮出口**
 
-- [ ] 审计表覆盖 `.dsh-adv-hint`、`.dsh-adv-warn`、`.dsh-adv-error`、采纳按钮、状态条启用态、选中 chip / effort、数据范围链接等所有文字用色。
-- [ ] 12–13px 普通文本对比度 ≥ 4.5:1；大号文字 / 非文字边线 ≥ 3:1；浅色与深色都实测。当前「未达标」项全部转绿，未修的项逐条写明理由并给期限。
-- [ ] 不改 DSH 全局 token、不改背景色；沿用现有 `color-mix(state 55%, label-primary)` 或 `label-secondary` 等已验证的文本用色方式。
-- [ ] `test/client.test.mjs` 增加不回归的静态断言；实施记录附 `getComputedStyle` 实测表；浅 / 深截图都有。
-- [ ] `npm test` 与 `npm run typecheck` 通过。
+- [x] `engines.dsh`、README 与 `docs/DETAIL.md` 的兼容性说明声明适配 DSH 0.4.*；DSH 0.4.* 上 `npm test`、`npm run typecheck`、`npm run check:preset` 与真实 Web UI 冒烟通过，需要改的宿主兼容层逐条记入实施记录。
+- [x] 审计表覆盖 `.dsh-adv-hint`、`.dsh-adv-warn`、`.dsh-adv-error`、采纳按钮、状态条启用态、选中 chip / effort、数据范围链接等所有文字用色。
+- [x] 12–13px 普通文本对比度 ≥ 4.5:1；大号文字 / 非文字边线 ≥ 3:1；浅色与深色都实测。当前「未达标」项全部转绿，未修的项逐条写明理由并给期限。
+- [x] 不改 DSH 全局 token、不改背景色；沿用现有 `color-mix(state 55%, label-primary)` 或 `label-secondary` 等已验证的文本用色方式。
+- [x] `test/client.test.mjs` 增加不回归的静态断言；实施记录附 `getComputedStyle` 实测表；浅 / 深截图都有。
+- [x] `npm test` 与 `npm run typecheck` 通过。
+
+**实施记录（2026-12-25 · v1.4.0）**
+
+- DSH 0.4.* 适配：`package.json` 版本 → `1.4.0`，`engines.dsh` 从 `^0.3.0-rc.1` → `^0.4.0-alpha.1`；README 顶部与 `docs/DETAIL.md` 的兼容性声明改到 DSH 0.4.0-alpha.1 及以上的 0.4.x（0.3.x 及以下明确拒绝加载）；`scripts/check-preset.mjs`、`.github/workflows/ci.yml` 的契约检查安装范围与名称同步，`dsh-compat.yml` 的 dist-tag 矩阵新增 `alpha`。对照 DSH 0.4.0-alpha.1 升级指南（`v0.3.0-rc.4` 与 `v0.4.0-alpha.1` 两节）核对了插件使用的 `tools` / `systemPrompt` / `agentPresets` / `session/event` / `agent/*` / `tools/*` 事件：没有条目触及；0.4.0-alpha.1 下 `check:preset` 的 Host 挂载、legacy-preset、exports/files、`@deepseek-ai/dsh-tools` 与 `dsh-system-prompt` 动态 section 契约全部通过，无兼容层代码改动。0.4 下旧 `engines.dsh` 会直接跳过插件加载（实测跳过后改声明即正常加载）。
+- UI-24：`client.js` 仅改 CSS 用色。`label-tertiary` 的 12–14px 文本统一改 `label-secondary`（`.dsh-adv-hint`、`.dsh-adv-tab-reason`、`.dsh-adv-model-row-action`、`.dsh-adv-recent-title`、`.dsh-adv-search-meta`、`.dsh-adv-group h3`、`.dsh-adv-recent` / `.dsh-adv-recent-meta`、`.dsh-adv-tool-sec`、`.dsh-adv-id`、`.dsh-adv-spend`、`.dsh-adv-chips-label`、`.dsh-adv-efforts-lbl`、`.dsh-adv-chat-role`、`.dsh-adv-notify-status`、`.dsh-adv-action-done`、`.dsh-adv-menu-val`、`.dsh-adv-status-sep` 等）；语义文本改 `color-mix(55% state, label-primary)`（`.dsh-adv-warn`、`.dsh-adv-error`、`.dsh-adv-scope-link`、状态条启用态、选中 chip / effort、采纳按钮；受限 badge 文字用 50% warn mix 以覆盖键盘高亮行）；状态边线（采纳按钮、受限 badge、pill 开启、disable-confirm、dock 四个状态、tool 语义条 / badge 边线）统一为不透明 55% mix；不变的直接 state 色（选中卡 / chip / effort 边框、状态点、开关、focus ring）实测均 ≥3:1。未改 DSH 全局 token、背景色与布局。
+- 测试：`test/client.test.mjs` 更新旧颜色断言并新增 v1.4.0 UI-24 静态契约（18 个弱文本选择器为 `label-secondary`；除 icon / `aria-disabled` 外不得有 `label-tertiary` 文字；语义文本必须为 55% mix；不得有裸 `color:var(--dsw-alias-state-*)`；选中 / 警告 / pill / dock 状态边线 ≥3:1 的 55% 混色）；`test/v120-packaging.test.mjs` 版本断言 → 1.4.0。23 套件不变。
+- 验证：`npm test`（23 套件）、`npm run typecheck`、`npm run check:preset`（本机 DSH 0.4.0-alpha.1）通过；真实 DSH 0.4.0-alpha.1 Web UI（隔离 `DSH_HOME` + 本地 fake provider）按 `getComputedStyle` 合成背景后实测：修复前相同 7 状态浅色 74 / 227、深色 4 / 228 条启用文本 <4.5:1；修复后同为 0 条（加入工具卡 major / 错误态共 245 条仍 0），浅色最低 4.88（选中卡说明）、深色最低 6.09（error）；6 个视口 × 浅 / 深 overview 均 0 条 <4.5:1（最低 800×480 浅色 4.82 `.dsh-adv-field-label`）；focus ring、选中 / 状态边线实测 3.91–11.63。审计表与原始数据见 `docs/assets/ui-v1.4.0/contrast.md` / `contrast-audit.json`。未修项：`aria-disabled` 追问 tab 3.71（WCAG 1.4.3 豁免）、`--dsw-alias-border-l2` 中性 hairline 1.25（不改 DSH 全局 token，归滚动池高对比度 / forced-colors）。
+- 截图：`docs/assets/ui-v1.4.0/before/`（10 张：1280×900 浅 / 深 overview 及 models / chip / chat / dock / history / tool 状态）与 `after/`（27 张：1728×1020、1280×900、1024×600、800×480、640×450 zoom200、390×844 touch × 浅 / 深 overview，另 models / chip / error 浅深与 chat / dock / history / tool 展开态）。
+- 发布：待打 tag `v1.4.0` / 发布（本记录写完时尚未提交发布 commit）；README 增加 v1.4.0 小节。
 
 **风险 / 不做**
 
+- DSH 0.4.* 适配只改兼容层与兼容声明；不顺手引入 0.4 的新能力，不改审阅协议 / 工具输出。
 - 不要用 `opacity` 压暗整个控件；不要为了让一个警告更显眼而把全站状态色改成深色。
 - 不改变状态语义（warn / error / success / business）和现有 icon + 文案 + 颜色的三重编码。
 
-### v1.3.7 · 界面英文收口（工具卡 / 用量 / 追问）
+### v1.4.1 · 界面英文收口（工具卡 / 用量 / 追问）
 
 **目标**：写给主模型的协议文案留在模型上下文里，用户看到的工具卡与审阅记录说人话；不改 `tools.js` 的输出协议。
 
@@ -129,7 +145,7 @@
 - 不做完整的 Markdown 渲染器，不引入依赖；**不把模型返回的内容当 HTML**。
 - 不改「采纳 / 忽略 / 追问」语义和打分规则。
 
-### v1.3.8 · 审阅历史去重
+### v1.4.2 · 审阅历史去重
 
 **目标**：在「高级与历史 → 审阅历史」里，一轮建议只说一遍；正文、元信息与表态按钮围绕同一个条目。
 
@@ -150,7 +166,7 @@
 - 不把按钮塞进 `<summary>`（交互嵌套），用 details 内容区或同样合法的结构。
 - 不改后端 `/state` 返回的 `reviews.recent` 或采纳接口。
 
-### v1.3.9 · 对话框无障碍收尾
+### v1.4.3 · 对话框无障碍收尾
 
 **目标**：用键盘和读屏的人也能知道「现在在哪个页签」以及「保存失败了」。
 
@@ -176,16 +192,16 @@
 
 ## 6. 跨轮工程护栏（不占 UI-ID）
 
-- [x] **G-01 · 冻结 v1.3.4 视觉基线并每轮留「修复前 / 后」。** 现有 `docs/assets/ui-v1.3.4/` 24 张作为基线；补它缺的 800×480 和设置弹窗深色图。每轮新增 `docs/assets/ui-v1.3.x/`，逐项对比基线；有像素变化处必须在实施记录里对应到本轮 UI-ID。
-- [ ] **G-02 · 对比度数字要可复算。** UI-24 起把「选择器 / 颜色 token / 实际背景 / 对比度 / 主题」表写进 v1.3.6 实施记录（可放 `docs/assets/ui-v1.3.6/contrast.md`），数值由浏览器 `getComputedStyle` 实取，不只靠手算。
-- [x] **G-03 · 发布口径沿用第一轮。** 每个版本更新 `package.json` 版本与 README 的 v1.3.x 小节、tag 触发 publish；进度看板写完 commit；23 套件与 typecheck 通过。（v1.3.5：`package.json` 1.3.5 / README 小节 / 23 套件 + typecheck + check:preset 通过；commit `c926801`、tag `v1.3.5`、publish workflow 成功、npm 1.3.5 为 `latest`）
+- [x] **G-01 · 冻结 v1.3.4 视觉基线并每轮留「修复前 / 后」。** 现有 `docs/assets/ui-v1.3.4/` 24 张作为基线；补它缺的 800×480 和设置弹窗深色图。每轮新增 `docs/assets/ui-v1.4.x/`，逐项对比基线；有像素变化处必须在实施记录里对应到本轮 UI-ID。
+- [x] **G-02 · 对比度数字要可复算。** UI-24 起把「选择器 / 颜色 token / 实际背景 / 对比度 / 主题」表写进 v1.4.0 实施记录（`docs/assets/ui-v1.4.0/contrast.md` + `contrast-audit.json`），数值由浏览器 `getComputedStyle` 实取，不只靠手算（v1.4.0 完成）。
+- [x] **G-03 · 发布口径沿用第一轮。** 每个版本更新 `package.json` 版本与 README 的 v1.4.x 小节、tag 触发 publish；进度看板写完 commit；23 套件与 typecheck 通过。（v1.3.5：`package.json` 1.3.5 / README 小节 / 23 套件 + typecheck + check:preset 通过；commit `c926801`、tag `v1.3.5`、publish workflow 成功、npm 1.3.5 为 `latest`；v1.4.0：`package.json` 1.4.0 / README 小节 / 23 套件 + typecheck + check:preset 通过（DSH 0.4.0-alpha.1）；待发布）
 
 ## 7. 每轮统一门槛（DoR / DoD）
 
 ### DoR · 进入本轮前
 
 - [ ] 清单项有 UI-ID、现状截图或可复现的 DOM / 计算式、代码位置、验收标准、明确不做的内容。
-- [ ] 只涉及 UI；若需要改 Host / 审阅协议，移出本轮另开功能计划。
+- [ ] 只涉及 UI（v1.4.0 的 DSH 0.4.* 适配除外：只动兼容层）；若需要改 Host / 审阅协议，移出本轮另开功能计划。
 - [ ] 本轮量级 ≤ 1 个 M 或 2 个 S；没有把下一轮项提前塞入。
 - [ ] 对缺失的现状截图（UI-26 的审阅历史态、UI-23 的 800×480 / 200%）先补拍。
 
@@ -204,7 +220,7 @@
 - **不改审阅协议、不新增功能、不新增依赖**；UI-25 只做展示层拆分。
 - **不重排弹窗骨架、不动单滚动区与唯一主按钮**；那是第一轮已经验收过的结构。
 - **不改 DSH 全局 token**；只改本插件 CSS 的用色方式。
-- **不把 `v1.3.10+` 写死**，做完 v1.3.9 后回到第一轮的滚动池；新项继续从 UI-29 起编号（若本轮只用到 UI-28）。
+- **不把 `v1.4.4+` 写死**，做完 v1.4.3 后回到第一轮的滚动池；新项继续从 UI-29 起编号（若本轮只用到 UI-28）。
 - 旧滚动池候选中的「DSH 新 UI 表面接入」等外部条件触发前不立项。
 
 ## 9. 关系与维护
@@ -214,4 +230,4 @@
 - 第一轮建议清单：[`docs/UI_OPTIMIZATION_CHECKLIST.md`](./UI_OPTIMIZATION_CHECKLIST.md)
 - 原有总优化清单：[`docs/OPTIMIZATION_CHECKLIST.md`](./OPTIMIZATION_CHECKLIST.md)
 
-完成 `v1.3.5` ~ `v1.3.9` 后，按第一轮滚动规则继续；本文件不重写 v1.3.0 ~ v1.3.4 的历史记录。
+完成 `v1.3.5` 与 `v1.4.0` ~ `v1.4.3` 后，按第一轮滚动规则继续；本文件不重写 v1.3.0 ~ v1.3.4 的历史记录。
