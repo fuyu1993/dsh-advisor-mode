@@ -60,7 +60,14 @@ globalThis.fetch = async (url, init) => {
           : {
               reviews: 3, noConcerns: 2, advised: 1, blockers: 1, majors: 1, minors: 0,
               adoption: { total: 2, executed: 1, pending: 1, pendingBlockers: 1, rate: 50 },
-              recent: [{ round: 2, kind: 'final', summary: 'Check the retry path', severity: 'blocker', body: 'Full advisor reply body.\nDetailed finding.', inputTokens: 900, outputTokens: 120, durationMs: 2100, model: 'm4' }],
+              recent: [
+                { round: 2, kind: 'final', summary: 'Check the retry path', severity: 'blocker', body: 'Full advisor reply body.\nDetailed finding.', inputTokens: 900, outputTokens: 120, durationMs: 2100, model: 'm4' },
+                { round: 1, kind: 'manual', summary: 'A minor nit', severity: 'minor', body: 'Rename the helper.', inputTokens: 300, outputTokens: 20, durationMs: 500, model: 'm4' },
+                { round: 3, kind: 'final', summary: 'No body advice', severity: 'major' },
+                { round: 4, kind: 'final', summary: 'Clean with no concerns', severity: 'none', noConcerns: true, body: 'Nothing to change.' },
+                { round: 5, kind: 'final', summary: 'Clean without the flag', severity: 'none' },
+                { round: 0, kind: 'final', summary: 'Round guard entry', severity: 'major', body: 'Guard body.' },
+              ],
             },
         requirements: urlText.includes('stale-req')
           ? { items: [{ id: 'R1', text: 'Keep the API backwards compatible', status: 'open', source: 'advisor' }], stale: true }
@@ -418,6 +425,52 @@ assert.match(dialogText, /交付复核/)
 assert.match(dialogText, /阻断/)
 assert.match(dialogText, /输入 900 · 输出 120/)
 assert.doesNotMatch(dialogText, /in 900 · out 120/, 'UI-25: Chinese history metadata uses localized input / output labels')
+// UI-26: each round is rendered once, with its feedback buttons inlined.
+const historyDetails = findNode(dialogPanel, node => node.props?.className === 'dsh-adv-recent')
+assert.ok(historyDetails, 'the review history disclosure is rendered')
+assert.equal(findNode(historyDetails, node => node.props?.className === 'dsh-adv-recent-actions'), undefined, 'UI-26: the duplicate recent-actions block is gone')
+const recentEntries = findNodes(historyDetails, node => node.props?.className === 'dsh-adv-recent-entry' || node.props?.className === 'dsh-adv-recent-item')
+assert.equal(recentEntries.length, 6, 'every history item renders exactly one entry')
+const recentRecords = findNodes(historyDetails, node => node.props?.className === 'dsh-adv-recent-record')
+assert.equal(recentRecords.length, 6, 'every history item renders one record wrapper')
+const historyRowData = [
+  [2, 'Check the retry path', true, true],
+  [1, 'A minor nit', true, true],
+  [3, 'No body advice', true, false],
+  [4, 'Clean with no concerns', false, true],
+  [5, 'Clean without the flag', false, false],
+  [0, 'Round guard entry', false, true],
+]
+for (const [round, summary, actionable, hasBody] of historyRowData) {
+  const label = `[${round}] ${summary}`
+  const labelLeaves = collectText(historyDetails).filter(text => text === label)
+  assert.equal(labelLeaves.length, 1, `UI-26: ${label} appears exactly once in the history`)
+  const record = findNodes(historyDetails, node => node.props?.className === 'dsh-adv-recent-record' && collectText(node).join('').startsWith(label))[0]
+  assert.ok(record, `history record for round ${round} is rendered`)
+  const entry = findNode(record, node => node.props?.className === 'dsh-adv-recent-entry' || node.props?.className === 'dsh-adv-recent-item')
+  assert.ok(entry, `history entry for round ${round} is rendered`)
+  assert.equal(entry.type, hasBody ? 'details' : 'div', `round ${round} uses the expected entry container`)
+  assert.equal(findNodes(entry, node => node.props?.className === 'dsh-adv-entry-actions').length, 0, `round ${round} keeps actions outside its collapsible details`)
+  const actionGroups = findNodes(record, node => node.props?.className === 'dsh-adv-entry-actions')
+  assert.equal(actionGroups.length, actionable ? 1 : 0, `round ${round} action group count matches actionability`)
+  const feedbackButtons = findNodes(record, node => node.type === 'button' && node.props?.className?.includes?.('dsh-adv-feedback-btn'))
+  assert.equal(feedbackButtons.length, actionable ? 2 : 0, `round ${round} exposes adopt / dismiss only when actionable`)
+  const followupButtons = findNodes(record, node => node.type === 'button' && node.props?.className?.includes?.('dsh-adv-followup-btn'))
+  assert.equal(followupButtons.length, actionable ? 1 : 0, `round ${round} exposes follow-up only when actionable`)
+  if (actionable) {
+    assert.deepEqual(feedbackButtons.map(node => node.props['data-kind']), ['adopt', 'dismiss'])
+    assert.ok(feedbackButtons.every(node => node.props['data-round'] === round), 'data-round identifies the history round')
+    assert.ok(followupButtons.every(node => node.props['data-round'] === round), 'follow-up keeps its data-round locator')
+  }
+}
+const historyFeedbackButtons = findNodes(historyDetails, node => node.type === 'button' && node.props?.className?.includes?.('dsh-adv-feedback-btn'))
+const actionableRounds = historyRowData.filter(([, , actionable]) => actionable).map(([round]) => round)
+assert.equal(historyFeedbackButtons.length, actionableRounds.length * 2, 'adopt / dismiss count equals actionable rounds times two')
+assert.deepEqual([...new Set(historyFeedbackButtons.map(node => node.props['data-round']))].sort((a, b) => a - b), [...actionableRounds].sort((a, b) => a - b), 'action buttons cover exactly the actionable rounds')
+const historySummaries = findNodes(historyDetails, node => node.type === 'summary')
+for (const summary of historySummaries) {
+  assert.equal(findNodes(summary, node => node.type === 'button').length, 0, 'UI-26: no action button is nested inside a summary')
+}
 // NEXT-2: adoption is visible.
 assert.match(dialogText, /采纳率: 1\/2 \(50%\)/)
 assert.match(dialogText, /1 阻断/)

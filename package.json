@@ -1,6 +1,6 @@
 {
   "name": "@fuyu1993/dsh-advisor-mode",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "type": "module",
   "description": "DSH cross-preset advisor plugin for any preset (Standard, PTC, Minimal, custom): Host-level runtime mounted once, off by default, one-click per-session enable from the composer model menu, hero pill or /advisor, zero tools/prompt overhead while off, dynamic per-Agent tools and system prompt with retirement. v1.2.0 removes the default advisor preset; historical agentPreset='advisor' sessions can opt into the standalone legacy-preset.patch.yml. On-demand, periodic, or hybrid review; graded structured verdicts with adoption tracking; verification evidence cards and change-type focus; early risk signals; anchored user requirements with post-compaction audits; expandable review history and per-task usage ledger; async periodic check-ins with NO_CONCERNS early stop, adaptive review intervals, estimated model costs, direct side conversations, user stance on advice, background notifications and Markdown report export; advisor/reviewed event contract, provider trust tiers, JSDoc typecheck and DSH compatibility matrix, offline replay evaluation and rolling conversation summaries.",
   "license": "MIT",

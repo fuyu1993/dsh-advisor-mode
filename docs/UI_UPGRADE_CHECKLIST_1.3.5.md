@@ -5,7 +5,7 @@
 > 依据：[`client.js`](../client.js) 的 CSS / JSX、`docs/assets/ui-v1.3.4/` 的 24 张实拍，以及 DSH 0.3.0-rc.4 的主题 token 值（v1.4.0 起按 DSH 0.4.* 复测）  
 > 相关计划：[第二轮 1.3.5 + 1.4.0 ~ 1.4.3 UI 升级计划](./UI_UPGRADE_PLAN_1.3.5.md)  
 > 相关前情：[第一轮 UI 建议清单（UI-01 ~ UI-22，全部已完成）](./UI_OPTIMIZATION_CHECKLIST.md)  
-> 状态：**v1.3.5 已发布（UI-23，2026-12-21，commit `c926801`，tag `v1.3.5`，npm `@fuyu1993/dsh-advisor-mode@1.3.5` 为 `latest`）**；**v1.4.0 已发布（UI-24 + DSH 0.4.* 适配，2026-12-25，tag `v1.4.0` · commit `2a034b9` · npm `@fuyu1993/dsh-advisor-mode@1.4.0` 为 `latest`）**；**v1.4.1 已发布（UI-25，2026-12-25，tag `v1.4.1` · commit `33e75a7` · npm `@fuyu1993/dsh-advisor-mode@1.4.1` 为 `latest`）**；UI-26 ~ UI-28 待实施，`- [x]` 只在真正做完并写明版本后才改  
+> 状态：**v1.3.5 已发布（UI-23，2026-12-21，commit `c926801`，tag `v1.3.5`，npm `@fuyu1993/dsh-advisor-mode@1.3.5` 为 `latest`）**；**v1.4.0 已发布（UI-24 + DSH 0.4.* 适配，2026-12-25，tag `v1.4.0` · commit `2a034b9` · npm `@fuyu1993/dsh-advisor-mode@1.4.0` 为 `latest`）**；**v1.4.1 已发布（UI-25，2026-12-25，tag `v1.4.1` · commit `33e75a7` · npm `@fuyu1993/dsh-advisor-mode@1.4.1` 为 `latest`）**；**v1.4.2 已实现（2026-12-25，待发布；UI-26）**；UI-27 ~ UI-28 待实施，`- [x]` 只在真正做完并写明版本后才改  
 > 版本线（2026-12-25 修订）：原 `v1.3.6` ~ `v1.3.9` 顺延为 `v1.4.0` ~ `v1.4.3`；`v1.4.0` 同时适配 DSH 0.4.*（工程项，不占 UI-ID，见计划）。
 
 **版本归属速查**
@@ -73,11 +73,13 @@
 
 ## P1 · 信息架构与无障碍
 
-- [ ] **UI-26 · 审阅历史去重：同一轮建议只出现一次**（M） · v1.4.2
+- [x] **UI-26 · 审阅历史去重：同一轮建议只出现一次**（M） · v1.4.2
   - **来源**：本轮审计新发现（不是旧候选）。
   - **现状**：审阅历史先 `state.reviews.recent.map(...)` 渲染所有可展开条目（[L2833-L2853](../client.js#L2833-L2853)），紧接着 `dsh-adv-recent-actions` 又把所有非 clean 的轮次渲染成 `[n] summary` + `entryActions(...)`（[L2855-L2860](../client.js#L2855-L2860)）。同一轮因此出现两份 `[n] summary`：第一份给正文 / 元信息，第二份（沉在下面）才给「采纳 / 忽略 / 追问」。当前 v1.3.4 截图集没有审阅历史态，开工前先补拍；代码行已可复现。
   - **建议**：把 `entryActions(round, summary)` 并进第一份的条目里（在 `details` 内容区或摘要下方、不要嵌套进 `<summary>`）；`dsh-adv-recent` 只保留一条列表。可保留原有 `data-kind` / `data-round` / `dsh-adv-feedback-btn` 供测试定位。去掉 `dsh-adv-recent-actions` 重复区块。
   - **验收**：展开「审阅历史」后每个 round 只有一次 `[n] summary`；可点「采纳 / 忽略 / 追问」的轮数与之前一致，已表态的按钮为「已采纳 / 已忽略」禁用态，clean / `none` 轮没有表态按钮；`test/client.test.mjs` 新增同一 round summary 只出现 1 次的断言；补修复前 / 后截图（深浅）；`npm test` + `npm run typecheck` 通过。
+  - **实施（2026-12-25 · v1.4.2）**：`state.reviews.recent.map(...)` 每轮只渲染一条 `[n] summary`；每条用 `.dsh-adv-recent-record` 包住「可折叠条目 + 同轮 `entryActions`」，有 body 用 `<details class="dsh-adv-recent-entry">`、无 body 用 `<div class="dsh-adv-recent-item">`。表态行放在内层 `<details>` 外的同 record 内（打开外层「审阅历史」即可见，不藏进折叠正文、不嵌 `<summary>`）；删除整个 `dsh-adv-recent-actions` 重复列表与第二份 title。谓词保持 `noConcerns !== true && severity !== 'none' && round > 0`；保留 data-kind / data-round / feedback-btn / followup-btn 与 handleFeedback / askFollowup 语义；`.dsh-adv-recent-record>.dsh-adv-entry-actions` 左缩进 12px。
+  - **验证（2026-12-25 · DSH 0.4.0-alpha.1）**：`npm test`（23 套件）、`npm run typecheck`、`npm run check:preset` 通过；`test/client.test.mjs` recent fixture 扩为 6 条（有 / 无 body、noConcerns、severity none、round0）并断言 summary 文本叶 1 次 / action group 1 / 2 feedback + 1 followup（仅可表态轮）/ 无 summary 内 button / actions 在 details 外 / 旧重复块不存在；`test/client-v010.test.mjs` 扩采纳 / 忽略禁用态 / 追问回归，`test/v120-packaging.test.mjs` 版本断言 → 1.4.2。真实 DSH 0.4 UI 8/8 checks PASS（内层 details 折叠时 actions 仍 isVisible=true）；截图 `docs/assets/ui-v1.4.2/{before,after}/`（after 4 / before 2），报告 `verify-report.json`。
   - **不做**：不改后端 `/state` 的 `reviews.recent` 或采纳接口；不把交互按钮塞进 `<summary>`。
 
 - [ ] **UI-27 · 设置 / 追问页签补齐 tab / tabpanel 语义与方向键**（S） · v1.4.3
@@ -122,7 +124,7 @@
 - `v1.3.5`：UI-23（窄屏与小视口，已发布）
 - `v1.4.0`：DSH 0.4.* 适配（工程项，不占 UI-ID）+ UI-24（浅色对比度与状态色）——已发布
 - `v1.4.1`：UI-25（界面英文收口）——已发布
-- `v1.4.2`：UI-26（审阅历史去重）
+- `v1.4.2`：UI-26（审阅历史去重）——已实现，待发布
 - `v1.4.3`：UI-27、UI-28（对话框无障碍收尾）
 - `v1.4.4+`：回滚动池，不预设
 

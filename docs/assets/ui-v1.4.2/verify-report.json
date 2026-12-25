@@ -1,0 +1,109 @@
+{
+  "generatedAt": "2026-12-25T06:22:33.496Z",
+  "checks": {
+    "actions are visible with the per-entry details collapsed": {
+      "ok": true
+    },
+    "one summary per round after merge": {
+      "ok": true,
+      "detail": {
+        "summaryCount": 1,
+        "leafSummaryCount": 1
+      }
+    },
+    "legacy duplicate list is gone": {
+      "ok": true,
+      "detail": {
+        "blocks": 0,
+        "items": 0,
+        "titles": 0
+      }
+    },
+    "one entry actions block with three actions": {
+      "ok": true,
+      "detail": [
+        {
+          "kind": "adopt",
+          "round": "1",
+          "text": "采纳",
+          "disabled": false,
+          "inSummary": false
+        },
+        {
+          "kind": "dismiss",
+          "round": "1",
+          "text": "忽略",
+          "disabled": false,
+          "inSummary": false
+        },
+        {
+          "kind": null,
+          "round": "1",
+          "text": "追问",
+          "disabled": false,
+          "inSummary": false
+        }
+      ]
+    },
+    "no action button is inside a summary": {
+      "ok": true
+    },
+    "no duplicate [n] summary line in dialog text": {
+      "ok": true,
+      "detail": []
+    },
+    "review history light contrast": {
+      "ok": true,
+      "detail": []
+    },
+    "review history dark contrast": {
+      "ok": true,
+      "detail": []
+    }
+  },
+  "stats": {
+    "summaryCount": 1,
+    "summaries": [
+      "[1] 建议先为取消路径补一条回归测试，并核对回退路由的受限提示是否始终可见。"
+    ],
+    "leafSummaryCount": 1,
+    "leafSummaries": [
+      {
+        "cls": "",
+        "text": "[1] 建议先为取消路径补一条回归测试，并核对回退路由的受限提示是否始终可见。"
+      }
+    ],
+    "legacyTitleCount": 0,
+    "legacyActionsBlocks": 0,
+    "legacyActionItems": 0,
+    "entryActionsBlocks": 1,
+    "entryCount": 1,
+    "actionButtons": [
+      {
+        "kind": "adopt",
+        "round": "1",
+        "text": "采纳",
+        "disabled": false,
+        "inSummary": false
+      },
+      {
+        "kind": "dismiss",
+        "round": "1",
+        "text": "忽略",
+        "disabled": false,
+        "inSummary": false
+      },
+      {
+        "kind": null,
+        "round": "1",
+        "text": "追问",
+        "disabled": false,
+        "inSummary": false
+      }
+    ],
+    "feedbackButtons": 2,
+    "followupButtons": 1,
+    "actionButtonsInSummary": 0,
+    "dialogTextHasDuplicateLine": []
+  }
+}

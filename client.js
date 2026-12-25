@@ -675,6 +675,7 @@ window.__ModuleLoader__.load({
       .dsh-adv-recent-item{padding:4px 0;color:var(--dsw-alias-label-secondary);white-space:normal;word-break:break-word}
       .dsh-adv-recent-entry{padding:4px 0;color:var(--dsw-alias-label-secondary)}
       .dsh-adv-recent-entry summary{cursor:pointer;user-select:none;padding:8px 0}
+      .dsh-adv-recent-record>.dsh-adv-entry-actions{padding-left:12px}
       .dsh-adv-recent-meta{padding:4px 0 0 12px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.5}
       .dsh-adv-recent-body{padding:4px 0 4px 12px;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:1.5;white-space:pre-wrap;word-break:break-word}
       .dsh-adv-requirements-list{padding:4px 0}
@@ -2888,24 +2889,25 @@ window.__ModuleLoader__.load({
                     typeof item.outputTokens === 'number' ? `${copy.spendOutput} ${item.outputTokens}` : undefined,
                     item.model,
                   ].filter(part => part !== undefined && part !== '').join(' · ')
-                  return typeof item.body === 'string' && item.body.length > 0
-                    ? h('details', { className: 'dsh-adv-recent-entry', key: index }, [
+                  // NEXT-15 / UI-26: keep feedback on the same history entry
+                  // instead of repeating non-clean rounds in a second list. The
+                  // action row sits outside the per-entry <details> so opening
+                  // the outer history disclosure still exposes it immediately.
+                  const actions = item.noConcerns !== true && item.severity !== 'none' && typeof item.round === 'number' && item.round > 0
+                    ? entryActions(item.round, item.summary)
+                    : null
+                  const entry = typeof item.body === 'string' && item.body.length > 0
+                    ? h('details', { className: 'dsh-adv-recent-entry', key: 'entry' }, [
                         h('summary', { key: 's' }, `[${item.round}] ${item.summary}`),
                         meta.length === 0 ? null : h('div', { className: 'dsh-adv-recent-meta', key: 'm' }, meta),
                         h('div', { className: 'dsh-adv-recent-body', key: 'b' }, item.body),
                       ])
-                    : h('div', { className: 'dsh-adv-recent-item', key: index }, [
+                    : h('div', { className: 'dsh-adv-recent-item', key: 'entry' }, [
                         h('div', { key: 's' }, `[${item.round}] ${item.summary}`),
                         meta.length === 0 ? null : h('div', { className: 'dsh-adv-recent-meta', key: 'm' }, meta),
                       ])
+                  return h('div', { className: 'dsh-adv-recent-record', key: index }, [entry, actions])
                 }),
-                // NEXT-15: every non-clean history entry can be adopted, dismissed or followed up.
-                h('div', { className: 'dsh-adv-recent-actions', key: 'entry-actions' }, state.reviews.recent
-                  .filter(item => item.noConcerns !== true && item.severity !== 'none' && typeof item.round === 'number' && item.round > 0)
-                  .map(item => h('div', { className: 'dsh-adv-recent-entry-actions', key: `r-${item.round}` }, [
-                    h('div', { className: 'dsh-adv-recent-entry-title', key: 't' }, `[${item.round}] ${item.summary}`),
-                    entryActions(item.round, item.summary),
-                  ]))),
               ])
             : h('span', { className: 'dsh-adv-recent-title', key: 'title' }, copy.recentLabel),
           exportAction,

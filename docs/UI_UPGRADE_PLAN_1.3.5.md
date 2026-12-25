@@ -4,7 +4,7 @@
 > 版本线：**`v1.3.5` 已发布；原 `v1.3.6` ~ `v1.3.9` 顺延为 `v1.4.0` ~ `v1.4.3`**；其中 `v1.4.0` 适配 DSH 0.4.*；不再发布 `v1.3.6+`。做完这四个版本后回到滚动池，不封版。  
 > 输入清单：[第二轮 UI 升级建议清单（UI-23 ~ UI-28）](./UI_UPGRADE_CHECKLIST_1.3.5.md)  
 > 前情：[第一轮 1.3.* UI 优化计划](./UI_OPTIMIZATION_PLAN.md)（UI-01 ~ UI-22 已在 v1.3.0 ~ v1.3.4 完成）  
-> 状态：**v1.3.5 已发布（UI-23，2026-12-21，tag `v1.3.5` · commit `c926801` · npm `@fuyu1993/dsh-advisor-mode@1.3.5` 为 `latest`）**；**v1.4.0 已发布（2026-12-25，tag `v1.4.0` · commit `2a034b9` · npm `@fuyu1993/dsh-advisor-mode@1.4.0` 为 `latest`；UI-24 + DSH 0.4.* 适配）**；**v1.4.1 已发布（2026-12-25，tag `v1.4.1` · commit `33e75a7` · npm `@fuyu1993/dsh-advisor-mode@1.4.1` 为 `latest`；UI-25）**；v1.4.2 ~ v1.4.3 尚未开始（进度看板见下）
+> 状态：**v1.3.5 已发布（UI-23，2026-12-21，tag `v1.3.5` · commit `c926801` · npm `@fuyu1993/dsh-advisor-mode@1.3.5` 为 `latest`）**；**v1.4.0 已发布（2026-12-25，tag `v1.4.0` · commit `2a034b9` · npm `@fuyu1993/dsh-advisor-mode@1.4.0` 为 `latest`；UI-24 + DSH 0.4.* 适配）**；**v1.4.1 已发布（2026-12-25，tag `v1.4.1` · commit `33e75a7` · npm `@fuyu1993/dsh-advisor-mode@1.4.1` 为 `latest`；UI-25）**；v1.4.2 已实现（2026-12-25，待发布；UI-26）；v1.4.3 尚未开始（进度看板见下）
 
 ## 1. 复盘：v1.3.4 之后还剩什么
 
@@ -47,7 +47,7 @@
 | v1.3.5 | 已发布 | 2026-12-21 | commit `c926801` · tag `v1.3.5` · npm `@fuyu1993/dsh-advisor-mode@1.3.5`（tag 触发 publish workflow 成功，CI 通过）· 截图 `docs/assets/ui-v1.3.5/` |
 | v1.4.0 | 已发布 | 2026-12-25 | commit `2a034b9` · tag `v1.4.0` · npm `@fuyu1993/dsh-advisor-mode@1.4.0` 为 `latest`（tag 触发 publish workflow 成功，CI 通过；registry time 2026-12-25T05:33:52.167Z）· 截图 `docs/assets/ui-v1.4.0/` |
 | v1.4.1 | 已发布 | 2026-12-25 | commit `33e75a7` · tag `v1.4.1` · npm `@fuyu1993/dsh-advisor-mode@1.4.1` 为 `latest`（tag 触发 publish workflow 成功，CI 通过；registry time 2026-12-25T06:05:03.557Z）· 截图 `docs/assets/ui-v1.4.1/` |
-| v1.4.2 | 未开始 | — | 计划：UI-26 |
+| v1.4.2 | 已实现，待发布 | 2026-12-25 | UI-26；`npm test` 23 套件 / typecheck / check:preset（DSH 0.4.0-alpha.1）通过 · 真实 DSH 0.4 UI 8/8 · 证据 `docs/assets/ui-v1.4.2/` · 待 commit / tag |
 | v1.4.3 | 未开始 | — | 计划：UI-27、UI-28 |
 | v1.4.4+ | 滚动池 | — | 不预设，回第一轮滚动规则 |
 
@@ -157,17 +157,24 @@
 
 **目标**：在「高级与历史 → 审阅历史」里，一轮建议只说一遍；正文、元信息与表态按钮围绕同一个条目。
 
-- [ ] **UI-26** 审阅历史去重：合并 `recent-actions` 重复列表到原条目（M）
+- [x] **UI-26** 审阅历史去重：合并 `recent-actions` 重复列表到原条目（M）
 
 **建议顺序**：UI-26 一次做完。先合并渲染结构，再补「一次出现」的断言与表态回归，最后 screenshot。
 
 **本轮出口**
 
-- [ ] 展开「审阅历史」后，每个 round 只有一次 `[n] summary`；可展开正文的条目与表态按钮不再分居两份列表。
-- [ ] 采纳 / 忽略 / 追问仍可用；已表态后的「已采纳 / 已忽略」禁用态与 `userAction` 正常；clean / `none` 轮没有表态按钮。
-- [ ] `test/client.test.mjs` 统计断言：同一 round 的 summary 节点出现 1 次，`data-kind` 按钮数等于可表态轮数；原来断言更新后仍通过。
-- [ ] 补「修复前 / 修复后」的审阅历史截图（深色浅色各一组，需先补当前缺失的历史态截图）。
-- [ ] `npm test` 与 `npm run typecheck` 通过。
+- [x] 展开「审阅历史」后，每个 round 只有一次 `[n] summary`；可展开正文的条目与表态按钮不再分居两份列表。
+- [x] 采纳 / 忽略 / 追问仍可用；已表态后的「已采纳 / 已忽略」禁用态与 `userAction` 正常；clean / `none` 轮没有表态按钮。
+- [x] `test/client.test.mjs` 统计断言：同一 round 的 summary 节点出现 1 次，`data-kind` 按钮数等于可表态轮数；原来断言更新后仍通过。
+- [x] 补「修复前 / 修复后」的审阅历史截图（深色浅色各一组，需先补当前缺失的历史态截图）。
+- [x] `npm test` 与 `npm run typecheck` 通过。
+
+**实施记录（2026-12-25 · v1.4.2）**
+
+- 审阅历史：`state.reviews.recent.map(...)` 每轮只渲染一条 `[n] summary`；用 `.dsh-adv-recent-record` 包裹「可折叠条目 + 同轮 `entryActions`」。有 body 的条目为 `<details class="dsh-adv-recent-entry">`（summary → meta → body），无 body 的条目为 `<div class="dsh-adv-recent-item">`（标题 → meta）；两者都把表态行放在**内层 `<details>` 外的同 record** 内，所以外层「审阅历史」一展开即可见按钮，不会先藏在折叠正文里，也没有按钮嵌进 `<summary>`。删除整个 `dsh-adv-recent-actions` 重复列表（含第二份 title / action group）。selection 谓词保持 `item.noConcerns !== true && item.severity !== 'none' && typeof item.round === 'number' && item.round > 0`；保留 `data-kind` / `data-round` / `.dsh-adv-feedback-btn` / `.dsh-adv-followup-btn` 与 handleFeedback / askFollowup 语义。新增 `.dsh-adv-recent-record>.dsh-adv-entry-actions{padding-left:12px}` 对齐。
+- 测试：`test/client.test.mjs` 的 recent fixture 扩为 6 条（有 / 无 body、noConcerns、severity none、round 0）；断言每轮 `[n] summary` 文本叶节点恰 1 次、6 个 record / entry 容器（details vs div）、actions 在 record 内而在内层 details 外、可表态 3 轮各 1 exact action group（2 feedback adopt+dismiss + 1 followup）、clean / none / round0 无按钮、data-kind 顺序与 data-round 集合正确、所有 summary 内无 button、旧 `dsh-adv-recent-actions` 不存在。`test/client-v010.test.mjs` 扩充初始 2 轮 4 feedback、adopt round2 后 3 feedback（dismiss 保留且 disabled / 已采纳）、dismiss round1 后 3 feedback（adopt 保留且 disabled / 已忽略）、追问仍切 chat 并预填、各阶段 summary 唯一。`test/v120-packaging.test.mjs` 版本断言 → 1.4.2。
+- 验证：`npm test`（23 套件）、`npm run typecheck`、`npm run check:preset` 通过。真实 **DSH 0.4.0-alpha.1** Web UI（隔离 `DSH_HOME` + 本地 fake provider）8/8 checks PASS：同一 round summary 文本叶 1 次、旧重复块 / title 0、1 个 action group 3 个按钮且无 summary 内按钮、内层 details 折叠时 actions 仍可见（isVisible=true）、对话文本无重复 `[n]` summary 行、浅深对比扫描无 <4.5:1。截图 `docs/assets/ui-v1.4.2/after/`（collapsed / expanded × 浅深 4 张）与 `before/`（v1.4.1 重复态浅深 2 张）；报告 `docs/assets/ui-v1.4.2/verify-report.json`。
+- 状态：已实现并验证，待 commit / tag / publish（`package.json` 1.4.2）。
 
 **风险 / 不做**
 

@@ -130,9 +130,18 @@
 - **验证**：`npm test`（23 个测试套件）、`npm run typecheck`、`npm run check:preset` 通过；真实 DSH 0.4.0-alpha.1 Web UI（隔离 `DSH_HOME` + 本地 fake provider）13/13 检查通过：展开 `consult_advisor` 工具卡显示本轮 / 本任务用量且无 `Severity:` / `usage:` / `advisor so far:`；审阅历史显示「输入 180 · 输出 91」；追问 placeholder 为「向顾问提问…」、footer `Enter 发送` 只出现 1 次；工具卡与追问页的浅 / 深文本对比度仍无 <4.5:1。截图 `docs/assets/ui-v1.4.1/{before,after}/`（after 6 张：浅深 × tool-expanded / review-history / chat-placeholder；before 4 张 v1.4.0 状态），验证报告 `docs/assets/ui-v1.4.1/verify-report.json`。
 - **状态**：已发布（tag `v1.4.1`；commit `33e75a7`；publish workflow 成功，npm `@fuyu1993/dsh-advisor-mode@1.4.1` 已成为 `latest`）。`package.json` 为 1.4.1。
 
+### v1.4.2：审阅历史去重（UI-26）
+
+- **同一轮只出现一次**：审阅历史里每个 `state.reviews.recent` 条目现在只渲染一条 `[$round] summary`；原先 `dsh-adv-recent-actions` 的重复列表（第二份 `[n] summary` + 表态按钮）已删除。每条历史记录用 `.dsh-adv-recent-record` 包住自己的可折叠详情与表态行：有正文时 `<details class="dsh-adv-recent-entry">` 里是 summary / 元信息 / 正文，无正文的持久化条目是条目 div + 元信息；同条目的 `entryActions` 行位于内层 `<details>` 外，打开「审阅历史」后无需先展开每条正文即可看到按钮，且按钮不在 `<summary>` 内。
+- **表态行为不变**：采纳 / 忽略 / 追问仍只给 `noConcerns !== true` 且 `severity !== "none"` 且 round 为正数的轮次；采纳 / 忽略后「已采纳 / 已忽略」徽标与另一按钮的 disabled 态、`userAction`、`data-kind` / `data-round`、`dsh-adv-feedback-btn` / `dsh-adv-followup-btn` 定位和 handleFeedback / askFollowup 均保持；clean / `none` 轮没有按钮。`.dsh-adv-recent-record > .dsh-adv-entry-actions` 用 12px 左缩进与元信息 / 正文对齐。
+- **测试**：`test/client.test.mjs` 的 recent fixture 扩到 6 条（有 / 无 body、noConcerns、severity none、round 0），断言每轮 summary 文本叶恰 1 次、1 个 action group（2 feedback + 1 followup，仅可表态轮）、actions 在 record 内且不在内层 details 内、所有 summary 内无 button、旧 `dsh-adv-recent-actions` 不存在；`test/client-v010.test.mjs` 扩充采纳 / 忽略后的禁用态与剩余动作 / 追问回归，`test/v120-packaging.test.mjs` 版本断言 → 1.4.2。
+- **验证**：`npm test`（23 套件）、`npm run typecheck`、`npm run check:preset` 通过；真实 DSH 0.4.0-alpha.1 Web UI 8/8 检查通过：审阅历史展开后每轮 1 条 summary、旧重复块 / title 0、1 个 action group 3 按钮且无 summary 内按钮、内层 details 折叠时 actions 仍可见；浅深对比扫描 0 个 <4.5:1。截图 `docs/assets/ui-v1.4.2/{before,after}/`（after：collapsed + expanded × 浅深 4 张；before：v1.4.1 重复态 2 张），报告 `docs/assets/ui-v1.4.2/verify-report.json`。
+- **状态**：已实现并验证，**待发布**（`package.json` 为 1.4.2）。
+
+
 ## 从 v1.0 / v1.1 升级（v1.2.0）
 
-1. 把插件升级/安装到 `1.2.0` 或以上（当前版本 `1.4.1`）并重启 DSH。已有 `~/.dsh/advisor-mode.json` 偏好、已选顾问模型、会话级开关与审阅历史无需迁移；新对话在任意预设中通过输入框模型菜单的「顾问 / Advisor」、首页轻量胶囊或 `/advisor` 一键开启即可。
+1. 把插件升级/安装到 `1.2.0` 或以上（当前版本 `1.4.2`）并重启 DSH。已有 `~/.dsh/advisor-mode.json` 偏好、已选顾问模型、会话级开关与审阅历史无需迁移；新对话在任意预设中通过输入框模型菜单的「顾问 / Advisor」、首页轻量胶囊或 `/advisor` 一键开启即可。
 2. 原先的「顾问模式」预设从默认模式选择器中消失，这是预期行为——不再需要单开一个预设，任意预设都能开启顾问。若你曾把 `advisor` 预设写进自定义配置，也请改回任意常规预设并开启顾问开关。
 3. 只有需要**恢复历史 `agentPreset: 'advisor'` 会话**时，才启用 `legacy-preset.patch.yml`（包内导出名 `@fuyu1993/dsh-advisor-mode/legacy-preset.patch.yml`）：
    - **CLI / 自定义 profile 一次性加载**：把它作为额外补丁层传入，例如
