@@ -4,7 +4,7 @@
 > 版本线：**`v1.3.5` 已发布；原 `v1.3.6` ~ `v1.3.9` 顺延为 `v1.4.0` ~ `v1.4.3`**；其中 `v1.4.0` 适配 DSH 0.4.*；不再发布 `v1.3.6+`。做完这四个版本后回到滚动池，不封版。  
 > 输入清单：[第二轮 UI 升级建议清单（UI-23 ~ UI-28）](./UI_UPGRADE_CHECKLIST_1.3.5.md)  
 > 前情：[第一轮 1.3.* UI 优化计划](./UI_OPTIMIZATION_PLAN.md)（UI-01 ~ UI-22 已在 v1.3.0 ~ v1.3.4 完成）  
-> 状态：**v1.3.5 已发布（UI-23，2026-12-21，tag `v1.3.5` · commit `c926801` · npm `@fuyu1993/dsh-advisor-mode@1.3.5` 为 `latest`）**；**v1.4.0 已发布（2026-12-25，tag `v1.4.0` · commit `2a034b9` · npm `@fuyu1993/dsh-advisor-mode@1.4.0` 为 `latest`；UI-24 + DSH 0.4.* 适配）**；v1.4.1 已实现（2026-12-25，待发布；UI-25）；v1.4.2 ~ v1.4.3 尚未开始（进度看板见下）
+> 状态：**v1.3.5 已发布（UI-23，2026-12-21，tag `v1.3.5` · commit `c926801` · npm `@fuyu1993/dsh-advisor-mode@1.3.5` 为 `latest`）**；**v1.4.0 已发布（2026-12-25，tag `v1.4.0` · commit `2a034b9` · npm `@fuyu1993/dsh-advisor-mode@1.4.0` 为 `latest`；UI-24 + DSH 0.4.* 适配）**；**v1.4.1 已发布（2026-12-25，tag `v1.4.1` · commit `33e75a7` · npm `@fuyu1993/dsh-advisor-mode@1.4.1` 为 `latest`；UI-25）**；v1.4.2 ~ v1.4.3 尚未开始（进度看板见下）
 
 ## 1. 复盘：v1.3.4 之后还剩什么
 
@@ -46,7 +46,7 @@
 | --- | --- | --- | --- |
 | v1.3.5 | 已发布 | 2026-12-21 | commit `c926801` · tag `v1.3.5` · npm `@fuyu1993/dsh-advisor-mode@1.3.5`（tag 触发 publish workflow 成功，CI 通过）· 截图 `docs/assets/ui-v1.3.5/` |
 | v1.4.0 | 已发布 | 2026-12-25 | commit `2a034b9` · tag `v1.4.0` · npm `@fuyu1993/dsh-advisor-mode@1.4.0` 为 `latest`（tag 触发 publish workflow 成功，CI 通过；registry time 2026-12-25T05:33:52.167Z）· 截图 `docs/assets/ui-v1.4.0/` |
-| v1.4.1 | 已实现，待发布 | 2026-12-25 | UI-25；`npm test` 23 套件 / typecheck / check:preset（DSH 0.4.0-alpha.1）通过 · 真实 DSH 0.4 UI 13/13 · 证据 `docs/assets/ui-v1.4.1/` · 待 commit / tag |
+| v1.4.1 | 已发布 | 2026-12-25 | commit `33e75a7` · tag `v1.4.1` · npm `@fuyu1993/dsh-advisor-mode@1.4.1` 为 `latest`（tag 触发 publish workflow 成功，CI 通过；registry time 2026-12-25T06:05:03.557Z）· 截图 `docs/assets/ui-v1.4.1/` |
 | v1.4.2 | 未开始 | — | 计划：UI-26 |
 | v1.4.3 | 未开始 | — | 计划：UI-27、UI-28 |
 | v1.4.4+ | 滚动池 | — | 不预设，回第一轮滚动规则 |
@@ -145,7 +145,7 @@
 - 文案：审阅历史 meta 的 `in/out` 改 `copy.spendInput` / `copy.spendOutput`（中文「输入 / 输出」，英文保持 in / out）；`chatPlaceholder` 去掉键位提示（中「向顾问提问…」/ 英 "Ask the advisor…"），footer `chatKeyHint` 保留唯一一处，`aria-label` 不变。新增双语 copy keys `toolRoundUsage` / `spendThinking`。
 - 测试：`test/client.test.mjs` 新增 v1.4.1 行为块（完整主文保真、组合 note 的 Severity 去除、仅整行 `usage:` 匹配、字面 `literal usage:` 保留、畸形 usage / advisor so far 回退原文、`<img>`/`<b>` 文本不注入 HTML、中文 round/task 用量格式、英文 `Round usage: in 180 · out 91` 与 `Advisor spend (this task): ...`、英文审阅历史 `in 900 · out 120`、英文 placeholder / footer）；`test/client-v010.test.mjs` 更新 placeholder 断言并新增「键位提示只出现一次」；`test/v120-packaging.test.mjs` 版本断言 → 1.4.1。23 套件不变。
 - 验证：`npm test`（23 套件）、`npm run typecheck`、`npm run check:preset` 通过。真实 **DSH 0.4.0-alpha.1** Web UI（隔离 `DSH_HOME` + 本地 fake provider）13/13 检查通过：展开 `consult_advisor` 工具卡显示「本轮用量: 输入 180 · 输出 91」「本任务顾问用量: 1 次调用 · 输入 180 · 输出 91 · 耗时 6.9s」，无 `Severity:` / `usage:` / `advisor so far:`；审阅历史 meta `按需咨询 · 重要 · 6.9s · 输入 180 · 输出 91 · deepseek-v4.1-flash`；追问 placeholder `向顾问提问…`、footer `Enter 发送` 只出现 1 次；浅深文本对比扫描无 <4.5:1 项。截图 `docs/assets/ui-v1.4.1/after/`（浅深 × tool-expanded / review-history / chat-placeholder 共 6 张）与 `before/`（v1.4.0 状态 4 张）；验证报告 `docs/assets/ui-v1.4.1/verify-report.json`。
-- 状态：已实现并验证，待 commit / tag / publish（`package.json` 1.4.1）。
+- 发布：已推送 `main` 与 tag `v1.4.1`（实现 commit `33e75a7`）；publish workflow 成功，npm `@fuyu1993/dsh-advisor-mode@1.4.1` 已成为 `latest`（registry time 2026-12-25T06:05:03.557Z）；CI 通过。
 
 **风险 / 不做**
 

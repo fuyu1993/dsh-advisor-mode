@@ -128,7 +128,7 @@
 - **审阅历史与追问**：中文界面审阅历史元信息 `in / out` → `输入 / 输出`（英文仍自然）；`chatPlaceholder` 去掉重复键位提示（中文「向顾问提问…」/ 英文 "Ask the advisor…"），footer `chatKeyHint` 保留唯一一处，输入框 `aria-label` 不变。
 - **测试**：`test/client.test.mjs` 新增 UI-25 行为契约（完整主文、白名单、畸形回退、组合 note 的 Severity 去除、不注入 HTML、中英双语与审阅历史单位）；`test/client-v010.test.mjs` 更新 placeholder 断言并校验键位提示只出现一次；`test/v120-packaging.test.mjs` 版本断言 1.4.1。23 套件不变。
 - **验证**：`npm test`（23 个测试套件）、`npm run typecheck`、`npm run check:preset` 通过；真实 DSH 0.4.0-alpha.1 Web UI（隔离 `DSH_HOME` + 本地 fake provider）13/13 检查通过：展开 `consult_advisor` 工具卡显示本轮 / 本任务用量且无 `Severity:` / `usage:` / `advisor so far:`；审阅历史显示「输入 180 · 输出 91」；追问 placeholder 为「向顾问提问…」、footer `Enter 发送` 只出现 1 次；工具卡与追问页的浅 / 深文本对比度仍无 <4.5:1。截图 `docs/assets/ui-v1.4.1/{before,after}/`（after 6 张：浅深 × tool-expanded / review-history / chat-placeholder；before 4 张 v1.4.0 状态），验证报告 `docs/assets/ui-v1.4.1/verify-report.json`。
-- **状态**：已实现并验证，**待发布**（`package.json` 为 1.4.1）。
+- **状态**：已发布（tag `v1.4.1`；commit `33e75a7`；publish workflow 成功，npm `@fuyu1993/dsh-advisor-mode@1.4.1` 已成为 `latest`）。`package.json` 为 1.4.1。
 
 ## 从 v1.0 / v1.1 升级（v1.2.0）
 
